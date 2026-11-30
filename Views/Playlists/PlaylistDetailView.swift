@@ -80,54 +80,56 @@ struct PlaylistDetailView: View {
 
     // MARK: - Playlist Header
 
+    /// As in the Music app: the title level with the cover's middle, the
+    /// actions on its bottom edge, the list options at the top right.
     @ViewBuilder private var playlistHeader: some View {
         if playlist != nil {
             PlaylistHeader {
-                HStack(alignment: .bottom, spacing: 24) {
+                HStack(alignment: .bottom, spacing: 32) {
                     playlistArtwork
 
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Spacer(minLength: 0)
                         playlistInfo
+                        Spacer(minLength: 16)
                         playlistControls
                     }
+                    .frame(height: DetailPageStyle.artworkSize)
 
                     Spacer()
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-            .overlay(alignment: .bottomTrailing) {
-                HStack(spacing: 8) {
-                    TrackTableOptionsDropdown(
-                        sortOrder: $playlistSortOrder,
-                        tableRowSize: $trackTableRowSize,
-                        playlistID: playlistID,
-                        showCustomSort: playlist?.type == .regular
-                    )
-                    .id(playlistID)
-                }
-                .padding([.bottom, .trailing], 12)
+            .overlay(alignment: .topTrailing) {
+                TrackTableOptionsDropdown(
+                    sortOrder: $playlistSortOrder,
+                    tableRowSize: $trackTableRowSize,
+                    playlistID: playlistID,
+                    showCustomSort: playlist?.type == .regular
+                )
+                .id(playlistID)
+                .frame(width: 44, height: 30)
+                .background(Capsule().fill(.regularMaterial))
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                .padding([.top, .trailing], 16)
             }
         }
     }
 
+    /// A playlist's own cover (Favorites' star, a service's artwork) wins
+    /// over the collage sampled from its tracks.
     private var playlistArtwork: some View {
         Group {
-            if let artworkData,
-               let platformImage = PlatformImage(data: artworkData) {
+            if let playlist, let cover = PlaylistCover.of(playlist) {
+                PlaylistCoverView(cover: cover, cornerRadius: 0)
+            } else if let artworkData,
+                      let platformImage = PlatformImage(data: artworkData) {
                 Image(platformImage: platformImage)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: DetailPageStyle.artworkSize, height: DetailPageStyle.artworkSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .shadow(color: .black.opacity(0.25), radius: 16, x: 0, y: 6)
-            } else if let playlist, let cover = PlaylistCover.of(playlist) {
-                PlaylistCoverView(cover: cover, cornerRadius: 10)
-                    .frame(width: DetailPageStyle.artworkSize, height: DetailPageStyle.artworkSize)
-                    .shadow(color: .black.opacity(0.25), radius: 16, x: 0, y: 6)
             } else {
-                RoundedRectangle(cornerRadius: 10)
+                Rectangle()
                     .fill(Color.secondary.opacity(0.2))
-                    .frame(width: DetailPageStyle.artworkSize, height: DetailPageStyle.artworkSize)
                     .overlay(
                         SymbolImage(playlistIcon)
                             .font(.system(size: 64))
@@ -135,13 +137,24 @@ struct PlaylistDetailView: View {
                     )
             }
         }
+        .detailArtworkFrame()
     }
 
     private var playlistInfo: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(playlist.map(PlaylistDisplay.name) ?? "")
-                .font(DetailPageStyle.titleFont)
-                .lineLimit(2)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(playlist.map(PlaylistDisplay.name) ?? "")
+                    .font(DetailPageStyle.titleFont)
+                    .lineLimit(2)
+
+                // The Music app marks its Favorite Songs list with a star after the title.
+                if isFavorites {
+                    Image(systemName: Icons.starFill)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.yellow)
+                        .accessibilityHidden(true)
+                }
+            }
 
             if let playlist = playlist {
                 HStack {
@@ -163,6 +176,10 @@ struct PlaylistDetailView: View {
         }
     }
 
+    private var isFavorites: Bool {
+        playlist.map { PlaylistCover.of($0) == .appleFavorites } ?? false
+    }
+
     private var playlistControls: some View {
         PlayShuffleButtons(
             onPlay: { playPlaylist() },
@@ -174,10 +191,12 @@ struct PlaylistDetailView: View {
                     Button(action: editRegularPlaylist) {
                         Label("Edit", systemImage: Icons.edit)
                     }
+                    .help("Edit")
                 } else if playlist?.type == .smart && playlist?.isUserEditable == true {
                     Button(action: editSmartPlaylistRules) {
                         Label("Edit", systemImage: Icons.edit)
                     }
+                    .help("Edit")
                 }
             }
         )

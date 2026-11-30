@@ -73,6 +73,23 @@
         }
       }
     },
+    "Song" : {
+      "comment" : "Track list column: a song's title with its album and artist.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Песня"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歌曲"
+          }
+        }
+      }
+    },
     "Swipe to Change Tracks" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -124,6 +141,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Недавние запросы"
+          }
+        }
+      }
+    },
+    "Time" : {
+      "comment" : "Track list column: a song's length.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Время"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "时间"
           }
         }
       }
@@ -7516,7 +7550,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Слушать"
+            "value" : "Воспроизвести"
           }
         },
         "zh-Hans" : {
