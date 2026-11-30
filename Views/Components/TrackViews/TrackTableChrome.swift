@@ -122,10 +122,10 @@ final class TrackTableContainer: NSView {
         scrollView.contentView.bounds.minY + scrollView.contentInsets.top
     }
 
-    private var pageHeaderHeight: CGFloat {
-        guard let pageHost else { return 0 }
-        return topSafeArea + pageHost.fittingSize.height
-    }
+    /// The page header's height, measured once per layout: the rows' top
+    /// inset and the column header's position must come from the same value,
+    /// or the rows slide under the column titles.
+    private var heroHeight: CGFloat = 0
 
     func scrollToTop() {
         layoutSubtreeIfNeeded()
@@ -138,7 +138,8 @@ final class TrackTableContainer: NSView {
         let top: CGFloat
         if pageHost != nil {
             scrollView.frame = bounds
-            top = pageHeaderHeight + headerHeight
+            heroHeight = pageHost?.fittingSize.height ?? 0
+            top = topSafeArea + heroHeight + headerHeight
         } else {
             scrollView.frame = NSRect(x: 0, y: headerHeight, width: bounds.width, height: bounds.height - headerHeight)
             top = 0
@@ -164,7 +165,6 @@ final class TrackTableContainer: NSView {
             return
         }
         let distance = max(0, scrolledDistance)
-        let heroHeight = pageHost.fittingSize.height
         pageHost.frame = NSRect(x: 0, y: topSafeArea - distance, width: bounds.width, height: heroHeight)
         // Pinned in the middle of the toolbar's band, as the Music app does.
         let stickyTop = max(0, (topSafeArea - headerHeight) / 2)
@@ -219,6 +219,13 @@ private final class ScrollEdgeEffectView: NSVisualEffectView {
 /// page, as anywhere else on it.
 private final class PageHeaderHostingView: NSHostingView<AnyView> {
     weak var scrollTarget: NSScrollView?
+
+    /// The header grew or shrank (cover loaded, title wrapped): the list
+    /// re-measures it and moves its rows and column titles together.
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        superview?.needsLayout = true
+    }
 
     override func scrollWheel(with event: NSEvent) {
         if let scrollTarget {

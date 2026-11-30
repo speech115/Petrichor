@@ -574,6 +574,11 @@ private final class TrackNSTableView: NSTableView {
         title.width = max(title.minWidth, width - spacing - others)
     }
 
+    /// Rows draw their own lines (`TrackRowView.drawSeparator`). The table's
+    /// grid would also rule the empty space above the first row, where the
+    /// page header scrolls, and below the last one.
+    override func drawGrid(inClipRect clipRect: NSRect) {}
+
     /// Lets a click on an artist or album name reach its cell instead of selecting the row.
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
         if let link = responder as? LinkCellView, let event, event.type == .leftMouseDown {
