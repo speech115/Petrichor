@@ -39,9 +39,18 @@ struct PlaylistDetailView: View {
 
     var body: some View {
         if let playlist = playlist {
-            VStack(spacing: 0) {
-                playlistHeader
-                playlistContent
+            GeometryReader { geometry in
+                if let list = trackList(of: playlist, topSafeArea: geometry.safeAreaInsets.top) {
+                    // The whole page scrolls with the songs, as in the Music
+                    // app: the list runs up under the toolbar, and the header
+                    // rides inside it (see `TrackTableContainer`).
+                    list.ignoresSafeArea(.container, edges: .top)
+                } else {
+                    VStack(spacing: 0) {
+                        playlistHeader
+                        playlistContent
+                    }
+                }
             }
             .artworkWash(gradientColors)
             .toolbar { playlistToolbar }
@@ -259,31 +268,39 @@ struct PlaylistDetailView: View {
                 // The table keeps its rows when handed none, so an empty search gets its own view.
                 ContentUnavailableView.search(text: searchText)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let playlist, !playlist.tracks.isEmpty {
-                TrackView(
-                    tracks: visibleTracks(of: playlist),
-                    selectedTrackID: $selectedTrackID,
-                    playlistID: playlistID,
-                    entityID: nil,
-                    sortOrder: $playlistSortOrder,
-                    onPlayTrack: { track in
-                        if let index = playlist.tracks.firstIndex(of: track) {
-                            playlistManager.playTrackFromPlaylist(playlist, at: index)
-                            selectedTrackID = track.id
-                        }
-                    },
-                    contextMenuItems: { track, _ in
-                        TrackContextMenu.createMenuItems(
-                            for: track,
-                            playlistManager: playlistManager,
-                            currentContext: .playlist(playlist)
-                        )
-                    }
-                )
             } else {
                 emptyPlaylistView
             }
         }
+    }
+
+    /// The songs with the page header scrolling above them, or nil when there
+    /// are none to show (empty playlist, nothing found).
+    private func trackList(of playlist: Playlist, topSafeArea: CGFloat) -> TrackView? {
+        let tracks = visibleTracks(of: playlist)
+        guard !tracks.isEmpty else { return nil }
+        return TrackView(
+            tracks: tracks,
+            selectedTrackID: $selectedTrackID,
+            playlistID: playlistID,
+            entityID: nil,
+            sortOrder: $playlistSortOrder,
+            onPlayTrack: { track in
+                if let index = playlist.tracks.firstIndex(of: track) {
+                    playlistManager.playTrackFromPlaylist(playlist, at: index)
+                    selectedTrackID = track.id
+                }
+            },
+            contextMenuItems: { track, _ in
+                TrackContextMenu.createMenuItems(
+                    for: track,
+                    playlistManager: playlistManager,
+                    currentContext: .playlist(playlist)
+                )
+            },
+            pageHeader: AnyView(playlistHeader),
+            topSafeArea: topSafeArea
+        )
     }
 
     // MARK: - Empty Playlist View

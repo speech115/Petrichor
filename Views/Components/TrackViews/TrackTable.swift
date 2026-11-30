@@ -22,6 +22,10 @@ struct TrackTable: NSViewRepresentable {
     let onPrimaryAction: (Track) -> Void
     let onToggleFavorite: (Track, Bool) -> Void
     let contextMenuItems: ([Track]) -> [ContextMenuItem]
+    /// A page header that scrolls with the rows, so the whole page scrolls.
+    var pageHeader: AnyView?
+    /// The window's top safe area the page header starts below.
+    var topSafeArea: CGFloat = 0
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -83,17 +87,19 @@ struct TrackTable: NSViewRepresentable {
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
-        // Rows scroll on under the floating player, and the last one stops above it.
+        // Rows scroll on under the floating player, and the last one stops
+        // above it; the container sets the insets.
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: PlayerView.reservedHeight, right: 0)
-        scrollView.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: PlayerView.reservedHeight, right: 0)
         coordinator.table = table
         coordinator.appliedRowSize = rowSize
         coordinator.applySortIndicator()
-        return TrackTableContainer(header: header, scrollView: scrollView)
+        let container = TrackTableContainer(header: header, scrollView: scrollView)
+        container.setPageHeader(pageHeader, topSafeArea: topSafeArea)
+        return container
     }
 
     func updateNSView(_ container: TrackTableContainer, context: Context) {
+        container.setPageHeader(pageHeader, topSafeArea: topSafeArea)
         context.coordinator.update(with: self)
     }
 
@@ -157,7 +163,7 @@ struct TrackTable: NSViewRepresentable {
             isApplyingState = false
             if scrollsToTopOnLoad, !tracks.isEmpty {
                 scrollsToTopOnLoad = false
-                table.scrollRowToVisible(0)
+                (table.enclosingScrollView?.superview as? TrackTableContainer)?.scrollToTop()
             }
             reloadVisibleRows()
             applySelection()

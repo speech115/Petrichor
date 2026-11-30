@@ -11,6 +11,9 @@ struct TrackView: View {
     @Binding var sortOrder: [KeyPathComparator<Track>]
     let onPlayTrack: (Track) -> Void
     let contextMenuItems: ([Track], PlaybackManager) -> [ContextMenuItem]
+    /// See `TrackTable`: a page header the whole page scrolls with.
+    var pageHeader: AnyView?
+    var topSafeArea: CGFloat = 0
 
     @AppStorage("trackTableRowSize")
     private var tableRowSize: TableRowSize = .expanded
@@ -25,7 +28,9 @@ struct TrackView: View {
             onPlayTrack: onPlayTrack,
             contextMenuItems: contextMenuItems,
             sortOrder: $sortOrder,
-            tableRowSize: $tableRowSize
+            tableRowSize: $tableRowSize,
+            pageHeader: pageHeader,
+            topSafeArea: topSafeArea
         )
     }
 }
