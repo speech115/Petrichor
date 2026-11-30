@@ -27,7 +27,7 @@ struct TrackTable: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> NSScrollView {
+    func makeNSView(context: Context) -> TrackTableContainer {
         let coordinator = context.coordinator
         let table = TrackNSTableView()
         // Edge to edge, as the Music app's song list: a square selection
@@ -55,16 +55,22 @@ struct TrackTable: NSViewRepresentable {
             table.addTableColumn(column.makeTableColumn(sortable: layout == .standard))
         }
 
-        switch layout {
-        case .standard:
+        // The column titles sit above the scrolling rows, not over them: a
+        // header inside the scroll view floats over the rows on a system bar,
+        // and the Music app's list has no bar. It is still AppKit's header
+        // view, so sorting, column dragging and its menu work as before.
+        table.headerView = nil
+        var header: NSTableHeaderView?
+        if layout == .standard {
             table.autosaveName = "TrackTableSongs"
-            table.headerView = TrackHeaderView()
             table.autosaveTableColumns = true
+            let headerView = TrackHeaderView()
+            headerView.tableView = table
             let headerMenu = NSMenu()
             headerMenu.delegate = coordinator
-            table.headerView?.menu = headerMenu
-        case .album:
-            table.headerView = nil
+            headerView.menu = headerMenu
+            coordinator.headerMenu = headerMenu
+            header = headerView
         }
         coordinator.applyColumnVisibility(to: table)
         // Connected after the autosave name: restoring the saved columns also
@@ -84,10 +90,10 @@ struct TrackTable: NSViewRepresentable {
         coordinator.table = table
         coordinator.appliedRowSize = rowSize
         coordinator.applySortIndicator()
-        return scrollView
+        return TrackTableContainer(header: header, scrollView: scrollView)
     }
 
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+    func updateNSView(_ container: TrackTableContainer, context: Context) {
         context.coordinator.update(with: self)
     }
 
@@ -97,6 +103,8 @@ struct TrackTable: NSViewRepresentable {
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         var parent: TrackTable
         weak var table: NSTableView?
+        /// The column header's menu, which toggles columns.
+        weak var headerMenu: NSMenu?
         var tracks: [Track]
         var appliedRowSize: TableRowSize
         private var isApplyingState = false
@@ -224,6 +232,8 @@ struct TrackTable: NSViewRepresentable {
             (table as? TrackNSTableView)?.fitColumns(to: table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width)
             // The subtitle drops what a visible column shows; the separators follow the title.
             table.reloadData()
+            // The header lives in the container, outside the scroll view.
+            table.enclosingScrollView?.superview?.needsLayout = true
         }
 
         // MARK: Data source and delegate
@@ -400,7 +410,7 @@ struct TrackTable: NSViewRepresentable {
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
             guard let table else { return }
-            if menu === table.headerView?.menu {
+            if menu === headerMenu {
                 for column in table.tableColumns where !TrackColumn.fixedIDs.contains(column.identifier.rawValue) {
                     let item = NSMenuItem(title: column.title, action: #selector(toggleColumn(_:)), keyEquivalent: "")
                     item.target = self
@@ -504,6 +514,9 @@ private struct TrackColumn {
 
     func makeTableColumn(sortable: Bool) -> NSTableColumn {
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+        let headerCell = TrackHeaderCell(textCell: title)
+        headerCell.drawsLeadingDivider = id == "duration"
+        column.headerCell = headerCell
         column.title = title
         column.minWidth = minWidth
         column.width = width ?? minWidth * 1.5
@@ -996,5 +1009,64 @@ private final class TrackTitleCellView: NSTableCellView {
     @objc
     private func tapped() {
         action?()
+    }
+}
+
+// MARK: - Header above the rows
+
+/// The column header over the scroll view, so rows never pass beneath it.
+final class TrackTableContainer: NSView {
+    private let header: NSTableHeaderView?
+    let scrollView: NSScrollView
+    private var observers: [NSObjectProtocol] = []
+
+    init(header: NSTableHeaderView?, scrollView: NSScrollView) {
+        self.header = header
+        self.scrollView = scrollView
+        super.init(frame: .zero)
+        addSubview(scrollView)
+        if let header {
+            addSubview(header)
+            // Detached from the scroll view, the header no longer hears of
+            // column changes from it.
+            let center = NotificationCenter.default
+            for name in [NSTableView.columnDidResizeNotification, NSTableView.columnDidMoveNotification] {
+                observers.append(center.addObserver(forName: name, object: header.tableView, queue: .main) { [weak header] _ in
+                    MainActor.assumeIsolated { header?.needsDisplay = true }
+                })
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        let headerHeight: CGFloat = header == nil ? 0 : 28
+        header?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: headerHeight)
+        scrollView.frame = NSRect(x: 0, y: headerHeight, width: bounds.width, height: bounds.height - headerHeight)
+        header?.needsDisplay = true
+    }
+}
+
+/// AppKit's header view drawing only its cells: no bar behind the titles,
+/// as the Music app's list.
+private final class TrackHeaderView: NSTableHeaderView {
+    override func draw(_ dirtyRect: NSRect) {
+        guard let tableView else { return }
+        for (index, column) in tableView.tableColumns.enumerated() where !column.isHidden {
+            let rect = headerRect(ofColumn: index)
+            guard rect.intersects(dirtyRect) else { continue }
+            column.headerCell.draw(withFrame: rect, in: self)
+        }
     }
 }
