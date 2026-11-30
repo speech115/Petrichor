@@ -122,6 +122,8 @@ struct PlaylistDetailView: View {
         Group {
             if let playlist, let cover = PlaylistCover.of(playlist) {
                 PlaylistCoverView(cover: cover, cornerRadius: 0)
+                    // The Music app keeps the cover tiles light in Dark Mode too.
+                    .environment(\.colorScheme, .light)
             } else if let artworkData,
                       let platformImage = PlatformImage(data: artworkData) {
                 Image(platformImage: platformImage)
@@ -240,6 +242,8 @@ struct PlaylistDetailView: View {
             VStack(spacing: 20) {
                 if let cover = PlaylistCover.of(playlist) {
                     PlaylistCoverView(cover: cover, cornerRadius: 12)
+                        // The Music app keeps the cover tiles light in Dark Mode too.
+                        .environment(\.colorScheme, .light)
                         .frame(width: 80, height: 80)
                 } else {
                     SymbolImage(playlistIcon)
