@@ -203,6 +203,7 @@ struct TrackTableView: View {
         if let playlistID = playlistID,
            let playlist = playlistManager.playlists.first(where: { $0.id == playlistID }) {
             playlistManager.currentPlaylist = playlist
+            playlistManager.queueSourceName = playlist.name
             playlistManager.currentQueueSource = .playlist
         } else {
             playlistManager.currentQueueSource = .library
@@ -278,6 +279,7 @@ struct TrackTableView: View {
         if let firstTrack = tracksForPlayback.first {
             playlistManager.playTrack(firstTrack, fromTracks: tracksForPlayback)
             playlistManager.currentPlaylist = playlist
+            playlistManager.queueSourceName = playlist.name
             playlistManager.currentQueueSource = .playlist
         }
     }

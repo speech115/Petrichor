@@ -87,6 +87,34 @@ struct ContentView: View {
         // No divider under the title bar, as in the Music app: the sidebar's
         // material runs up to the window's top edge around the window buttons.
         mainContentArea
+        // Queue, lyrics and track info open as the window's inspector, as the
+        // Music app's queue: a full-height column on the right, and the
+        // content with its toolbar items narrows to make room for it.
+        .inspector(isPresented: isSidePanelPresented) {
+            sidePanel
+                .inspectorColumnWidth(min: 280, ideal: 300, max: 420)
+                // The column's own toolbar items, as the Music app's queue has:
+                // they give the inspector its toolbar section, so the content's
+                // items stop at the column's edge.
+                .toolbar {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button {
+                            playlistManager.toggleShuffle()
+                        } label: {
+                            Label("Shuffle", systemImage: Icons.shuffleFill)
+                        }
+                        .tint(playlistManager.isShuffleEnabled ? .accentColor : nil)
+                        .help(playlistManager.isShuffleEnabled ? String(localized: "Disable Shuffle") : String(localized: "Enable Shuffle"))
+
+                        Button {
+                            playlistManager.toggleRepeatMode()
+                        } label: {
+                            Label("Repeat", systemImage: Icons.repeatIcon(for: playlistManager.repeatMode))
+                        }
+                        .help(playlistManager.repeatMode.tooltip)
+                    }
+                }
+        }
         // One toolbar for the whole window, as in the Music app: its height
         // holds on every page, and a page adds its own items after this space.
         .toolbar {
@@ -262,17 +290,6 @@ struct ContentView: View {
                         .overlay(alignment: .bottom) {
                             playerCapsule
                         }
-                        // Queue, lyrics and track info float over the content
-                        // as a glass card, as the Music app's Playing Next: the
-                        // list underneath keeps its width, and the card sits
-                        // between the toolbar and the player.
-                        .overlay(alignment: .topTrailing) {
-                            if rightSidebarContent != .none {
-                                floatingSidePanel
-                                    .transition(.move(edge: .trailing).combined(with: .opacity))
-                            }
-                        }
-                        .animation(.snappy(duration: 0.3), value: rightSidebarContent == .none)
                 },
                 right: {
                     EmptyView()
@@ -360,15 +377,11 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var floatingSidePanel: some View {
-        sidePanel
-            .frame(width: 340)
-            .frame(maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .modifier(SidePanelGlass())
-            .padding(.top, 8)
-            .padding(.trailing, 12)
-            .padding(.bottom, PlayerView.reservedHeight)
+    private var isSidePanelPresented: Binding<Bool> {
+        Binding(
+            get: { rightSidebarContent != .none },
+            set: { if !$0 { rightSidebarContent = .none } }
+        )
     }
 
     @ViewBuilder private var sidePanel: some View {
@@ -689,18 +702,4 @@ class WindowManager {
             let coordinator = AppCoordinator()
             return coordinator.playlistManager
         }())
-}
-
-/// The floating side panel's glass, the material the Music app's panels use;
-/// a thick material before Liquid Glass.
-private struct SidePanelGlass: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        } else {
-            content
-                .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .shadow(color: .black.opacity(0.15), radius: 20, y: 8)
-        }
-    }
 }

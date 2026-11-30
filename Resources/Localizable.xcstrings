@@ -70,6 +70,23 @@
         }
       }
     },
+    "Queued" : {
+      "comment" : "Title of the main window queue column.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На очереди"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待播清单"
+          }
+        }
+      }
+    },
     "Reset Library" : {
       "localizations" : {
         "ru" : {
@@ -103,6 +120,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌曲"
+          }
+        }
+      }
+    },
+    "Source: %@" : {
+      "comment" : "Queue column: the playlist the queue plays from.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Источник: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来源：%@"
           }
         }
       }
