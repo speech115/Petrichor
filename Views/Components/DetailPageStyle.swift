@@ -39,17 +39,19 @@ struct PlayShuffleButtons<Extra: View>: View {
             }
             .buttonStyle(RoundActionButtonStyle())
             .help("Shuffle")
+            .disabled(isDisabled)
 
             Button(action: onPlay) {
                 Label("Play", systemImage: Icons.playFill)
             }
             .buttonStyle(PlayCapsuleButtonStyle())
+            .disabled(isDisabled)
 
+            // Edit stays enabled on an empty playlist: it is how one gets filled.
             extra()
                 .labelStyle(.iconOnly)
                 .buttonStyle(RoundActionButtonStyle())
         }
-        .disabled(isDisabled)
     }
 }
 
