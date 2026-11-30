@@ -166,12 +166,13 @@ final class TrackTableContainer: NSView {
         }
         let distance = max(0, scrolledDistance)
         pageHost.frame = NSRect(x: 0, y: topSafeArea - distance, width: bounds.width, height: heroHeight)
-        // Pinned in the middle of the toolbar's band, as the Music app does.
-        let stickyTop = max(0, (topSafeArea - headerHeight) / 2)
+        // Pin directly beneath the window's toolbar band so column titles
+        // never collide with toolbar buttons or the search field.
+        let stickyTop = topSafeArea
         let headerY = max(stickyTop, topSafeArea + heroHeight - distance)
         header?.frame = NSRect(x: 0, y: headerY, width: bounds.width, height: headerHeight)
-        // Only once something has scrolled under the band.
-        let bandBottom = max(topSafeArea, stickyTop + headerHeight) + 14
+        // Only once content reaches the toolbar / pinned header band.
+        let bandBottom = stickyTop + (header != nil && headerY <= stickyTop ? headerHeight : 0) + 12
         edgeEffect.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bandBottom)
         edgeEffect.alphaValue = min(1, distance / 24)
     }
@@ -236,15 +237,26 @@ private final class PageHeaderHostingView: NSHostingView<AnyView> {
     }
 }
 
-/// AppKit's header view drawing only its cells: no bar behind the titles,
-/// as the Music app's list.
+/// AppKit's header view drawing only its cells and native sort indicators:
+/// no bar behind the titles, as the Music app's list.
 final class TrackHeaderView: NSTableHeaderView {
     override func draw(_ dirtyRect: NSRect) {
         guard let tableView else { return }
+        let primarySort = tableView.sortDescriptors.first
         for (index, column) in tableView.tableColumns.enumerated() where !column.isHidden {
             let rect = headerRect(ofColumn: index)
             guard rect.intersects(dirtyRect) else { continue }
             column.headerCell.draw(withFrame: rect, in: self)
+            if let primarySort,
+               let key = primarySort.key,
+               column.sortDescriptorPrototype?.key == key {
+                column.headerCell.drawSortIndicator(
+                    withFrame: rect,
+                    in: self,
+                    ascending: primarySort.ascending,
+                    priority: 0
+                )
+            }
         }
     }
 }
@@ -298,12 +310,26 @@ final class TrackRowView: NSTableRowView {
     var textOffset: CGFloat = 0 {
         didSet { if oldValue != textOffset { needsDisplay = true } }
     }
+    var isLastRow = false {
+        didSet { if oldValue != isLastRow { needsDisplay = true } }
+    }
 
     /// Measured from the title cell itself: the table style insets cells
     /// inside their columns by its own padding.
     private var separatorInset: CGFloat {
         guard titleColumn >= 0, let cell = view(atColumn: titleColumn) as? NSView else { return 0 }
         return cell.frame.minX + textOffset
+    }
+
+    /// Ends right past the "…" button (or the last visible cell).
+    private var separatorEnd: CGFloat {
+        if let tableView = superview as? NSTableView {
+            let moreColumn = tableView.column(withIdentifier: NSUserInterfaceItemIdentifier("more"))
+            if moreColumn >= 0, let cell = view(atColumn: moreColumn) as? NSView {
+                return min(bounds.width, cell.frame.minX + 28)
+            }
+        }
+        return bounds.width - 28
     }
 
     override var isSelected: Bool {
@@ -313,13 +339,13 @@ final class TrackRowView: NSTableRowView {
     /// AppKit's override point for the grid's horizontal line: the same line
     /// in the table's grid color, from the title's text to the row's end.
     override func drawSeparator(in dirtyRect: NSRect) {
-        // The selection's own fill marks the row; a line through it would not.
-        guard !isSelected else { return }
+        // The selection's own fill marks the row; a line through it or after the last row would not.
+        guard !isSelected, !isLastRow else { return }
         let gridColor = (superview as? NSTableView)?.gridColor ?? .separatorColor
         gridColor.setFill()
         let height = 1 / (window?.backingScaleFactor ?? 2)
-        // The line stops just past the "…", as in the Music app.
-        let end = bounds.width - 32
-        NSRect(x: separatorInset, y: bounds.maxY - height, width: max(0, end - separatorInset), height: height).fill()
+        let start = separatorInset
+        let end = separatorEnd
+        NSRect(x: start, y: bounds.maxY - height, width: max(0, end - start), height: height).fill()
     }
 }

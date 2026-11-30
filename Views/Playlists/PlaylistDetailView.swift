@@ -54,6 +54,7 @@ struct PlaylistDetailView: View {
             }
             .artworkWash(gradientColors)
             .toolbar { playlistToolbar }
+            .searchable(text: $searchText, placement: .toolbar, prompt: Text("Find in Playlist"))
             .task(id: playlistArtworkTaskID) {
                 let fresh = await playlist.warmArtworkCacheIfNeeded()
                 // nil with empty tracks means "not loaded yet", not "no artwork"
@@ -212,8 +213,7 @@ struct PlaylistDetailView: View {
     // MARK: - Toolbar
 
     /// The Music app's playlist toolbar: "…" and the list options share one
-    /// glass group, then "Find in Playlist". The window's toolbar puts a
-    /// flexible space before them, so they sit together at the right.
+    /// glass group, followed by the native `.searchable` toolbar field.
     @ToolbarContentBuilder private var playlistToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .automatic) {
             Menu {
@@ -240,26 +240,13 @@ struct PlaylistDetailView: View {
             )
             .id(playlistID)
         }
-        if #available(macOS 26.0, *) {
-            ToolbarSpacer(.fixed)
-        }
-        ToolbarItem(placement: .automatic) {
-            PlaylistSearchField(text: $searchText)
-        }
     }
 
     // MARK: - Playlist Content
 
-    /// The tracks "Find in Playlist" leaves: title, artist or album containing
-    /// the text, ignoring case and diacritics.
+    /// The tracks "Find in Playlist" leaves, using the shared multi-word matcher.
     private func visibleTracks(of playlist: Playlist) -> [Track] {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return playlist.tracks }
-        return playlist.tracks.filter {
-            $0.title.localizedStandardContains(query)
-                || $0.displayArtist.localizedStandardContains(query)
-                || $0.displayAlbum.localizedStandardContains(query)
-        }
+        PlaylistFind.filter(playlist.tracks, query: searchText)
     }
 
     private var playlistContent: some View {
@@ -557,31 +544,4 @@ struct PlaylistDetailView: View {
             return coordinator.playbackManager
         }())
         .frame(height: 600)
-}
-
-/// "Find in Playlist": a magnifying glass and a plain field, drawn by the
-/// toolbar's own glass capsule, as the Music app's.
-private struct PlaylistSearchField: View {
-    @Binding var text: String
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField("Find in Playlist", text: $text)
-                .textFieldStyle(.plain)
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Clear")
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(width: 300)
-    }
 }

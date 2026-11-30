@@ -40,12 +40,12 @@ struct PanelToolbarButton<Label: View>: View {
 extension View {
     /// Backdrop behind a floating control cluster (e.g. the mini player's window
     /// buttons / queue-lyrics toolbar, or the immersive toolbar) so its glyphs stay
-    /// legible over any artwork. Uses Liquid Glass on macOS 26+, falling back to a
-    /// blurred, slightly-tinted material capsule on earlier releases.
+    /// legible over any artwork. Uses interactive Liquid Glass on macOS 26+, falling
+    /// back to a blurred, slightly-tinted material capsule on earlier releases.
     @ViewBuilder
-    func floatingControlClusterBackground() -> some View {
+    func floatingControlClusterBackground(interactive: Bool = false) -> some View {
         if #available(macOS 26.0, *) {
-            glassEffect(.regular, in: Capsule())
+            glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule())
         } else {
             background(
                 Capsule()
@@ -53,6 +53,28 @@ extension View {
                     .overlay(Capsule().fill(.black.opacity(0.12)))
                     .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 0.5))
             )
+            .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 6)
+        }
+    }
+
+    /// Native soft scroll-edge blur under the unified toolbar on macOS 26+.
+    @ViewBuilder
+    func softTopScrollEdgeEffect() -> some View {
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            self
+        }
+    }
+
+    /// Native interactive Liquid Glass circle for floating action overlays (e.g. tile Play button).
+    @ViewBuilder
+    func interactiveGlassCircle() -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            background(Circle().fill(.regularMaterial))
+                .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
         }
     }
 }

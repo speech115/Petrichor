@@ -39,7 +39,11 @@ struct HomePage: View {
                 if !shelfPlaylists.isEmpty {
                     EntityShelf(title: String(localized: "Playlists"), horizontalInset: Self.margin) {
                         ForEach(shelfPlaylists) { playlist in
-                            PlaylistTile(playlist: playlist) { onOpenPlaylist(playlist) }
+                            PlaylistTile(
+                                playlist: playlist,
+                                onPlay: { playPlaylist(playlist) },
+                                onOpen: { onOpenPlaylist(playlist) }
+                            )
                         }
                     }
                 }
@@ -57,6 +61,7 @@ struct HomePage: View {
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .softTopScrollEdgeEffect()
         // Reloaded whenever Home is shown: the shelf follows what was just played.
         .task(id: libraryManager.libraryRevision) {
             await loadRecentAlbums()
@@ -87,11 +92,40 @@ struct HomePage: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 16) {
                     ForEach(recentAlbums) { album in
-                        EntityTile(entity: album, subtitle: album.artistName, size: Self.tileSize) { onOpenEntity(album) }
+                        EntityTile(
+                            entity: album,
+                            subtitle: album.artistName,
+                            size: Self.tileSize,
+                            onPlay: { playAlbum(album) },
+                            onOpen: { onOpenEntity(album) }
+                        )
                     }
                 }
             }
             .contentMargins(.horizontal, Self.margin, for: .scrollContent)
+        }
+    }
+
+    private func playAlbum(_ album: AlbumEntity) {
+        let tracks = libraryManager.getTracksForAlbum(album)
+        guard let first = tracks.first else { return }
+        playlistManager.playTrack(first, fromTracks: tracks)
+        playlistManager.currentQueueSource = .library
+    }
+
+    private func playPlaylist(_ playlist: Playlist) {
+        Task {
+            if playlist.tracks.isEmpty {
+                if playlist.type == .smart {
+                    await playlistManager.loadSmartPlaylistTracks(playlist)
+                } else {
+                    await playlistManager.loadPlaylistTracks(for: playlist.id)
+                }
+            }
+            if let updated = playlistManager.playlists.first(where: { $0.id == playlist.id }),
+               !updated.tracks.isEmpty {
+                playlistManager.playTrackFromPlaylist(updated, at: 0)
+            }
         }
     }
 
@@ -115,9 +149,8 @@ struct HomePage: View {
     private func loadRecentAlbums() async {
         let library = libraryManager
         let counts = Dictionary(
-            library.albumEntities.compactMap { album in album.albumId.map { ($0, album.trackCount) } },
-            uniquingKeysWith: { first, _ in first }
-        )
+            library.albumEntities.compactMap { album in album.albumId.map { ($0, album.trackCount) } }
+        ) { first, _ in first }
         let albums = await Task.detached(priority: .userInitiated) {
             library.recentlyPlayedAlbums(trackCountsByAlbumID: counts)
         }.value
@@ -134,21 +167,46 @@ struct HomePage: View {
 /// the four-cover collage) with the name and song count under it.
 private struct PlaylistTile: View {
     let playlist: Playlist
+    var onPlay: (() -> Void)?
     let onOpen: () -> Void
 
     private static let size = HomePage.tileSize
 
     @EnvironmentObject private var libraryManager: LibraryManager
     @State private var artwork: SidebarItemArtwork?
+    @State private var isHovered = false
 
     var body: some View {
-        Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 6) {
-                cover
-                    .frame(width: Self.size, height: Self.size)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottomLeading) {
+                Button(action: onOpen) {
+                    cover
+                        .frame(width: Self.size, height: Self.size)
+                        .clipShape(shape)
+                        .overlay {
+                            shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        }
+                        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
+                }
+                .buttonStyle(.plain)
 
+                if let onPlay, playlist.trackCount > 0, isHovered {
+                    Button(action: onPlay) {
+                        Image(systemName: Icons.playFill)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.plain)
+                    .interactiveGlassCircle()
+                    .padding(8)
+                    .help("Play")
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
+            }
+
+            Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(PlaylistDisplay.name(for: playlist))
                         .font(.system(size: 13, weight: .semibold))
@@ -157,11 +215,17 @@ private struct PlaylistTile: View {
                         .foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
+                .frame(width: Self.size, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(width: Self.size, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .frame(width: Self.size, alignment: .leading)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.15)) {
+                isHovered = hovering
+            }
+        }
         .task(id: playlist.id) {
             artwork = PlaylistSidebarArtwork.resolve(for: playlist)
             if artwork == nil {

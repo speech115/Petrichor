@@ -16,6 +16,8 @@ struct PlayerView: View {
     /// The level the speaker in the volume pill restores after a mute.
     @State private var volumeBeforeMute: Float = 0.7
     @State private var isHoveringPlayer = false
+    @State private var volumeCollapseTask: Task<Void, Never>?
+    @Namespace private var glassNamespace
 
     /// Fixed height of the capsule.
     static let height: CGFloat = 56
@@ -50,16 +52,21 @@ struct PlayerView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: Self.height)
-        .floatingControlClusterBackground()
-        .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 6)
+        .floatingControlClusterBackground(interactive: true)
         // The open volume pill folds back once the pointer leaves the player,
         // as in the Music app.
         .onHover { hovering in
             isHoveringPlayer = hovering
+            volumeCollapseTask?.cancel()
             guard !hovering, showingVolume else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                if !isHoveringPlayer { showingVolume = false }
+            volumeCollapseTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled, !isHoveringPlayer else { return }
+                showingVolume = false
             }
+        }
+        .onDisappear {
+            volumeCollapseTask?.cancel()
         }
     }
 
@@ -111,8 +118,8 @@ struct PlayerView: View {
 
     /// As in the Music app, the volume button opens its slider inside the
     /// capsule, in place of Lyrics, Queue and AirPlay.
-    private var panelButtons: some View {
-        HStack(spacing: 2) {
+    @ViewBuilder private var panelButtons: some View {
+        let content = HStack(spacing: 2) {
             moreMenu
 
             if showingVolume {
@@ -125,6 +132,14 @@ struct PlayerView: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: showingVolume)
+
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: 8) {
+                content
+            }
+        } else {
+            content
+        }
     }
 
     private var panelToggles: some View {
@@ -155,15 +170,21 @@ struct PlayerView: View {
         }
     }
 
-    /// The open volume control: a thick slider and the speaker that closes
-    /// it, on a lighter pill, as in the Music app.
-    private var volumePill: some View {
-        HStack(spacing: 8) {
-            VolumeSlider(volume: Binding(
-                get: { playbackManager.volume },
-                set: { playbackManager.setVolume($0) }
-            ))
+    /// The open volume control: a native slider and the speaker mute button
+    /// inside an interactive glass pill, as in the Music app.
+    @ViewBuilder private var volumePill: some View {
+        let pill = HStack(spacing: 8) {
+            Slider(
+                value: Binding(
+                    get: { Double(playbackManager.volume) },
+                    set: { playbackManager.setVolume(Float($0)) }
+                ),
+                in: 0...1
+            )
+            .controlSize(.small)
+            .tint(.primary)
             .frame(width: 104)
+            .accessibilityLabel(String(localized: "Volume"))
 
             // The speaker mutes and unmutes, as the Music app's does.
             Button(action: toggleMute) {
@@ -180,19 +201,34 @@ struct PlayerView: View {
         .padding(.leading, 12)
         .padding(.trailing, 6)
         .frame(height: 36)
-        .background(Capsule().fill(Color.primary.opacity(0.06)))
+
+        if #available(macOS 26.0, *) {
+            pill
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .glassEffectID("volume", in: glassNamespace)
+        } else {
+            pill
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+        }
     }
 
     private var moreMenu: some View {
         Menu {
-            Button("Open Mini Player") { MiniPlayerWindowManager.shared.show() }
-            Button("Open Immersive Mode") {
+            if !currentTrackContextMenuItems.isEmpty {
+                TrackContextMenuContent(items: currentTrackContextMenuItems)
+                Divider()
+            }
+            Button("Open Mini Player", systemImage: Icons.miniPlayer) {
+                MiniPlayerWindowManager.shared.show()
+            }
+            Button("Open Immersive Mode", systemImage: Icons.immersive) {
                 // Routed through ContentView to centralize the open animation + toolbar handling.
                 NotificationCenter.default.post(name: .toggleImmersivePlayer, object: nil)
             }
             if let track = playbackManager.currentTrack {
-                Divider()
-                Button("Show Info") { rightSidebarContent = .trackDetail(track) }
+                Button("Show Info", systemImage: Icons.infoCircle) {
+                    rightSidebarContent = .trackDetail(track)
+                }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -211,8 +247,8 @@ struct PlayerView: View {
         .accessibilityLabel(String(localized: "More"))
     }
 
-    private var volumeButton: some View {
-        Button {
+    @ViewBuilder private var volumeButton: some View {
+        let button = Button {
             showingVolume = true
         } label: {
             Image(systemName: volumeIcon)
@@ -224,6 +260,12 @@ struct PlayerView: View {
         .buttonStyle(ControlButtonStyle())
         .help("Volume")
         .accessibilityLabel(String(localized: "Volume"))
+
+        if #available(macOS 26.0, *) {
+            button.glassEffectID("volume", in: glassNamespace)
+        } else {
+            button
+        }
     }
 
     // MARK: - Building blocks
@@ -309,6 +351,8 @@ private struct PlayerLCD: View, Equatable {
     let contextMenuItems: [ContextMenuItem]
     let playlistManager: PlaylistManager
 
+    @State private var isHovered = false
+
     static let artworkSize: CGFloat = 38
     static let height: CGFloat = 44
     /// Where the text (and the seek line under it) starts.
@@ -321,57 +365,65 @@ private struct PlayerLCD: View, Equatable {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            CrossfadeArtwork(artwork: artwork, cornerRadius: 4, iconSize: 14, maxPixelSize: 96)
-                .frame(width: Self.artworkSize, height: Self.artworkSize)
-                .onTapGesture {
-                    guard let track else { return }
-                    NotificationCenter.default.post(
-                        name: NSNotification.Name("ShowTrackInfo"),
-                        object: nil,
-                        userInfo: ["track": track]
-                    )
-                }
-
+        Group {
             if let track {
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(track.title)
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .help(track.title)
-
-                        FavoriteButtonView(trackId: track.id, isFavorite: track.isFavorite) {
-                            playlistManager.toggleFavorite(for: track)
+                HStack(spacing: 10) {
+                    CrossfadeArtwork(artwork: artwork, cornerRadius: 4, iconSize: 14, maxPixelSize: 96)
+                        .frame(width: Self.artworkSize, height: Self.artworkSize)
+                        .onTapGesture {
+                            NotificationCenter.default.post(
+                                name: NSNotification.Name("ShowTrackInfo"),
+                                object: nil,
+                                userInfo: ["track": track]
+                            )
                         }
-                    }
 
-                    HStack(spacing: 0) {
-                        Text(track.displayArtist)
-                            .link { TrackContextMenu.goToArtist(of: track) }
-                        if !track.displayAlbum.isEmpty {
-                            Text(" — ")
-                            Text(track.displayAlbum)
-                                .link { TrackContextMenu.goToAlbum(of: track) }
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 6) {
+                            Text(track.title)
+                                .font(.system(size: 12, weight: .semibold))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .help(track.title)
+
+                            FavoriteButtonView(
+                                trackId: track.id,
+                                isFavorite: track.isFavorite,
+                                showWhenUnfavorited: isHovered
+                            ) {
+                                playlistManager.toggleFavorite(for: track)
+                            }
                         }
+
+                        HStack(spacing: 0) {
+                            Text(track.displayArtist)
+                                .link { TrackContextMenu.goToArtist(of: track) }
+                            if !track.displayAlbum.isEmpty {
+                                Text(" — ")
+                                Text(track.displayAlbum)
+                                    .link { TrackContextMenu.goToAlbum(of: track) }
+                            }
+                        }
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     }
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    // Text at the top, the seek line drawn under it at the bottom.
+                    .padding(.top, 2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-                // Text at the top, the seek line drawn under it at the bottom.
-                .padding(.top, 2)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
-                Text("Not Playing")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                // Centered monochrome mark when idle, matching the Music app's capsule.
+                Image(systemName: Icons.musicNote)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel(String(localized: "Not Playing"))
             }
         }
         .frame(height: Self.height)
+        .onHover { isHovered = $0 }
         .contextMenu {
             TrackContextMenuContent(items: contextMenuItems)
         }
@@ -421,45 +473,4 @@ private struct AirPlayButton: NSViewRepresentable {
     }
 
     func updateNSView(_ picker: AVRoutePickerView, context: Context) {}
-}
-
-/// The Music app's volume slider: a thick capsule filled in the label color
-/// up to the level, dragged or clicked anywhere along it.
-private struct VolumeSlider: View {
-    @Binding var volume: Float
-    @Environment(\.colorScheme)
-    private var colorScheme
-
-    /// Solid black or white: on the capsule's glass `Color.primary` turns vibrant gray.
-    private var fill: Color {
-        colorScheme == .dark ? .white : .black
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            ZStack(alignment: .leading) {
-                Capsule().fill(fill.opacity(0.15))
-                Capsule()
-                    .fill(fill)
-                    .frame(width: max(6, width * CGFloat(volume)))
-            }
-            .frame(height: 6)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        volume = Float(min(max(value.location.x / max(width, 1), 0), 1))
-                    }
-            )
-        }
-        .frame(height: 20)
-        // VoiceOver gets a real slider, arrow keys and all.
-        .accessibilityRepresentation {
-            Slider(value: $volume, in: 0...1) {
-                Text("Volume")
-            }
-        }
-    }
 }

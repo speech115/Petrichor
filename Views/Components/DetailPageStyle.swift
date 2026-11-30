@@ -21,11 +21,23 @@ extension View {
             }
             .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 4)
     }
+
+    /// Circular artist portrait frame matching `detailArtworkFrame()`.
+    func detailArtistArtworkFrame() -> some View {
+        frame(width: DetailPageStyle.artworkSize, height: DetailPageStyle.artworkSize)
+            .clipShape(Circle())
+            .overlay {
+                Circle()
+                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 4)
+    }
 }
 
-/// The detail pages' actions as in the Music app: a round gray Shuffle, then
-/// Play as a capsule filled with the label color. `extra` adds page-specific
-/// round buttons (Edit); give them an icon-only label.
+/// The detail pages' actions as in the Music app: a round glass Shuffle, then
+/// Play as a prominent capsule, followed by optional round glass actions (Edit).
+/// Uses native macOS 26 `.glass` / `.glassProminent` button styles, falling back
+/// to `.bordered` / `.borderedProminent` on macOS 14–15.
 struct PlayShuffleButtons<Extra: View>: View {
     let onPlay: () -> Void
     let onShuffle: () -> Void
@@ -34,23 +46,59 @@ struct PlayShuffleButtons<Extra: View>: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button(action: onShuffle) {
-                Image(systemName: Icons.shuffleFill)
-            }
-            .buttonStyle(RoundActionButtonStyle())
-            .help("Shuffle")
-            .disabled(isDisabled)
+            shuffleButton
+            playButton
+            extraButtons
+        }
+        .controlSize(.large)
+    }
 
-            Button(action: onPlay) {
-                Label("Play", systemImage: Icons.playFill)
-            }
-            .buttonStyle(PlayCapsuleButtonStyle())
-            .disabled(isDisabled)
+    @ViewBuilder private var shuffleButton: some View {
+        let button = Button(action: onShuffle) {
+            Image(systemName: Icons.shuffleFill)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 22, height: 22)
+        }
+        .buttonBorderShape(.circle)
+        .help("Shuffle")
+        .disabled(isDisabled)
 
-            // Edit stays enabled on an empty playlist: it is how one gets filled.
-            extra()
-                .labelStyle(.iconOnly)
-                .buttonStyle(RoundActionButtonStyle())
+        if #available(macOS 26.0, *) {
+            button.buttonStyle(.glass)
+        } else {
+            button.buttonStyle(.bordered)
+        }
+    }
+
+    @ViewBuilder private var playButton: some View {
+        let button = Button(action: onPlay) {
+            Label("Play", systemImage: Icons.playFill)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color(platformColor: .windowBackgroundColor))
+                .padding(.horizontal, 10)
+        }
+        .buttonBorderShape(.capsule)
+        .tint(.primary)
+        .disabled(isDisabled)
+
+        if #available(macOS 26.0, *) {
+            button.buttonStyle(.glassProminent)
+        } else {
+            button.buttonStyle(.borderedProminent)
+        }
+    }
+
+    @ViewBuilder private var extraButtons: some View {
+        // Edit stays enabled on an empty playlist: it is how one gets filled.
+        let content = extra()
+            .labelStyle(.iconOnly)
+            .font(.system(size: 14, weight: .semibold))
+            .buttonBorderShape(.circle)
+
+        if #available(macOS 26.0, *) {
+            content.buttonStyle(.glass)
+        } else {
+            content.buttonStyle(.bordered)
         }
     }
 }
@@ -58,40 +106,6 @@ struct PlayShuffleButtons<Extra: View>: View {
 extension PlayShuffleButtons where Extra == EmptyView {
     init(onPlay: @escaping () -> Void, onShuffle: @escaping () -> Void, isDisabled: Bool = false) {
         self.init(onPlay: onPlay, onShuffle: onShuffle, isDisabled: isDisabled) { EmptyView() }
-    }
-}
-
-/// Play: the label color filled in, the page color for its text, so it is
-/// black on light pages and white on dark ones.
-private struct PlayCapsuleButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled)
-    private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(Color(platformColor: .windowBackgroundColor))
-            .padding(.horizontal, 22)
-            .frame(height: 36)
-            .background(Capsule().fill(Color.primary))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.35)
-            .contentShape(Capsule())
-    }
-}
-
-/// Shuffle, Edit: a gray disc with the glyph in the label color.
-private struct RoundActionButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled)
-    private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(.primary)
-            .frame(width: 36, height: 36)
-            .background(Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.07)))
-            .opacity(isEnabled ? 1 : 0.35)
-            .contentShape(Circle())
     }
 }
 

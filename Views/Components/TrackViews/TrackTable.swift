@@ -139,6 +139,10 @@ struct TrackTable: NSViewRepresentable {
                 table.rowHeight = parent.rowSize.rowHeight
                 reloadAll()
             } else if oldTracks.count != tracks.count || !oldTracks.elementsEqual(tracks, by: { $0.id == $1.id }) {
+                if parent.layout == .album {
+                    applyColumnVisibility(to: table)
+                    (table as? TrackNSTableView)?.fitColumns(to: table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width)
+                }
                 reloadAll()
             } else if oldParent.showsTrackNumbers != parent.showsTrackNumbers {
                 reloadAll()
@@ -218,7 +222,13 @@ struct TrackTable: NSViewRepresentable {
             case .standard:
                 return Set(TrackColumn.storedVisibleIDs())
             case .album:
-                return ["trackNumber", "title", "artist", "duration", "more"]
+                // Match Apple Music's album tracklist: favorite gutter, track #,
+                // title, time and "…"; show Artist only on multi-artist albums.
+                var ids: Set<String> = ["favorite", "trackNumber", "title", "duration", "more"]
+                if Set(tracks.map(\.displayArtist)).count > 1 {
+                    ids.insert("artist")
+                }
+                return ids
             }
         }
 
@@ -325,6 +335,7 @@ struct TrackTable: NSViewRepresentable {
                 ?? TrackRowView()
             rowView.identifier = TrackRowView.identifier
             (rowView.titleColumn, rowView.textOffset) = separatorInset(in: tableView)
+            rowView.isLastRow = row == tracks.count - 1
             return rowView
         }
 
@@ -811,6 +822,9 @@ private final class TrackTitleCellView: NSTableCellView {
     private var trackKey: String?
     private var artworkTask: Task<Void, Never>?
     private var action: (() -> Void)?
+    private var alwaysShowsButton = false
+    private var isHovered = false
+    private var hoverTrackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -867,13 +881,13 @@ private final class TrackTitleCellView: NSTableCellView {
         subtitleLabel.isHidden = subtitle == nil
 
         let expanded = rowSize == .expanded
-        let showsButton = isCurrent || isSelected
+        if trackKey != track.id { isHovered = false }
+        alwaysShowsButton = isCurrent || isSelected
         artwork.isHidden = !expanded
-        dimmer.isHidden = !(expanded && showsButton)
-        playButton.isHidden = !showsButton
         let symbol = isCurrent && isPlaying ? Icons.pauseFill : Icons.playFill
         playButton.image = .symbol(symbol, size: expanded ? 20 : 14)
         playButton.contentTintColor = expanded ? .white : .labelColor
+        updatePlayOverlay()
 
         if expanded {
             loadArtwork(for: track, database: database)
@@ -882,6 +896,31 @@ private final class TrackTitleCellView: NSTableCellView {
             artworkTask?.cancel()
         }
         needsLayout = true
+    }
+
+    private func updatePlayOverlay() {
+        let expanded = rowSize == .expanded
+        let showsButton = alwaysShowsButton || isHovered
+        dimmer.isHidden = !(expanded && showsButton)
+        playButton.isHidden = !showsButton
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        updatePlayOverlay()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updatePlayOverlay()
     }
 
     private func loadArtwork(for track: Track, database: DatabaseManager) {

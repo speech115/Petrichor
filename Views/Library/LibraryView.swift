@@ -18,6 +18,7 @@ struct LibraryView: View {
     @State private var trackTableSortOrder = [KeyPathComparator(\Track.title)]
     @State private var filterUpdateTask: Task<Void, Never>?
     @State private var lastFilterUpdateAt: Date = .distantPast
+    @State private var searchText = ""
     @Binding var pendingFilter: LibraryFilterRequest?
 
     var body: some View {
@@ -43,9 +44,11 @@ struct LibraryView: View {
                     }
                 }
                 .onChange(of: selectedFilterItem) {
+                    searchText = ""
                     updateFilteredTracks()
                 }
                 .onChange(of: selectedFilterType) {
+                    searchText = ""
                     updateFilteredTracks()
                 }
                 .onChange(of: libraryManager.totalTrackCount) {
@@ -100,26 +103,19 @@ struct LibraryView: View {
 
     // MARK: - Tracks List View
 
+    private var visibleTracks: [Track] {
+        PlaylistFind.filter(cachedFilteredTracks, query: searchText)
+    }
+
     private var tracksListView: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Header
-            TrackListHeader(
-                title: headerTitle,
-                sortOrder: $trackTableSortOrder,
-                tableRowSize: $trackTableRowSize
-            )
-
-            Divider()
-
-            // Tracks list content
-            if cachedFilteredTracks.isEmpty && !isLibrarySearchActive {
-                emptyFilterView
-            } else {
+        GeometryReader { geometry in
+            let tracks = visibleTracks
+            if !tracks.isEmpty {
                 TrackView(
-                    tracks: cachedFilteredTracks,
+                    tracks: tracks,
                     selectedTrackID: $selectedTrackID,
                     playlistID: nil,
-                    entityID: nil,
+                    entityID: selectedFilterItem?.id,
                     sortOrder: $trackTableSortOrder,
                     onPlayTrack: { track in
                         playlistManager.playTrack(track, fromTracks: cachedFilteredTracks)
@@ -131,10 +127,68 @@ struct LibraryView: View {
                             playlistManager: playlistManager,
                             currentContext: .library
                         )
+                    },
+                    pageHeader: AnyView(libraryPageHeader),
+                    topSafeArea: geometry.safeAreaInsets.top
+                )
+                .ignoresSafeArea(.container, edges: .top)
+            } else {
+                VStack(spacing: 0) {
+                    libraryPageHeader
+                    if !cachedFilteredTracks.isEmpty, !searchText.isEmpty {
+                        ContentUnavailableView.search(text: searchText)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if !isLibrarySearchActive {
+                        emptyFilterView
                     }
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                TrackTableOptionsDropdown(
+                    sortOrder: $trackTableSortOrder,
+                    tableRowSize: $trackTableRowSize,
+                    isToolbarItem: true
                 )
             }
         }
+        .searchable(text: $searchText, placement: .toolbar, prompt: Text("Find in Library"))
+    }
+
+    private var libraryPageHeader: some View {
+        PlaylistHeader {
+            HStack(alignment: .bottom, spacing: 24) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(headerTitle)
+                        .font(DetailPageStyle.titleFont)
+                        .lineLimit(2)
+
+                    Text(String(localized: "\(cachedFilteredTracks.count) songs"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                PlayShuffleButtons(
+                    onPlay: { playFiltered(shuffle: false) },
+                    onShuffle: { playFiltered(shuffle: true) },
+                    isDisabled: cachedFilteredTracks.isEmpty
+                )
+            }
+        }
+    }
+
+    private func playFiltered(shuffle: Bool) {
+        let tracks = cachedFilteredTracks
+        guard !tracks.isEmpty else { return }
+        if playlistManager.isShuffleEnabled != shuffle {
+            playlistManager.toggleShuffle()
+        }
+        let startTrack = shuffle ? (tracks.randomElement() ?? tracks[0]) : tracks[0]
+        playlistManager.playTrack(startTrack, fromTracks: tracks)
+        playlistManager.currentQueueSource = .library
     }
 
     // MARK: - Tracks List Header
