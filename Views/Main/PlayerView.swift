@@ -11,7 +11,7 @@ struct PlayerView: View {
     @EnvironmentObject var playlistManager: PlaylistManager
     @Binding var rightSidebarContent: RightSidebarContent
 
-    @State private var previousVolume: Float = 0.7
+    /// The volume slider is open in place of the panel buttons.
     @State private var showingVolume = false
 
     /// Fixed height of the capsule.
@@ -49,9 +49,6 @@ struct PlayerView: View {
         .frame(height: Self.height)
         .floatingControlClusterBackground()
         .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 6)
-        .onAppear {
-            if !isMuted { previousVolume = playbackManager.volume }
-        }
     }
 
     // MARK: - Transport
@@ -100,10 +97,26 @@ struct PlayerView: View {
 
     // MARK: - Right side
 
+    /// As in the Music app, the volume button opens its slider inside the
+    /// capsule, in place of Lyrics, Queue and AirPlay.
     private var panelButtons: some View {
         HStack(spacing: 2) {
             moreMenu
 
+            if showingVolume {
+                volumePill
+                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
+            } else {
+                panelToggles
+                    .transition(.opacity)
+                volumeButton
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: showingVolume)
+    }
+
+    private var panelToggles: some View {
+        HStack(spacing: 2) {
             capsuleButton(
                 // The Music app's lyrics glyph.
                 Icons.lyricsBubble,
@@ -127,9 +140,36 @@ struct PlayerView: View {
             AirPlayButton()
                 .frame(width: 28, height: 28)
                 .help("AirPlay")
-
-            volumeButton
         }
+    }
+
+    /// The open volume control: a thick slider and the speaker that closes
+    /// it, on a lighter pill, as in the Music app.
+    private var volumePill: some View {
+        HStack(spacing: 8) {
+            VolumeSlider(volume: Binding(
+                get: { playbackManager.volume },
+                set: { playbackManager.setVolume($0) }
+            ))
+            .frame(width: 104)
+
+            Button {
+                showingVolume = false
+            } label: {
+                Image(systemName: volumeIcon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 22, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ControlButtonStyle())
+            .help("Volume")
+            .accessibilityLabel(String(localized: "Volume"))
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(height: 36)
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
     }
 
     private var moreMenu: some View {
@@ -162,7 +202,7 @@ struct PlayerView: View {
 
     private var volumeButton: some View {
         Button {
-            showingVolume.toggle()
+            showingVolume = true
         } label: {
             Image(systemName: volumeIcon)
                 .font(.system(size: 13, weight: .semibold))
@@ -173,36 +213,6 @@ struct PlayerView: View {
         .buttonStyle(ControlButtonStyle())
         .help("Volume")
         .accessibilityLabel(String(localized: "Volume"))
-        .popover(isPresented: $showingVolume, arrowEdge: .top) {
-            HStack(spacing: 10) {
-                Button(action: toggleMute) {
-                    Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.fill")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 16)
-                }
-                .buttonStyle(.plain)
-                .help(isMuted ? String(localized: "Unmute") : String(localized: "Mute"))
-
-                Slider(
-                    value: Binding(
-                        get: { playbackManager.volume },
-                        set: { newVolume in
-                            if playbackManager.volume > 0.01 {
-                                previousVolume = playbackManager.volume
-                            }
-                            playbackManager.setVolume(newVolume)
-                        }
-                    ),
-                    in: 0...1
-                )
-                .controlSize(.small)
-                .frame(width: 140)
-
-                Image(systemName: "speaker.wave.3.fill")
-                    .foregroundStyle(.secondary)
-            }
-            .padding(12)
-        }
     }
 
     // MARK: - Building blocks
@@ -267,14 +277,6 @@ struct PlayerView: View {
         playbackManager.volume < 0.01
     }
 
-    private func toggleMute() {
-        if isMuted {
-            playbackManager.setVolume(previousVolume)
-        } else {
-            previousVolume = playbackManager.volume
-            playbackManager.setVolume(0)
-        }
-    }
 }
 
 // MARK: - LCD
@@ -400,4 +402,45 @@ private struct AirPlayButton: NSViewRepresentable {
     }
 
     func updateNSView(_ picker: AVRoutePickerView, context: Context) {}
+}
+
+/// The Music app's volume slider: a thick capsule filled in the label color
+/// up to the level, dragged or clicked anywhere along it.
+private struct VolumeSlider: View {
+    @Binding var volume: Float
+    @Environment(\.colorScheme)
+    private var colorScheme
+
+    /// Solid black or white: on the capsule's glass `Color.primary` turns vibrant gray.
+    private var fill: Color {
+        colorScheme == .dark ? .white : .black
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(fill.opacity(0.15))
+                Capsule()
+                    .fill(fill)
+                    .frame(width: max(6, width * CGFloat(volume)))
+            }
+            .frame(height: 6)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        volume = Float(min(max(value.location.x / max(width, 1), 0), 1))
+                    }
+            )
+        }
+        .frame(height: 20)
+        // VoiceOver gets a real slider, arrow keys and all.
+        .accessibilityRepresentation {
+            Slider(value: $volume, in: 0...1) {
+                Text("Volume")
+            }
+        }
+    }
 }
