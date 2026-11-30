@@ -32,10 +32,11 @@ struct TrackTable: NSViewRepresentable {
         let table = TrackNSTableView()
         table.style = .inset
         table.backgroundColor = .clear
-        // Thin separators instead of zebra stripes, drawn by the row views
-        // from the title's text on, as the Music app's lists.
+        // The table's own horizontal grid instead of zebra stripes; each row
+        // view starts its line at the title's text, as the Music app's lists.
         table.usesAlternatingRowBackgroundColors = false
-        table.gridStyleMask = []
+        table.gridStyleMask = .solidHorizontalGridLineMask
+        table.gridColor = .separatorColor
         table.allowsMultipleSelection = true
         table.allowsColumnReordering = layout == .standard
         table.columnAutoresizingStyle = .noColumnAutoresizing
@@ -55,6 +56,7 @@ struct TrackTable: NSViewRepresentable {
         switch layout {
         case .standard:
             table.autosaveName = "TrackTableSongs"
+            table.headerView = TrackHeaderView()
             table.autosaveTableColumns = true
             let headerMenu = NSMenu()
             headerMenu.delegate = coordinator
@@ -747,14 +749,15 @@ private final class FavoriteCellView: NSTableCellView {
     func configure(isFavorite: Bool, action: @escaping () -> Void) {
         self.action = action
         button.isHidden = !isFavorite
-        button.image = .symbol(Icons.starFill, size: 11)
+        button.image = .symbol(Icons.starFill, size: 12)
         button.contentTintColor = .systemYellow
         button.setAccessibilityLabel(String(localized: "Remove from Favorites"))
     }
 
     override func layout() {
         super.layout()
-        button.frame = bounds
+        // Against the artwork, as the Music app sets its star.
+        button.frame = NSRect(x: bounds.maxX - 16, y: bounds.minY, width: 16, height: bounds.height)
     }
 
     @objc
@@ -821,15 +824,15 @@ private final class TrackRowView: NSTableRowView {
         didSet { needsDisplay = true }
     }
 
-    /// Drawn here: the table calls `drawSeparator` only when it has grid lines,
-    /// and those run the full width.
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
+    /// AppKit's override point for the grid's horizontal line: the same line
+    /// in the table's grid color, from the title's text to the row's end.
+    override func drawSeparator(in dirtyRect: NSRect) {
         // The selection's own fill marks the row; a line through it would not.
         guard !isSelected else { return }
-        NSColor.separatorColor.withAlphaComponent(0.5).setFill()
+        let gridColor = (superview as? NSTableView)?.gridColor ?? .separatorColor
+        gridColor.setFill()
         let height = 1 / (window?.backingScaleFactor ?? 2)
-        NSRect(x: separatorInset, y: bounds.maxY - height, width: max(0, bounds.width - separatorInset - 8), height: height).fill()
+        NSRect(x: separatorInset, y: bounds.maxY - height, width: max(0, bounds.width - separatorInset), height: height).fill()
     }
 }
 
