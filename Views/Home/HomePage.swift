@@ -185,6 +185,8 @@ private struct PlaylistTile: View {
             }
         case .playlistCover(let cover):
             PlaylistCoverView(cover: cover, cornerRadius: 10)
+                // The Music app keeps the cover tiles light in Dark Mode too.
+                .environment(\.colorScheme, .light)
         case nil:
             placeholder
         }

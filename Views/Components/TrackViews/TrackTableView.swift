@@ -20,6 +20,9 @@ struct TrackTableView: View {
     let contextMenuItems: ([Track], PlaybackManager) -> [ContextMenuItem]
     @Binding var sortOrder: [KeyPathComparator<Track>]
     @Binding var tableRowSize: TableRowSize
+    /// See `TrackTable`: a page header the whole page scrolls with.
+    var pageHeader: AnyView?
+    var topSafeArea: CGFloat = 0
 
     @EnvironmentObject var playbackManager: PlaybackManager
     @EnvironmentObject var playlistManager: PlaylistManager
@@ -75,7 +78,9 @@ struct TrackTableView: View {
             onToggleFavorite: { track, isFavorite in
                 playlistManager.toggleFavorite(for: track, currentState: isFavorite)
             },
-            contextMenuItems: { contextMenuItems($0, playbackManager) }
+            contextMenuItems: { contextMenuItems($0, playbackManager) },
+            pageHeader: pageHeader,
+            topSafeArea: topSafeArea
         )
         .onChange(of: sortOrder) { oldValue, newValue in
             if oldValue != newValue {
@@ -203,6 +208,7 @@ struct TrackTableView: View {
         if let playlistID = playlistID,
            let playlist = playlistManager.playlists.first(where: { $0.id == playlistID }) {
             playlistManager.currentPlaylist = playlist
+            playlistManager.queueSourceName = playlist.name
             playlistManager.currentQueueSource = .playlist
         } else {
             playlistManager.currentQueueSource = .library
@@ -278,6 +284,7 @@ struct TrackTableView: View {
         if let firstTrack = tracksForPlayback.first {
             playlistManager.playTrack(firstTrack, fromTracks: tracksForPlayback)
             playlistManager.currentPlaylist = playlist
+            playlistManager.queueSourceName = playlist.name
             playlistManager.currentQueueSource = .playlist
         }
     }

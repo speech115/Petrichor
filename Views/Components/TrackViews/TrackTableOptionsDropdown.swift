@@ -114,18 +114,22 @@ struct TrackTableOptionsDropdown: View {
     @Binding var tableRowSize: TableRowSize
     private let playlistID: UUID?
     private let showCustomSort: Bool
+    /// In the window toolbar the system draws the button: no hover pad of our own.
+    private let isToolbarItem: Bool
     @State private var isCustomSort = false
 
     init(
         sortOrder: Binding<[KeyPathComparator<Track>]>,
         tableRowSize: Binding<TableRowSize>,
         playlistID: UUID? = nil,
-        showCustomSort: Bool = false
+        showCustomSort: Bool = false,
+        isToolbarItem: Bool = false
     ) {
         self._sortOrder = sortOrder
         self._tableRowSize = tableRowSize
         self.playlistID = playlistID
         self.showCustomSort = showCustomSort
+        self.isToolbarItem = isToolbarItem
     }
 
     private var currentSortField: TrackSortField {
@@ -144,6 +148,55 @@ struct TrackTableOptionsDropdown: View {
     }
 
     var body: some View {
+        Group {
+            if isToolbarItem {
+                optionsMenu {
+                    Label("Sort and display options", systemImage: "line.3.horizontal.decrease")
+                }
+                .menuIndicator(.hidden)
+            } else {
+                optionsMenu {
+                    Image(systemName: "line.3.horizontal.decrease")
+                        .font(.system(size: 14))
+                        .foregroundColor(.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(height: 14)
+                .hoverEffect(activeBackgroundColor: Color(platformColor: .windowBackgroundColor))
+            }
+        }
+        .help("Sort and display options")
+        .onAppear {
+            syncCustomSortState()
+        }
+        .onChange(of: sortOrder) {
+            // When parent updates sortOrder (e.g. playlist switch), re-sync custom state
+            syncCustomSortState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .trackTableSortChanged)) { notification in
+            if notification.userInfo?["fromTable"] as? Bool == true,
+               let newSortOrder = notification.userInfo?["sortOrder"] as? [KeyPathComparator<Track>] {
+                sortOrder = newSortOrder
+                // Table column header click overrides custom sort
+                if isCustomSort {
+                    isCustomSort = false
+                }
+            }
+            if let customSort = notification.userInfo?["isCustomSort"] as? Bool {
+                isCustomSort = customSort
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .trackTableRowSizeChanged)) { notification in
+            if notification.userInfo?["fromTable"] as? Bool == true,
+               let newRowSize = notification.userInfo?["rowSize"] as? TableRowSize {
+                tableRowSize = newRowSize
+            }
+        }
+    }
+
+    private func optionsMenu<MenuLabel: View>(@ViewBuilder label: () -> MenuLabel) -> some View {
         Menu {
             Section("Sort by") {
                 ForEach(TrackSortField.sortFields, id: \.self) { field in
@@ -189,41 +242,7 @@ struct TrackTableOptionsDropdown: View {
                 }
             }
         } label: {
-            Image(systemName: "line.3.horizontal.decrease")
-                .font(.system(size: 14))
-                .foregroundColor(.secondary)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize(horizontal: true, vertical: false)
-        .frame(height: 14)
-        .hoverEffect(activeBackgroundColor: Color(platformColor: .windowBackgroundColor))
-        .help("Sort and display options")
-        .onAppear {
-            syncCustomSortState()
-        }
-        .onChange(of: sortOrder) {
-            // When parent updates sortOrder (e.g. playlist switch), re-sync custom state
-            syncCustomSortState()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .trackTableSortChanged)) { notification in
-            if notification.userInfo?["fromTable"] as? Bool == true,
-               let newSortOrder = notification.userInfo?["sortOrder"] as? [KeyPathComparator<Track>] {
-                sortOrder = newSortOrder
-                // Table column header click overrides custom sort
-                if isCustomSort {
-                    isCustomSort = false
-                }
-            }
-            if let customSort = notification.userInfo?["isCustomSort"] as? Bool {
-                isCustomSort = customSort
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .trackTableRowSizeChanged)) { notification in
-            if notification.userInfo?["fromTable"] as? Bool == true,
-               let newRowSize = notification.userInfo?["rowSize"] as? TableRowSize {
-                tableRowSize = newRowSize
-            }
+            label()
         }
     }
 

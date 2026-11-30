@@ -8,6 +8,8 @@ struct PlaylistDetailView: View {
     @State private var gradientColors: [Color] = []
     @State private var gradientRevision: UInt64 = 0
     @State private var artworkData: Data?
+    /// The toolbar's "Find in Playlist" text.
+    @State private var searchText = ""
 
     @AppStorage("useArtworkColors")
     private var useArtworkColors = true
@@ -37,11 +39,21 @@ struct PlaylistDetailView: View {
 
     var body: some View {
         if let playlist = playlist {
-            VStack(spacing: 0) {
-                playlistHeader
-                playlistContent
+            GeometryReader { geometry in
+                if let list = trackList(of: playlist, topSafeArea: geometry.safeAreaInsets.top) {
+                    // The whole page scrolls with the songs, as in the Music
+                    // app: the list runs up under the toolbar, and the header
+                    // rides inside it (see `TrackTableContainer`).
+                    list.ignoresSafeArea(.container, edges: .top)
+                } else {
+                    VStack(spacing: 0) {
+                        playlistHeader
+                        playlistContent
+                    }
+                }
             }
             .artworkWash(gradientColors)
+            .toolbar { playlistToolbar }
             .task(id: playlistArtworkTaskID) {
                 let fresh = await playlist.warmArtworkCacheIfNeeded()
                 // nil with empty tracks means "not loaded yet", not "no artwork"
@@ -52,6 +64,7 @@ struct PlaylistDetailView: View {
             .onChange(of: playlistID) {
                 // Fired when this view is reused for a different playlist.
                 selectedTrackID = nil
+                searchText = ""
                 seedArtworkFromCache()
                 loadPlaylistTracksIfNeeded()
                 loadSortPreference()
@@ -80,54 +93,45 @@ struct PlaylistDetailView: View {
 
     // MARK: - Playlist Header
 
+    /// As in the Music app: the title level with the cover's middle, the
+    /// actions on its bottom edge.
     @ViewBuilder private var playlistHeader: some View {
         if playlist != nil {
             PlaylistHeader {
-                HStack(alignment: .bottom, spacing: 24) {
+                HStack(alignment: .bottom, spacing: 32) {
                     playlistArtwork
 
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Spacer(minLength: 0)
                         playlistInfo
+                        Spacer(minLength: 16)
                         playlistControls
                     }
+                    .frame(height: DetailPageStyle.artworkSize)
 
                     Spacer()
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-            .overlay(alignment: .bottomTrailing) {
-                HStack(spacing: 8) {
-                    TrackTableOptionsDropdown(
-                        sortOrder: $playlistSortOrder,
-                        tableRowSize: $trackTableRowSize,
-                        playlistID: playlistID,
-                        showCustomSort: playlist?.type == .regular
-                    )
-                    .id(playlistID)
-                }
-                .padding([.bottom, .trailing], 12)
-            }
         }
     }
 
+    /// A playlist's own cover (Favorites' star, a service's artwork) wins
+    /// over the collage sampled from its tracks.
     private var playlistArtwork: some View {
         Group {
-            if let artworkData,
-               let platformImage = PlatformImage(data: artworkData) {
+            if let playlist, let cover = PlaylistCover.of(playlist) {
+                PlaylistCoverView(cover: cover, cornerRadius: 0)
+                    // The Music app keeps the cover tiles light in Dark Mode too.
+                    .environment(\.colorScheme, .light)
+            } else if let artworkData,
+                      let platformImage = PlatformImage(data: artworkData) {
                 Image(platformImage: platformImage)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: DetailPageStyle.artworkSize, height: DetailPageStyle.artworkSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .shadow(color: .black.opacity(0.25), radius: 16, x: 0, y: 6)
-            } else if let playlist, let cover = PlaylistCover.of(playlist) {
-                PlaylistCoverView(cover: cover, cornerRadius: 10)
-                    .frame(width: DetailPageStyle.artworkSize, height: DetailPageStyle.artworkSize)
-                    .shadow(color: .black.opacity(0.25), radius: 16, x: 0, y: 6)
             } else {
-                RoundedRectangle(cornerRadius: 10)
+                Rectangle()
                     .fill(Color.secondary.opacity(0.2))
-                    .frame(width: DetailPageStyle.artworkSize, height: DetailPageStyle.artworkSize)
                     .overlay(
                         SymbolImage(playlistIcon)
                             .font(.system(size: 64))
@@ -135,13 +139,29 @@ struct PlaylistDetailView: View {
                     )
             }
         }
+        .detailArtworkFrame()
     }
 
     private var playlistInfo: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(playlist.map(PlaylistDisplay.name) ?? "")
-                .font(DetailPageStyle.titleFont)
-                .lineLimit(2)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 7) {
+                Text(playlist.map(PlaylistDisplay.name) ?? "")
+                    .font(DetailPageStyle.titleFont)
+                    .lineLimit(2)
+
+                // The Music app marks its Favorite Songs list with a small star
+                // centered on the title line.
+                if isFavorites {
+                    // Measured off the Music app against the title's ink: the
+                    // star is 0.6 of its height, as far after it, and sits a
+                    // little below its middle.
+                    Image(systemName: Icons.starFill)
+                        .font(.system(size: 12))
+                        .offset(y: 3)
+                        .foregroundStyle(.yellow)
+                        .accessibilityHidden(true)
+                }
+            }
 
             if let playlist = playlist {
                 HStack {
@@ -163,6 +183,10 @@ struct PlaylistDetailView: View {
         }
     }
 
+    private var isFavorites: Bool {
+        playlist.map { PlaylistCover.of($0) == .appleFavorites } ?? false
+    }
+
     private var playlistControls: some View {
         PlayShuffleButtons(
             onPlay: { playPlaylist() },
@@ -174,44 +198,109 @@ struct PlaylistDetailView: View {
                     Button(action: editRegularPlaylist) {
                         Label("Edit", systemImage: Icons.edit)
                     }
+                    .help("Edit")
                 } else if playlist?.type == .smart && playlist?.isUserEditable == true {
                     Button(action: editSmartPlaylistRules) {
                         Label("Edit", systemImage: Icons.edit)
                     }
+                    .help("Edit")
                 }
             }
         )
     }
 
+    // MARK: - Toolbar
+
+    /// The Music app's playlist toolbar: "…" and the list options share one
+    /// glass group, then "Find in Playlist". The window's toolbar puts a
+    /// flexible space before them, so they sit together at the right.
+    @ToolbarContentBuilder private var playlistToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .automatic) {
+            Menu {
+                Button("Play", systemImage: Icons.playFill) { playPlaylist() }
+                Button("Shuffle", systemImage: Icons.shuffleFill) { playPlaylist(shuffle: true) }
+                if playlist?.isUserEditable == true {
+                    Divider()
+                    Button("Edit", systemImage: Icons.edit) {
+                        if playlist?.type == .smart { editSmartPlaylistRules() } else { editRegularPlaylist() }
+                    }
+                }
+            } label: {
+                Label("More", systemImage: "ellipsis")
+            }
+            .menuIndicator(.hidden)
+            .help("More")
+
+            TrackTableOptionsDropdown(
+                sortOrder: $playlistSortOrder,
+                tableRowSize: $trackTableRowSize,
+                playlistID: playlistID,
+                showCustomSort: playlist?.type == .regular,
+                isToolbarItem: true
+            )
+            .id(playlistID)
+        }
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed)
+        }
+        ToolbarItem(placement: .automatic) {
+            PlaylistSearchField(text: $searchText)
+        }
+    }
+
     // MARK: - Playlist Content
+
+    /// The tracks "Find in Playlist" leaves: title, artist or album containing
+    /// the text, ignoring case and diacritics.
+    private func visibleTracks(of playlist: Playlist) -> [Track] {
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return playlist.tracks }
+        return playlist.tracks.filter {
+            $0.title.localizedStandardContains(query)
+                || $0.displayArtist.localizedStandardContains(query)
+                || $0.displayAlbum.localizedStandardContains(query)
+        }
+    }
 
     private var playlistContent: some View {
         Group {
-            if let playlist, !playlist.tracks.isEmpty {
-                TrackView(
-                    tracks: playlist.tracks,
-                    selectedTrackID: $selectedTrackID,
-                    playlistID: playlistID,
-                    entityID: nil,
-                    sortOrder: $playlistSortOrder,
-                    onPlayTrack: { track in
-                        if let index = playlist.tracks.firstIndex(of: track) {
-                            playlistManager.playTrackFromPlaylist(playlist, at: index)
-                            selectedTrackID = track.id
-                        }
-                    },
-                    contextMenuItems: { track, _ in
-                        TrackContextMenu.createMenuItems(
-                            for: track,
-                            playlistManager: playlistManager,
-                            currentContext: .playlist(playlist)
-                        )
-                    }
-                )
+            if let playlist, !playlist.tracks.isEmpty, visibleTracks(of: playlist).isEmpty {
+                // The table keeps its rows when handed none, so an empty search gets its own view.
+                ContentUnavailableView.search(text: searchText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 emptyPlaylistView
             }
         }
+    }
+
+    /// The songs with the page header scrolling above them, or nil when there
+    /// are none to show (empty playlist, nothing found).
+    private func trackList(of playlist: Playlist, topSafeArea: CGFloat) -> TrackView? {
+        let tracks = visibleTracks(of: playlist)
+        guard !tracks.isEmpty else { return nil }
+        return TrackView(
+            tracks: tracks,
+            selectedTrackID: $selectedTrackID,
+            playlistID: playlistID,
+            entityID: nil,
+            sortOrder: $playlistSortOrder,
+            onPlayTrack: { track in
+                if let index = playlist.tracks.firstIndex(of: track) {
+                    playlistManager.playTrackFromPlaylist(playlist, at: index)
+                    selectedTrackID = track.id
+                }
+            },
+            contextMenuItems: { track, _ in
+                TrackContextMenu.createMenuItems(
+                    for: track,
+                    playlistManager: playlistManager,
+                    currentContext: .playlist(playlist)
+                )
+            },
+            pageHeader: AnyView(playlistHeader),
+            topSafeArea: topSafeArea
+        )
     }
 
     // MARK: - Empty Playlist View
@@ -221,6 +310,8 @@ struct PlaylistDetailView: View {
             VStack(spacing: 20) {
                 if let cover = PlaylistCover.of(playlist) {
                     PlaylistCoverView(cover: cover, cornerRadius: 12)
+                        // The Music app keeps the cover tiles light in Dark Mode too.
+                        .environment(\.colorScheme, .light)
                         .frame(width: 80, height: 80)
                 } else {
                     SymbolImage(playlistIcon)
@@ -466,4 +557,31 @@ struct PlaylistDetailView: View {
             return coordinator.playbackManager
         }())
         .frame(height: 600)
+}
+
+/// "Find in Playlist": a magnifying glass and a plain field, drawn by the
+/// toolbar's own glass capsule, as the Music app's.
+private struct PlaylistSearchField: View {
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Find in Playlist", text: $text)
+                .textFieldStyle(.plain)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Clear")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 300)
+    }
 }

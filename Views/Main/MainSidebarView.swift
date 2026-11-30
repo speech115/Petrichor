@@ -329,6 +329,9 @@ private struct SidebarRowLabel<Item: SidebarItem>: View {
                 } else {
                     symbol
                 }
+            case .playlistCover(.appleFavorites):
+                // The Music app lists Favorite Songs with a starred square, not its cover.
+                Image(systemName: "star.square")
             case .playlistCover(let cover):
                 PlaylistCoverView(cover: cover, cornerRadius: 3)
                     .frame(width: 20, height: 20)
@@ -338,7 +341,8 @@ private struct SidebarRowLabel<Item: SidebarItem>: View {
         }
     }
 
-    /// Monochrome, as the Music app draws its sidebar glyphs.
+    /// The sidebar's own tint: the accent color, white on the selected row, as
+    /// the Music app draws its sidebar glyphs.
     @ViewBuilder private var symbol: some View {
         let icon = item.icon ?? Icons.musicNoteList
         Group {
@@ -348,6 +352,5 @@ private struct SidebarRowLabel<Item: SidebarItem>: View {
                 Image(systemName: icon)
             }
         }
-        .foregroundStyle(.secondary)
     }
 }

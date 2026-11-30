@@ -33,6 +33,23 @@
         }
       }
     },
+    "Find in Playlist" : {
+      "comment" : "Toolbar search field on a playlist page.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Найти в плейлисте"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在播放列表中查找"
+          }
+        }
+      }
+    },
     "Library Unavailable" : {
       "localizations" : {
         "ru" : {
@@ -53,6 +70,23 @@
         }
       }
     },
+    "Queued" : {
+      "comment" : "Title of the main window queue column.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На очереди"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待播清单"
+          }
+        }
+      }
+    },
     "Reset Library" : {
       "localizations" : {
         "ru" : {
@@ -69,6 +103,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Сбросить медиатеку…"
+          }
+        }
+      }
+    },
+    "Song" : {
+      "comment" : "Track list column: a song's title with its album and artist.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Песня"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歌曲"
+          }
+        }
+      }
+    },
+    "Source: %@" : {
+      "comment" : "Queue column: the playlist the queue plays from.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Источник: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来源：%@"
           }
         }
       }
@@ -124,6 +192,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Недавние запросы"
+          }
+        }
+      }
+    },
+    "Time" : {
+      "comment" : "Track list column: a song's length.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Время"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "时间"
           }
         }
       }
@@ -7516,7 +7601,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Слушать"
+            "value" : "Воспроизвести"
           }
         },
         "zh-Hans" : {

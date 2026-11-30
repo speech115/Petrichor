@@ -394,7 +394,7 @@ struct ImmersiveView: View {
                 inactiveHelp: String(localized: "Show Lyrics"),
                 action: { toggle(.lyrics) },
                 label: {
-                    Image(Icons.customLyrics)
+                    Image(systemName: Icons.lyricsBubble)
                 }
             )
 

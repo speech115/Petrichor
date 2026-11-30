@@ -1,9 +1,9 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The main window's queue panel, as in the Music app: a large "Up Next"
-/// title with the count and Clear, then the rows. The capsule's queue button
-/// opens and closes it.
+/// The main window's queue column, as in the Music app: "Queued" with Clear
+/// in red, the playlist it plays from under it, then the songs still to come.
+/// The capsule's queue button opens and closes it.
 struct PlayQueueView: View {
     @EnvironmentObject var playlistManager: PlaylistManager
     @State private var showingClearConfirmation = false
@@ -11,7 +11,7 @@ struct PlayQueueView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            PlayQueueContent()
+            PlayQueueContent(upcomingOnly: true)
         }
         .clearQueueConfirmation(isPresented: $showingClearConfirmation) {
             playlistManager.clearQueue()
@@ -20,28 +20,44 @@ struct PlayQueueView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Up Next")
-                .font(.system(size: 20, weight: .bold))
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Queued")
+                    .font(.system(size: 17, weight: .bold))
 
-            Spacer()
+                Spacer()
 
-            if !playlistManager.currentQueue.isEmpty {
-                Text("\(playlistManager.currentQueue.count) songs")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-
-                Button("Clear") {
-                    showingClearConfirmation = true
+                if !playlistManager.currentQueue.isEmpty {
+                    Button("Clear") {
+                        showingClearConfirmation = true
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.red)
+                    .help("Clear Queue")
                 }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11, weight: .medium))
-                .help("Clear Queue")
+            }
+
+            if let sourceName {
+                Text("Source: \(sourceName)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 14)
+        .padding(.top, 10)
         .padding(.bottom, 6)
+    }
+
+    /// The playlist the queue was started from; library queues have no name.
+    private var sourceName: String? {
+        guard playlistManager.currentQueueSource == .playlist else { return nil }
+        // The name the sidebar shows (Favorites is stored under its key).
+        if let playlist = playlistManager.currentPlaylist {
+            return PlaylistDisplay.name(for: playlist)
+        }
+        return playlistManager.queueSourceName
     }
 }
 
@@ -72,14 +88,24 @@ struct PlayQueueContent: View {
     var primaryTextColor: Color = .primary
     var secondaryTextColor: Color = .secondary
     var scale: CGFloat = 1
+    /// Only the songs after the current one, as the Music app's queue column;
+    /// the mini player and immersive mode also show what has played.
+    var upcomingOnly = false
 
     @EnvironmentObject var playbackManager: PlaybackManager
     @EnvironmentObject var playlistManager: PlaylistManager
     @State private var draggedIndex: Int?
 
+    private var visiblePositions: Range<Int> {
+        let queue = playlistManager.currentQueue
+        guard upcomingOnly else { return queue.indices }
+        let start = min(max(playlistManager.currentQueueIndex + 1, 0), queue.count)
+        return start..<queue.count
+    }
+
     var body: some View {
         Group {
-            if playlistManager.currentQueue.isEmpty {
+            if visiblePositions.isEmpty {
                 emptyQueueView
             } else {
                 queueListView
@@ -116,8 +142,9 @@ struct PlayQueueContent: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(Array(playlistManager.currentQueue.enumerated()), id: \.element.id) { pair in
-                        queueRow(for: pair.element, at: pair.offset)
+                    ForEach(visiblePositions, id: \.self) { position in
+                        queueRow(for: playlistManager.currentQueue[position], at: position)
+                            .id(playlistManager.currentQueue[position].id)
                     }
                 }
                 .padding(.horizontal, 6)
@@ -184,10 +211,11 @@ struct PlayQueueRow: View {
     @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 8 * scale) {
+        HStack(spacing: 10 * scale) {
+            QueueArtwork(track: track, size: 40 * scale)
             trackInfo
             Spacer(minLength: 4)
-            trackControls
+            moreMenu
         }
         .padding(.horizontal, 10 * scale)
         .padding(.vertical, 6 * scale)
@@ -195,11 +223,13 @@ struct PlayQueueRow: View {
         .contentShape(Rectangle())
         // Played songs stay in the list, dimmed, as the Music app shows history.
         .opacity(isPlayed ? 0.5 : 1)
+        // The line starts at the text, past the artwork, as in the Music app.
         .overlay(
             isLastItem ? nil : Rectangle()
                 .frame(height: 0.5)
-                .foregroundColor(Color.secondary.opacity(0.2))
-                .padding(.horizontal, 10 * scale),
+                .foregroundColor(Color.secondary.opacity(0.3))
+                .padding(.leading, (10 + 40 + 10) * scale)
+                .padding(.trailing, 10 * scale),
             alignment: .bottom
         )
         .onHover { hovering in
@@ -216,6 +246,7 @@ struct PlayQueueRow: View {
         position < playlistManager.currentQueueIndex
     }
 
+    /// Title over "Artist — Album", as the Music app's queue rows.
     private var trackInfo: some View {
         VStack(alignment: .leading, spacing: 2 * scale) {
             HStack(spacing: 5 * scale) {
@@ -231,37 +262,32 @@ struct PlayQueueRow: View {
                     .foregroundColor(primaryTextColor)
             }
 
-            Text(track.displayArtist)
+            Text([track.displayArtist, track.displayAlbum].filter { !$0.isEmpty }.joined(separator: " — "))
                 .font(.system(size: 11 * scale))
                 .lineLimit(1)
                 .foregroundColor(secondaryTextColor)
         }
     }
 
-    private var trackControls: some View {
-        HStack(spacing: 5 * scale) {
-            Text(HelperUtils.formattedShortDuration(track.duration))
-                .font(.system(size: 11 * scale))
-                .foregroundColor(secondaryTextColor)
-                .monospacedDigit()
-
-            if isHovered && !isCurrentTrack {
-                removeButton
+    private var moreMenu: some View {
+        Menu {
+            if !isCurrentTrack {
+                Button("Play") { playlistManager.playFromQueue(at: position) }
+                Button("Remove from queue") { playlistManager.removeFromQueue(at: position) }
             }
-        }
-    }
-
-    private var removeButton: some View {
-        Button {
-            playlistManager.removeFromQueue(at: position)
         } label: {
-            Image(systemName: Icons.xmarkCircleFill)
-                .font(.system(size: 14 * scale))
-                .foregroundColor(.secondary)
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13 * scale, weight: .semibold))
+                .foregroundStyle(primaryTextColor)
+                .frame(width: 22 * scale, height: 22 * scale)
+                .contentShape(Rectangle())
         }
-        .help("Remove from queue")
+        .menuStyle(.button)
         .buttonStyle(.plain)
-        .transition(.scale.combined(with: .opacity))
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(isCurrentTrack)
+        .help("More")
     }
 
     private var rowBackground: some View {
@@ -280,6 +306,47 @@ struct PlayQueueRow: View {
     private func handleDoubleClick() {
         if !isCurrentTrack {
             playlistManager.playFromQueue(at: position)
+        }
+    }
+}
+
+// MARK: - Artwork
+
+/// A queue row's cover, from the same cache as the song lists, loaded from the
+/// library when the track arrived without one.
+private struct QueueArtwork: View {
+    let track: Track
+    let size: CGFloat
+
+    @EnvironmentObject var libraryManager: LibraryManager
+    @State private var image: PlatformImage?
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(Color.secondary.opacity(0.2))
+            if let image {
+                Image(platformImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: Icons.musicNote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .task(id: track.id) {
+            if let cached = TrackArtworkCache.shared.getCachedImage(for: track) {
+                image = cached
+                return
+            }
+            let database = libraryManager.databaseManager
+            let albumId = track.albumId
+            let trackId = track.trackId
+            image = await TrackArtworkCache.shared.loadImage(for: track) {
+                database.getArtworkData(albumId: albumId, trackId: trackId)
+            }
         }
     }
 }

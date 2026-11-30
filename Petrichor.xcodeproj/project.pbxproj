@@ -132,6 +132,8 @@
 				Components/Sidebar/SidebarProtocol.swift,
 				Components/SidebarView.swift,
 				Components/TrackView.swift,
+				Components/TrackViews/TrackArtworkCache.swift,
+				Components/TrackViews/TrackTableChrome.swift,
 				Components/TrackViews/TrackTable.swift,
 				Components/TrackViews/TrackTableOptionsDropdown.swift,
 				Components/TrackViews/TrackTableView.swift,
