@@ -30,7 +30,9 @@ struct TrackTable: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let coordinator = context.coordinator
         let table = TrackNSTableView()
-        table.style = .inset
+        // Edge to edge, as the Music app's song list: a square selection
+        // across the whole page, the margins kept by the outer columns.
+        table.style = .fullWidth
         table.backgroundColor = .clear
         // The table's own horizontal grid instead of zebra stripes; each row
         // view starts its line at the title's text, as the Music app's lists.
@@ -477,7 +479,7 @@ private struct TrackColumn {
 
     static let all: [TrackColumn] = [
         TrackColumn(id: "trackNumber", title: "#", field: .trackNumber, minWidth: 20, width: 28, maxWidth: 44, isVisibleByDefault: false),
-        TrackColumn(id: "favorite", title: "", field: .favorite, minWidth: 20, width: 20, maxWidth: 20, isVisibleByDefault: true),
+        TrackColumn(id: "favorite", title: "", field: .favorite, minWidth: 23, width: 23, maxWidth: 23, isVisibleByDefault: true),
         TrackColumn(id: "discNumber", title: String(localized: "Disc"), field: .discNumber, minWidth: 20, isVisibleByDefault: false),
         TrackColumn(id: "title", title: String(localized: "Song"), field: .title, minWidth: 200, width: 600, isVisibleByDefault: true),
         TrackColumn(id: "artist", title: String(localized: "Artist"), field: .artist, minWidth: 100, isVisibleByDefault: false),
@@ -496,7 +498,8 @@ private struct TrackColumn {
             maxWidth: 56,
             isVisibleByDefault: true
         ),
-        TrackColumn(id: "more", title: "", field: nil, minWidth: 28, width: 28, maxWidth: 28, isVisibleByDefault: true),
+        // The "…" and the page's right margin after it.
+        TrackColumn(id: "more", title: "", field: nil, minWidth: 56, width: 56, maxWidth: 56, isVisibleByDefault: true),
     ]
 
     func makeTableColumn(sortable: Bool) -> NSTableColumn {
@@ -547,11 +550,9 @@ private final class TrackNSTableView: NSTableView {
     func fitColumns(to width: CGFloat) {
         let visible = tableColumns.filter { !$0.isHidden }
         guard let title = visible.first(where: { $0.identifier.rawValue == "title" }) else { return }
-        // The inset style pads the rows on both sides beyond the cell spacing.
-        let padding: CGFloat = style == .inset ? 20 : 0
         let spacing = intercellSpacing.width * CGFloat(visible.count)
         let others = visible.filter { $0 !== title }.reduce(0) { $0 + $1.width }
-        title.width = max(title.minWidth, width - padding - spacing - others)
+        title.width = max(title.minWidth, width - spacing - others)
     }
 
     /// Lets a click on an artist or album name reach its cell instead of selecting the row.
@@ -744,20 +745,27 @@ private final class FavoriteCellView: NSTableCellView {
         fatalError("init(coder:) is not supported")
     }
 
+    /// Drawn in yellow, not as a template: it stays yellow on a selected
+    /// row, as in the Music app.
+    private static let star: NSImage? = NSImage(systemSymbolName: Icons.starFill, accessibilityDescription: nil)?
+        .withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [.systemYellow]))
+        )
+
     /// The Music app marks a favorite with a star in the gutter and leaves
     /// the other rows blank; a click on the star takes the favorite back.
     func configure(isFavorite: Bool, action: @escaping () -> Void) {
         self.action = action
         button.isHidden = !isFavorite
-        button.image = .symbol(Icons.starFill, size: 12)
-        button.contentTintColor = .systemYellow
+        button.image = Self.star
         button.setAccessibilityLabel(String(localized: "Remove from Favorites"))
     }
 
     override func layout() {
         super.layout()
-        // Against the artwork, as the Music app sets its star.
-        button.frame = NSRect(x: bounds.maxX - 16, y: bounds.minY, width: 16, height: bounds.height)
+        // 20 pt from the star's center to the artwork, as in the Music app.
+        button.frame = NSRect(x: bounds.maxX - 12, y: bounds.minY, width: 12, height: bounds.height)
     }
 
     @objc
@@ -794,7 +802,7 @@ private final class MoreCellView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        button.frame = bounds
+        button.frame = NSRect(x: 4, y: bounds.minY, width: 24, height: bounds.height)
     }
 
     @objc
@@ -832,7 +840,9 @@ private final class TrackRowView: NSTableRowView {
         let gridColor = (superview as? NSTableView)?.gridColor ?? .separatorColor
         gridColor.setFill()
         let height = 1 / (window?.backingScaleFactor ?? 2)
-        NSRect(x: separatorInset, y: bounds.maxY - height, width: max(0, bounds.width - separatorInset), height: height).fill()
+        // The line stops just past the "…", as in the Music app.
+        let end = bounds.width - 32
+        NSRect(x: separatorInset, y: bounds.maxY - height, width: max(0, end - separatorInset), height: height).fill()
     }
 }
 

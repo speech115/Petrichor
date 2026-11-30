@@ -6,7 +6,7 @@ import SwiftUI
 enum DetailPageStyle {
     static let artworkSize: CGFloat = 240
     static let artworkCornerRadius: CGFloat = 8
-    static let titleFont = Font.system(size: 28, weight: .bold)
+    static let titleFont = Font.system(size: 24, weight: .bold)
 }
 
 extension View {

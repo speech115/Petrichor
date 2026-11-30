@@ -144,15 +144,16 @@ struct PlaylistDetailView: View {
 
     private var playlistInfo: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 5) {
                 Text(playlist.map(PlaylistDisplay.name) ?? "")
                     .font(DetailPageStyle.titleFont)
                     .lineLimit(2)
 
-                // The Music app marks its Favorite Songs list with a star after the title.
+                // The Music app marks its Favorite Songs list with a small star
+                // centered on the title line.
                 if isFavorites {
                     Image(systemName: Icons.starFill)
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.system(size: 12))
                         .foregroundStyle(.yellow)
                         .accessibilityHidden(true)
                 }
