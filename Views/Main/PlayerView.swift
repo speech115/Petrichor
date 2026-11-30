@@ -61,6 +61,7 @@ struct PlayerView: View {
                 Icons.shuffleFill,
                 size: 13,
                 isActive: playlistManager.isShuffleEnabled,
+                isToggle: true,
                 help: playlistManager.isShuffleEnabled ? String(localized: "Disable Shuffle") : String(localized: "Enable Shuffle")
             ) { playlistManager.toggleShuffle() }
 
@@ -90,6 +91,7 @@ struct PlayerView: View {
                 Icons.repeatIcon(for: playlistManager.repeatMode),
                 size: 13,
                 isActive: playlistManager.repeatMode != .off,
+                isToggle: true,
                 help: playlistManager.repeatMode.tooltip
             ) { playlistManager.toggleRepeatMode() }
         }
@@ -102,8 +104,8 @@ struct PlayerView: View {
             moreMenu
 
             capsuleButton(
-                Icons.customLyrics,
-                isCustomSymbol: true,
+                // The Music app's lyrics glyph.
+                Icons.lyricsBubble,
                 size: 14,
                 isActive: rightSidebarContent == .lyrics,
                 help: rightSidebarContent == .lyrics ? String(localized: "Hide Lyrics") : String(localized: "Show Lyrics")
@@ -201,28 +203,25 @@ struct PlayerView: View {
     // MARK: - Building blocks
 
     /// A borderless glyph button of the capsule. `isActive` paints it with the
-    /// accent, the only color the capsule uses.
+    /// accent, the only color the capsule uses; a toggle that is off (shuffle,
+    /// repeat) stays gray, as in the Music app.
     private func capsuleButton(
         _ symbol: String,
-        isCustomSymbol: Bool = false,
         size: CGFloat,
         isActive: Bool = false,
+        isToggle: Bool = false,
         enabled: Bool? = nil,
         help: String,
         action: @escaping () -> Void
     ) -> some View {
         let isEnabled = enabled ?? hasCurrentTrack
         return Button(action: action) {
-            Group {
-                if isCustomSymbol {
-                    Image(symbol)
-                } else {
-                    Image(systemName: symbol)
-                }
-            }
+            Image(systemName: symbol)
             .font(.system(size: size, weight: .semibold))
             // An explicit style overrides the disabled dimming, so dim by hand.
-            .foregroundStyle(isActive ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            .foregroundStyle(
+                isActive ? AnyShapeStyle(.tint) : isToggle ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+            )
             .opacity(isEnabled ? 1 : Self.disabledOpacity)
             .frame(width: 28, height: 28)
             .contentShape(Rectangle())
@@ -250,9 +249,10 @@ struct PlayerView: View {
         } else if playbackManager.volume < 0.33 {
             return "speaker.fill"
         } else if playbackManager.volume < 0.66 {
-            return "speaker.wave.1.fill"
-        } else {
             return "speaker.wave.2.fill"
+        } else {
+            // Full volume shows three waves, as the Music app's player.
+            return "speaker.wave.3.fill"
         }
     }
 

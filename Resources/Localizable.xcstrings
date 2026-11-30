@@ -33,6 +33,23 @@
         }
       }
     },
+    "Find in Playlist" : {
+      "comment" : "Toolbar search field on a playlist page.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Найти в плейлисте"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在播放列表中查找"
+          }
+        }
+      }
+    },
     "Library Unavailable" : {
       "localizations" : {
         "ru" : {

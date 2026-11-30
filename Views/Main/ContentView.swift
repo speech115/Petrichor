@@ -87,6 +87,13 @@ struct ContentView: View {
         // No divider under the title bar, as in the Music app: the sidebar's
         // material runs up to the window's top edge around the window buttons.
         mainContentArea
+        // One toolbar for the whole window, as in the Music app: its height
+        // holds on every page, and a page adds its own items after this space.
+        .toolbar {
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.flexible)
+            }
+        }
         .onKeyPress(.space) {
             if isCurrentlyEditingText() {
                 return .ignored
