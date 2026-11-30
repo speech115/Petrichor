@@ -262,9 +262,20 @@ struct ContentView: View {
                         .overlay(alignment: .bottom) {
                             playerCapsule
                         }
+                        // Queue, lyrics and track info float over the content
+                        // as a glass card, as the Music app's Playing Next: the
+                        // list underneath keeps its width, and the card sits
+                        // between the toolbar and the player.
+                        .overlay(alignment: .topTrailing) {
+                            if rightSidebarContent != .none {
+                                floatingSidePanel
+                                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                            }
+                        }
+                        .animation(.snappy(duration: 0.3), value: rightSidebarContent == .none)
                 },
                 right: {
-                    sidePanel
+                    EmptyView()
                 }
             )
             .frame(minHeight: 0, maxHeight: .infinity)
@@ -349,18 +360,27 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var floatingSidePanel: some View {
+        sidePanel
+            .frame(width: 340)
+            .frame(maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .modifier(SidePanelGlass())
+            .padding(.top, 8)
+            .padding(.trailing, 12)
+            .padding(.bottom, PlayerView.reservedHeight)
+    }
+
     @ViewBuilder private var sidePanel: some View {
         switch rightSidebarContent {
         case .queue:
             PlayQueueView()
-                .background(.ultraThinMaterial)
         case .trackDetail(let track):
             TrackDetailView(track: track) {
                 rightSidebarContent = .none
             }
         case .lyrics:
             TrackLyricsView()
-                .background(.ultraThinMaterial)
         case .none:
             EmptyView()
         }
@@ -669,4 +689,18 @@ class WindowManager {
             let coordinator = AppCoordinator()
             return coordinator.playlistManager
         }())
+}
+
+/// The floating side panel's glass, the material the Music app's panels use;
+/// a thick material before Liquid Glass.
+private struct SidePanelGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        } else {
+            content
+                .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .shadow(color: .black.opacity(0.15), radius: 20, y: 8)
+        }
+    }
 }
