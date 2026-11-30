@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 /// The main window's player, as in the Music app on macOS 27: a floating glass
@@ -122,6 +123,10 @@ struct PlayerView: View {
             ) {
                 rightSidebarContent = rightSidebarContent == .queue ? .none : .queue
             }
+
+            AirPlayButton()
+                .frame(width: 28, height: 28)
+                .help("AirPlay")
 
             volumeButton
         }
@@ -378,4 +383,21 @@ struct ControlButtonStyle: ButtonStyle {
     }
 
     return PreviewWrapper()
+}
+
+/// The Music app's AirPlay button: the system route picker. With no player
+/// it routes the Mac's audio output, which the Crescendo engine follows, so
+/// picking a speaker moves playback there.
+private struct AirPlayButton: NSViewRepresentable {
+    func makeNSView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.isRoutePickerButtonBordered = false
+        picker.setRoutePickerButtonColor(.labelColor, for: .normal)
+        picker.setRoutePickerButtonColor(.secondaryLabelColor, for: .normalHighlighted)
+        picker.setRoutePickerButtonColor(.controlAccentColor, for: .active)
+        picker.setRoutePickerButtonColor(.controlAccentColor, for: .activeHighlighted)
+        return picker
+    }
+
+    func updateNSView(_ picker: AVRoutePickerView, context: Context) {}
 }
