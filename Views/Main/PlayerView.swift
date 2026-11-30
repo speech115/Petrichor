@@ -276,7 +276,6 @@ struct PlayerView: View {
     private var isMuted: Bool {
         playbackManager.volume < 0.01
     }
-
 }
 
 // MARK: - LCD
