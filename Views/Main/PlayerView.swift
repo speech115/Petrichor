@@ -13,6 +13,9 @@ struct PlayerView: View {
 
     /// The volume slider is open in place of the panel buttons.
     @State private var showingVolume = false
+    /// The level the speaker in the volume pill restores after a mute.
+    @State private var volumeBeforeMute: Float = 0.7
+    @State private var isHoveringPlayer = false
 
     /// Fixed height of the capsule.
     static let height: CGFloat = 56
@@ -49,6 +52,15 @@ struct PlayerView: View {
         .frame(height: Self.height)
         .floatingControlClusterBackground()
         .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 6)
+        // The open volume pill folds back once the pointer leaves the player,
+        // as in the Music app.
+        .onHover { hovering in
+            isHoveringPlayer = hovering
+            guard !hovering, showingVolume else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                if !isHoveringPlayer { showingVolume = false }
+            }
+        }
     }
 
     // MARK: - Transport
@@ -153,9 +165,8 @@ struct PlayerView: View {
             ))
             .frame(width: 104)
 
-            Button {
-                showingVolume = false
-            } label: {
+            // The speaker mutes and unmutes, as the Music app's does.
+            Button(action: toggleMute) {
                 Image(systemName: volumeIcon)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
@@ -163,8 +174,8 @@ struct PlayerView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(ControlButtonStyle())
-            .help("Volume")
-            .accessibilityLabel(String(localized: "Volume"))
+            .help(isMuted ? String(localized: "Unmute") : String(localized: "Mute"))
+            .accessibilityLabel(isMuted ? String(localized: "Unmute") : String(localized: "Mute"))
         }
         .padding(.leading, 12)
         .padding(.trailing, 6)
@@ -275,6 +286,15 @@ struct PlayerView: View {
     /// change the volume without passing through this view.
     private var isMuted: Bool {
         playbackManager.volume < 0.01
+    }
+
+    private func toggleMute() {
+        if isMuted {
+            playbackManager.setVolume(volumeBeforeMute)
+        } else {
+            volumeBeforeMute = playbackManager.volume
+            playbackManager.setVolume(0)
+        }
     }
 }
 
