@@ -263,6 +263,55 @@ final class TrackHeaderView: NSTableHeaderView {
 
 // MARK: - Rows
 
+/// Favorite star in the row gutter, as in the Music app: visible only on favorited
+/// rows and painted yellow so selection does not wash it out.
+final class FavoriteCellView: NSTableCellView {
+    private let button = NSButton()
+    private var action: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.target = self
+        button.action = #selector(tapped)
+        addSubview(button)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    /// Drawn in yellow, not as a template: it stays yellow on a selected
+    /// row, as in the Music app.
+    private static let star: NSImage? = NSImage(systemSymbolName: Icons.starFill, accessibilityDescription: nil)?
+        .withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [.systemYellow]))
+        )
+
+    /// The Music app marks a favorite with a star in the gutter and leaves
+    /// the other rows blank; a click on the star takes the favorite back.
+    func configure(isFavorite: Bool, action: @escaping () -> Void) {
+        self.action = action
+        button.isHidden = !isFavorite
+        button.image = Self.star
+        button.setAccessibilityLabel(String(localized: "Remove from Favorites"))
+    }
+
+    override func layout() {
+        super.layout()
+        // 20 pt from the star's center to the artwork, as in the Music app.
+        button.frame = NSRect(x: bounds.maxX - 12, y: bounds.minY, width: 12, height: bounds.height)
+    }
+
+    @objc
+    private func tapped() {
+        action?()
+    }
+}
+
 /// The "…" at a row's end, opening the row's menu as the Music app's does.
 final class MoreCellView: NSTableCellView {
     private let button = NSButton()

@@ -55,7 +55,6 @@ struct EntityDetailView: View {
         }
         .artworkWash(gradientColors)
         .toolbar { entityToolbar }
-        .searchable(text: $searchText, placement: .toolbar, prompt: searchPrompt)
         .onAppear {
             loadTracks()
             updateGradientColors()
@@ -83,8 +82,8 @@ struct EntityDetailView: View {
 
     // MARK: - Toolbar
 
-    private var searchPrompt: Text {
-        isPersonEntity ? Text("Find in Artist") : Text("Find in Album")
+    private var searchPlaceholder: String {
+        isPersonEntity ? String(localized: "Find in Artist") : String(localized: "Find in Album")
     }
 
     @ToolbarContentBuilder private var entityToolbar: some ToolbarContent {
@@ -120,6 +119,18 @@ struct EntityDetailView: View {
                     isToolbarItem: true
                 )
             }
+        }
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed)
+        }
+        ToolbarItem(placement: .automatic) {
+            SearchInputField(
+                text: $searchText,
+                placeholder: searchPlaceholder,
+                fontSize: 13,
+                controlSize: .regular
+            )
+            .frame(width: 240)
         }
     }
 

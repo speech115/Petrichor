@@ -64,9 +64,7 @@ struct DiscoverView: View {
             }
         }
         .if(isActive) { view in
-            view
-                .toolbar { discoverToolbar }
-                .searchable(text: $searchText, placement: .toolbar, prompt: Text("Find in Discover"))
+            view.toolbar { discoverToolbar }
         }
         .onAppear {
             if libraryManager.discoverTracks.isEmpty {
@@ -114,6 +112,18 @@ struct DiscoverView: View {
                 tableRowSize: $trackTableRowSize,
                 isToolbarItem: true
             )
+        }
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed)
+        }
+        ToolbarItem(placement: .automatic) {
+            SearchInputField(
+                text: $searchText,
+                placeholder: String(localized: "Find in Discover"),
+                fontSize: 13,
+                controlSize: .regular
+            )
+            .frame(width: 240)
         }
     }
 

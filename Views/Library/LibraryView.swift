@@ -152,8 +152,19 @@ struct LibraryView: View {
                     isToolbarItem: true
                 )
             }
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.fixed)
+            }
+            ToolbarItem(placement: .automatic) {
+                SearchInputField(
+                    text: $searchText,
+                    placeholder: String(localized: "Find in Library"),
+                    fontSize: 13,
+                    controlSize: .regular
+                )
+                .frame(width: 240)
+            }
         }
-        .searchable(text: $searchText, placement: .toolbar, prompt: Text("Find in Library"))
     }
 
     private var libraryPageHeader: some View {

@@ -145,6 +145,10 @@ struct TrackTable: NSViewRepresentable {
                 }
                 reloadAll()
             } else if oldParent.showsTrackNumbers != parent.showsTrackNumbers {
+                if parent.layout == .album {
+                    applyColumnVisibility(to: table)
+                    (table as? TrackNSTableView)?.fitColumns(to: table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width)
+                }
                 reloadAll()
             } else {
                 // Same rows: refresh what is on screen (playing state, favorites).
@@ -222,9 +226,12 @@ struct TrackTable: NSViewRepresentable {
             case .standard:
                 return Set(TrackColumn.storedVisibleIDs())
             case .album:
-                // Match Apple Music's album tracklist: favorite gutter, track #,
+                // Match Apple Music's album tracklist: favorite gutter, optional track #,
                 // title, time and "…"; show Artist only on multi-artist albums.
-                var ids: Set<String> = ["favorite", "trackNumber", "title", "duration", "more"]
+                var ids: Set<String> = ["favorite", "title", "duration", "more"]
+                if parent.showsTrackNumbers {
+                    ids.insert("trackNumber")
+                }
                 if Set(tracks.map(\.displayArtist)).count > 1 {
                     ids.insert("artist")
                 }
@@ -762,53 +769,6 @@ private final class LinkCellView: TextCellView {
     }
 }
 
-private final class FavoriteCellView: NSTableCellView {
-    private let button = NSButton()
-    private var action: (() -> Void)?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        button.isBordered = false
-        button.imagePosition = .imageOnly
-        button.target = self
-        button.action = #selector(tapped)
-        addSubview(button)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    /// Drawn in yellow, not as a template: it stays yellow on a selected
-    /// row, as in the Music app.
-    private static let star: NSImage? = NSImage(systemSymbolName: Icons.starFill, accessibilityDescription: nil)?
-        .withSymbolConfiguration(
-            NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [.systemYellow]))
-        )
-
-    /// The Music app marks a favorite with a star in the gutter and leaves
-    /// the other rows blank; a click on the star takes the favorite back.
-    func configure(isFavorite: Bool, action: @escaping () -> Void) {
-        self.action = action
-        button.isHidden = !isFavorite
-        button.image = Self.star
-        button.setAccessibilityLabel(String(localized: "Remove from Favorites"))
-    }
-
-    override func layout() {
-        super.layout()
-        // 20 pt from the star's center to the artwork, as in the Music app.
-        button.frame = NSRect(x: bounds.maxX - 12, y: bounds.minY, width: 12, height: bounds.height)
-    }
-
-    @objc
-    private func tapped() {
-        action?()
-    }
-}
-
 /// Artwork with a play/pause overlay on the current or selected row, then the
 /// title over the "Album — Artist" line.
 private final class TrackTitleCellView: NSTableCellView {
@@ -898,6 +858,13 @@ private final class TrackTitleCellView: NSTableCellView {
         needsLayout = true
     }
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        isHovered = false
+        alwaysShowsButton = false
+        updatePlayOverlay()
+    }
+
     private func updatePlayOverlay() {
         let expanded = rowSize == .expanded
         let showsButton = alwaysShowsButton || isHovered
@@ -911,9 +878,19 @@ private final class TrackTitleCellView: NSTableCellView {
         let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self)
         addTrackingArea(area)
         hoverTrackingArea = area
+        // Reconcile hover state when cells move or window loses key without delivering mouseExited.
+        let inside = (window?.isKeyWindow == true) && {
+            guard let window else { return false }
+            return bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        }()
+        if isHovered != inside {
+            isHovered = inside
+            updatePlayOverlay()
+        }
     }
 
     override func mouseEntered(with event: NSEvent) {
+        guard window?.isKeyWindow == true else { return }
         isHovered = true
         updatePlayOverlay()
     }

@@ -8,17 +8,20 @@ struct SearchInputField: NSViewRepresentable {
     var placeholder: String
     var fontSize: CGFloat
     var shouldFocus: Bool = false
+    var controlSize: NSControl.ControlSize?
     
     init(
         text: Binding<String>,
         placeholder: String = "Search...",
         fontSize: CGFloat = 12,
-        shouldFocus: Bool = false
+        shouldFocus: Bool = false,
+        controlSize: NSControl.ControlSize? = nil
     ) {
         self._text = text
         self.placeholder = placeholder
         self.fontSize = fontSize
         self.shouldFocus = shouldFocus
+        self.controlSize = controlSize
     }
     
     func makeNSView(context: Context) -> NSSearchField {
@@ -26,7 +29,7 @@ struct SearchInputField: NSViewRepresentable {
         searchField.placeholderString = placeholder
         searchField.delegate = context.coordinator
         searchField.bezelStyle = .roundedBezel
-        searchField.controlSize = fontSize <= 11 ? .mini : .small
+        searchField.controlSize = controlSize ?? (fontSize <= 11 ? .mini : .small)
         searchField.focusRingType = .default
         searchField.font = .systemFont(ofSize: fontSize)
         searchField.wantsLayer = true

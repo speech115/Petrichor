@@ -20,14 +20,19 @@ struct LibrarySidebarView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header with filter type, local filter and sort direction
-            headerSection
-
-            Divider()
-
-            // Native macOS List with system highlight, arrow-key navigation and artwork avatars
-            nativeItemsList
+        Group {
+            if #available(macOS 26.0, *) {
+                nativeItemsList
+                    .safeAreaBar(edge: .top) {
+                        headerSection
+                    }
+            } else {
+                VStack(spacing: 0) {
+                    headerSection
+                    Divider()
+                    nativeItemsList
+                }
+            }
         }
         .onAppear {
             // First update the filtered items

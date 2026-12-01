@@ -74,17 +74,15 @@ struct PlayShuffleButtons<Extra: View>: View {
         let button = Button(action: onPlay) {
             Label("Play", systemImage: Icons.playFill)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(platformColor: .windowBackgroundColor))
                 .padding(.horizontal, 10)
         }
         .buttonBorderShape(.capsule)
-        .tint(.primary)
         .disabled(isDisabled)
 
         if #available(macOS 26.0, *) {
-            button.buttonStyle(.glassProminent)
+            button.buttonStyle(.glass)
         } else {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(.bordered)
         }
     }
 

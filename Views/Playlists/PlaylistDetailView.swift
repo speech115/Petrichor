@@ -54,7 +54,6 @@ struct PlaylistDetailView: View {
             }
             .artworkWash(gradientColors)
             .toolbar { playlistToolbar }
-            .searchable(text: $searchText, placement: .toolbar, prompt: Text("Find in Playlist"))
             .task(id: playlistArtworkTaskID) {
                 let fresh = await playlist.warmArtworkCacheIfNeeded()
                 // nil with empty tracks means "not loaded yet", not "no artwork"
@@ -239,6 +238,19 @@ struct PlaylistDetailView: View {
                 isToolbarItem: true
             )
             .id(playlistID)
+        }
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed)
+        }
+        // Native AppKit NSSearchField in the detail toolbar so it stays left of the inspector divider.
+        ToolbarItem(placement: .automatic) {
+            SearchInputField(
+                text: $searchText,
+                placeholder: String(localized: "Find in Playlist"),
+                fontSize: 13,
+                controlSize: .regular
+            )
+            .frame(width: 240)
         }
     }
 

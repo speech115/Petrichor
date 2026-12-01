@@ -256,12 +256,13 @@ struct ContentView: View {
             // sidebar, automatic toolbar boundaries and native resize behavior.
             NavigationSplitView {
                 leftSidebar
+                    .frame(minWidth: 205)
+                    .toolbar(removing: .sidebarToggle)
                     .navigationSplitViewColumnWidth(
-                        min: SplitViewConstants.windowSidebarMinWidth,
-                        ideal: SplitViewConstants.windowSidebarDefaultWidth,
+                        min: 205,
+                        ideal: 225,
                         max: 320
                     )
-                    .toolbar(removing: .sidebarToggle)
             } detail: {
                 sectionContent
                     // The player floats over the content column, as in the
