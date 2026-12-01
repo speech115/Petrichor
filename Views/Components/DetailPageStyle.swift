@@ -34,10 +34,8 @@ extension View {
     }
 }
 
-/// The detail pages' actions as in the Music app: a round glass Shuffle, then
-/// Play as a prominent capsule, followed by optional round glass actions (Edit).
-/// Uses native macOS 26 `.glass` / `.glassProminent` button styles, falling back
-/// to `.bordered` / `.borderedProminent` on macOS 14–15.
+/// The detail pages' actions as in the Music app: a round gray Shuffle disc,
+/// then a solid high-contrast Play capsule, followed by optional round actions (Edit).
 struct PlayShuffleButtons<Extra: View>: View {
     let onPlay: () -> Void
     let onShuffle: () -> Void
@@ -46,57 +44,23 @@ struct PlayShuffleButtons<Extra: View>: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            shuffleButton
-            playButton
-            extraButtons
-        }
-        .controlSize(.large)
-    }
+            Button(action: onShuffle) {
+                Image(systemName: Icons.shuffleFill)
+            }
+            .buttonStyle(RoundActionButtonStyle())
+            .help("Shuffle")
+            .disabled(isDisabled)
 
-    @ViewBuilder private var shuffleButton: some View {
-        let button = Button(action: onShuffle) {
-            Image(systemName: Icons.shuffleFill)
-                .font(.system(size: 14, weight: .semibold))
-                .frame(width: 22, height: 22)
-        }
-        .buttonBorderShape(.circle)
-        .help("Shuffle")
-        .disabled(isDisabled)
+            Button(action: onPlay) {
+                Label("Play", systemImage: Icons.playFill)
+            }
+            .buttonStyle(PlayCapsuleButtonStyle())
+            .disabled(isDisabled)
 
-        if #available(macOS 26.0, *) {
-            button.buttonStyle(.glass)
-        } else {
-            button.buttonStyle(.bordered)
-        }
-    }
-
-    @ViewBuilder private var playButton: some View {
-        let button = Button(action: onPlay) {
-            Label("Play", systemImage: Icons.playFill)
-                .font(.system(size: 14, weight: .semibold))
-                .padding(.horizontal, 10)
-        }
-        .buttonBorderShape(.capsule)
-        .disabled(isDisabled)
-
-        if #available(macOS 26.0, *) {
-            button.buttonStyle(.glass)
-        } else {
-            button.buttonStyle(.bordered)
-        }
-    }
-
-    @ViewBuilder private var extraButtons: some View {
-        // Edit stays enabled on an empty playlist: it is how one gets filled.
-        let content = extra()
-            .labelStyle(.iconOnly)
-            .font(.system(size: 14, weight: .semibold))
-            .buttonBorderShape(.circle)
-
-        if #available(macOS 26.0, *) {
-            content.buttonStyle(.glass)
-        } else {
-            content.buttonStyle(.bordered)
+            // Edit stays enabled on an empty playlist: it is how one gets filled.
+            extra()
+                .labelStyle(.iconOnly)
+                .buttonStyle(RoundActionButtonStyle())
         }
     }
 }
@@ -104,6 +68,40 @@ struct PlayShuffleButtons<Extra: View>: View {
 extension PlayShuffleButtons where Extra == EmptyView {
     init(onPlay: @escaping () -> Void, onShuffle: @escaping () -> Void, isDisabled: Bool = false) {
         self.init(onPlay: onPlay, onShuffle: onShuffle, isDisabled: isDisabled) { EmptyView() }
+    }
+}
+
+/// Play: the label color filled in, the page color for its text, so it is
+/// black on light pages and white on dark ones, matching Apple Music.
+private struct PlayCapsuleButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled)
+    private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Color(platformColor: .windowBackgroundColor))
+            .padding(.horizontal, 22)
+            .frame(height: 36)
+            .background(Capsule().fill(Color.primary))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.35)
+            .contentShape(Capsule())
+    }
+}
+
+/// Shuffle, Edit: a flat gray disc with the glyph in the label color, matching Apple Music.
+private struct RoundActionButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled)
+    private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(.primary)
+            .frame(width: 36, height: 36)
+            .background(Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.08)))
+            .opacity(isEnabled ? 1 : 0.35)
+            .contentShape(Circle())
     }
 }
 
