@@ -32,52 +32,54 @@ final class TrackHeaderCell: NSTableHeaderCell {
     }
 }
 
-// MARK: - Header above the rows
+// MARK: - Unified Scroll View (Page Header + Column Header + Rows)
 
-/// The column header with its rows. On its own the header sits above the
-/// scrolling rows. Given a page header (a playlist's cover, title and
-/// buttons) the whole page scrolls, as in the Music app: the page header rides
-/// up with the rows, and the column header follows it, then stays pinned in
-/// the toolbar's band while the rows pass under it.
-final class TrackTableContainer: NSView {
+/// The song list's `NSScrollView`: `pageHeader` (cover, title, buttons), the
+/// column header ("Song / Time"), and the `NSTableView` stack top-to-bottom
+/// inside a single flipped `documentView` while `NSScrollView` keeps AppKit's
+/// default `NSClipView` and `automaticallyAdjustsContentInsets = true`. That
+/// lets macOS 26+'s native top scroll-edge blur (`NSScrollPocket`) activate
+/// over the entire page (hero, column titles, and rows) as it scrolls under
+/// the toolbar, matching Apple Music.
+final class TrackScrollView: NSScrollView {
+    private let documentContainer = TrackDocumentView()
+    private let table: NSTableView
     private let header: NSTableHeaderView?
-    let scrollView: NSScrollView
     private var pageHost: PageHeaderHostingView?
-    /// The toolbar band's soft edge, as macOS draws over scrolled content: a
-    /// blur of what passes under the pinned column header, fading out below it.
-    private let edgeEffect = ScrollEdgeEffectView()
     private var observers: [NSObjectProtocol] = []
+    private var needsInitialScrollToTop = true
 
     private static let headerHeight: CGFloat = 28
     private static let bottomInset = PlayerView.reservedHeight
 
-    /// The window's top safe area (toolbar) the page starts below.
-    private var topSafeArea: CGFloat = 0
-
-    init(header: NSTableHeaderView?, scrollView: NSScrollView) {
+    init(header: NSTableHeaderView?, table: NSTableView) {
+        self.table = table
         self.header = header
-        self.scrollView = scrollView
         super.init(frame: .zero)
-        addSubview(scrollView)
+        borderType = .noBorder
+        drawsBackground = false
+        contentView.drawsBackground = false
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        automaticallyAdjustsContentInsets = true
+
+        documentContainer.addSubview(table)
+        documentView = documentContainer
+
         let center = NotificationCenter.default
+        table.postsFrameChangedNotifications = true
+        observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: table, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.needsLayout = true }
+        })
         if let header {
-            addSubview(header)
-            // Detached from the scroll view, the header no longer hears of
-            // column changes from it.
+            documentContainer.addSubview(header)
+            // Detached from table.headerView, so keep it redrawn on column moves/resizes.
             for name in [NSTableView.columnDidResizeNotification, NSTableView.columnDidMoveNotification] {
-                observers.append(center.addObserver(forName: name, object: header.tableView, queue: .main) { [weak header] _ in
+                observers.append(center.addObserver(forName: name, object: table, queue: .main) { [weak header] _ in
                     MainActor.assumeIsolated { header?.needsDisplay = true }
                 })
             }
         }
-        scrollView.contentView.postsBoundsChangedNotifications = true
-        observers.append(center.addObserver(
-            forName: NSView.boundsDidChangeNotification,
-            object: scrollView.contentView,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.followScroll() }
-        })
     }
 
     @available(*, unavailable)
@@ -89,151 +91,101 @@ final class TrackTableContainer: NSView {
         observers.forEach(NotificationCenter.default.removeObserver)
     }
 
-    override var isFlipped: Bool { true }
-
     private var headerHeight: CGFloat {
         header == nil ? 0 : Self.headerHeight
     }
 
-    /// Sets or updates the page header and the safe area above it.
+    /// Sets or updates the page header above the column header and rows.
     func setPageHeader(_ content: AnyView?, topSafeArea: CGFloat) {
-        self.topSafeArea = topSafeArea
+        _ = topSafeArea
         if let content {
             if let pageHost {
                 pageHost.rootView = content
             } else {
                 let host = PageHeaderHostingView(rootView: content)
-                host.scrollTarget = scrollView
-                addSubview(host, positioned: .above, relativeTo: scrollView)
-                addSubview(edgeEffect, positioned: .above, relativeTo: host)
+                documentContainer.addSubview(host)
                 pageHost = host
-                scrollToTop()
+                needsInitialScrollToTop = true
+                needsLayout = true
+                return
             }
         } else if let pageHost {
             pageHost.removeFromSuperview()
-            edgeEffect.removeFromSuperview()
             self.pageHost = nil
         }
-        needsLayout = true
+        if pageHost != nil {
+            needsLayout = true
+        }
     }
-
-    /// How far the page has scrolled: 0 with the page header fully shown.
-    private var scrolledDistance: CGFloat {
-        scrollView.contentView.bounds.minY + scrollView.contentInsets.top
-    }
-
-    /// The page header's height, measured once per layout: the rows' top
-    /// inset and the column header's position must come from the same value,
-    /// or the rows slide under the column titles.
-    private var heroHeight: CGFloat = 0
 
     func scrollToTop() {
         layoutSubtreeIfNeeded()
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
+        contentView.scroll(to: NSPoint(x: 0, y: -contentView.contentInsets.top))
+        reflectScrolledClipView(contentView)
+        needsInitialScrollToTop = false
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            needsLayout = true
+        }
     }
 
     override func layout() {
+        let wasAtTop = needsInitialScrollToTop || contentView.bounds.minY <= -contentView.contentInsets.top + 1
+
         super.layout()
-        let top: CGFloat
-        if pageHost != nil {
-            scrollView.frame = bounds
-            heroHeight = pageHost?.fittingSize.height ?? 0
-            top = topSafeArea + heroHeight + headerHeight
+
+        let width = contentView.bounds.width
+        let heroHeight: CGFloat
+        if let pageHost {
+            // Measure at the current column width so wrapped titles compute accurately.
+            pageHost.frame.size.width = width
+            heroHeight = pageHost.fittingSize.height
         } else {
-            scrollView.frame = NSRect(x: 0, y: headerHeight, width: bounds.width, height: bounds.height - headerHeight)
-            top = 0
+            heroHeight = 0
         }
-        if scrollView.contentInsets.top != top {
-            let wasAtTop = scrolledDistance <= 0
-            scrollView.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: Self.bottomInset, right: 0)
-            scrollView.scrollerInsets = NSEdgeInsets(
-                top: pageHost == nil ? 0 : topSafeArea,
-                left: 0,
-                bottom: Self.bottomInset,
-                right: 0
-            )
-            if wasAtTop { scrollToTop() }
+
+        let rows = table.numberOfRows
+        let tableHeight = rows > 0 ? table.rect(ofRow: rows - 1).maxY : 0
+        let totalHeight = max(
+            contentView.bounds.height - contentView.contentInsets.top,
+            heroHeight + headerHeight + tableHeight + Self.bottomInset
+        )
+
+        let sizeChanged = documentContainer.frame.size != NSSize(width: width, height: totalHeight)
+        documentContainer.frame = NSRect(x: 0, y: 0, width: width, height: totalHeight)
+        pageHost?.frame = NSRect(x: 0, y: 0, width: width, height: heroHeight)
+        header?.frame = NSRect(x: 0, y: heroHeight, width: width, height: headerHeight)
+        let targetTableFrame = NSRect(x: 0, y: heroHeight + headerHeight, width: width, height: tableHeight)
+        if table.frame != targetTableFrame {
+            table.frame = targetTableFrame
         }
-        followScroll()
         header?.needsDisplay = true
-    }
 
-    private func followScroll() {
-        guard let pageHost else {
-            header?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: headerHeight)
-            return
+        if sizeChanged || needsInitialScrollToTop {
+            if wasAtTop {
+                contentView.scroll(to: NSPoint(x: 0, y: -contentView.contentInsets.top))
+            }
+            reflectScrolledClipView(contentView)
+            if window != nil && contentView.contentInsets.top > 0 {
+                needsInitialScrollToTop = false
+            }
         }
-        let distance = max(0, scrolledDistance)
-        pageHost.frame = NSRect(x: 0, y: topSafeArea - distance, width: bounds.width, height: heroHeight)
-        // Pin directly beneath the window's toolbar band so column titles
-        // never collide with toolbar buttons or the search field.
-        let stickyTop = topSafeArea
-        let headerY = max(stickyTop, topSafeArea + heroHeight - distance)
-        header?.frame = NSRect(x: 0, y: headerY, width: bounds.width, height: headerHeight)
-        // Only once content reaches the toolbar / pinned header band.
-        let bandBottom = stickyTop + (header != nil && headerY <= stickyTop ? headerHeight : 0) + 12
-        edgeEffect.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bandBottom)
-        edgeEffect.alphaValue = min(1, distance / 24)
     }
 }
 
-/// A blur of the window's content behind it that fades out toward its bottom
-/// edge, like the soft scroll edge effect macOS draws under a toolbar.
-private final class ScrollEdgeEffectView: NSVisualEffectView {
-    private let fade = CAGradientLayer()
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        material = .windowBackground
-        blendingMode = .withinWindow
-        state = .followsWindowActiveState
-        wantsLayer = true
-        fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
-        fade.locations = [0, 0.6, 1]
-        layer?.mask = fade
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
+private final class TrackDocumentView: NSView {
     override var isFlipped: Bool { true }
-
-    override func layout() {
-        super.layout()
-        fade.frame = bounds
-        // Opaque at the top edge, clear at the bottom, whichever way the layer is flipped.
-        let flipped = layer?.isGeometryFlipped ?? false
-        fade.startPoint = CGPoint(x: 0.5, y: flipped ? 0 : 1)
-        fade.endPoint = CGPoint(x: 0.5, y: flipped ? 1 : 0)
-    }
-
-    /// Purely visual: clicks reach the column header and the rows below.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
 }
 
-/// The page header inside the list's container: its wheel events scroll the
-/// page, as anywhere else on it.
+/// Hosts the SwiftUI page header inside `TrackScrollView.contentView` and triggers
+/// re-layout whenever its height changes (artwork load, title wrap).
 private final class PageHeaderHostingView: NSHostingView<AnyView> {
-    weak var scrollTarget: NSScrollView?
-
-    /// The header grew or shrank (cover loaded, title wrapped): the list
-    /// re-measures it and moves its rows and column titles together.
     override func invalidateIntrinsicContentSize() {
         super.invalidateIntrinsicContentSize()
-        superview?.needsLayout = true
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        if let scrollTarget {
-            scrollTarget.scrollWheel(with: event)
-        } else {
-            super.scrollWheel(with: event)
-        }
+        enclosingScrollView?.needsLayout = true
     }
 }
 

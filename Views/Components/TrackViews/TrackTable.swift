@@ -31,7 +31,7 @@ struct TrackTable: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> TrackTableContainer {
+    func makeNSView(context: Context) -> TrackScrollView {
         let coordinator = context.coordinator
         let table = TrackNSTableView()
         // Edge to edge, as the Music app's song list: a square selection
@@ -59,10 +59,9 @@ struct TrackTable: NSViewRepresentable {
             table.addTableColumn(column.makeTableColumn(sortable: layout == .standard))
         }
 
-        // The column titles sit above the scrolling rows, not over them: a
-        // header inside the scroll view floats over the rows on a system bar,
-        // and the Music app's list has no bar. It is still AppKit's header
-        // view, so sorting, column dragging and its menu work as before.
+        // The column titles scroll inside `TrackScrollView.contentView` right above
+        // row 0 (no floating system header bar), matching Apple Music. It is still
+        // AppKit's header view, so sorting, column dragging and its menu work natively.
         table.headerView = nil
         var header: NSTableHeaderView?
         if layout == .standard {
@@ -82,24 +81,16 @@ struct TrackTable: NSViewRepresentable {
         table.dataSource = coordinator
         table.delegate = coordinator
 
-        let scrollView = NSScrollView()
-        scrollView.documentView = table
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
-        scrollView.drawsBackground = false
-        // Rows scroll on under the floating player, and the last one stops
-        // above it; the container sets the insets.
-        scrollView.automaticallyAdjustsContentInsets = false
+        let scrollView = TrackScrollView(header: header, table: table)
         coordinator.table = table
         coordinator.appliedRowSize = rowSize
         coordinator.applySortIndicator()
-        let container = TrackTableContainer(header: header, scrollView: scrollView)
-        container.setPageHeader(pageHeader, topSafeArea: topSafeArea)
-        return container
+        scrollView.setPageHeader(pageHeader, topSafeArea: topSafeArea)
+        return scrollView
     }
 
-    func updateNSView(_ container: TrackTableContainer, context: Context) {
-        container.setPageHeader(pageHeader, topSafeArea: topSafeArea)
+    func updateNSView(_ scrollView: TrackScrollView, context: Context) {
+        scrollView.setPageHeader(pageHeader, topSafeArea: topSafeArea)
         context.coordinator.update(with: self)
     }
 
@@ -171,7 +162,7 @@ struct TrackTable: NSViewRepresentable {
             isApplyingState = false
             if scrollsToTopOnLoad, !tracks.isEmpty {
                 scrollsToTopOnLoad = false
-                (table.enclosingScrollView?.superview as? TrackTableContainer)?.scrollToTop()
+                (table.enclosingScrollView as? TrackScrollView)?.scrollToTop()
             }
             reloadVisibleRows()
             applySelection()
@@ -255,8 +246,8 @@ struct TrackTable: NSViewRepresentable {
             (table as? TrackNSTableView)?.fitColumns(to: table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width)
             // The subtitle drops what a visible column shows; the separators follow the title.
             table.reloadData()
-            // The header lives in the container, outside the scroll view.
-            table.enclosingScrollView?.superview?.needsLayout = true
+            // The header lives inside `TrackScrollView.contentView`.
+            table.enclosingScrollView?.needsLayout = true
         }
 
         // MARK: Data source and delegate
