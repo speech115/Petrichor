@@ -42,6 +42,7 @@ struct PetrichorApp: App {
                 DatabaseUnavailableView(launch: launch)
             }
         }
+        .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1200, height: 800)
         .windowResizability(.contentSize)

@@ -32,7 +32,6 @@ struct TrackView: View {
             pageHeader: pageHeader,
             topSafeArea: topSafeArea
         )
-        .softTopScrollEdgeEffect()
     }
 }
 
