@@ -21,11 +21,21 @@ extension View {
             }
             .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 4)
     }
+
+    /// Circular artist portrait frame matching `detailArtworkFrame()`.
+    func detailArtistArtworkFrame() -> some View {
+        frame(width: DetailPageStyle.artworkSize, height: DetailPageStyle.artworkSize)
+            .clipShape(Circle())
+            .overlay {
+                Circle()
+                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 4)
+    }
 }
 
-/// The detail pages' actions as in the Music app: a round gray Shuffle, then
-/// Play as a capsule filled with the label color. `extra` adds page-specific
-/// round buttons (Edit); give them an icon-only label.
+/// The detail pages' actions as in the Music app: a round gray Shuffle disc,
+/// then a solid high-contrast Play capsule, followed by optional round actions (Edit).
 struct PlayShuffleButtons<Extra: View>: View {
     let onPlay: () -> Void
     let onShuffle: () -> Void
@@ -62,14 +72,14 @@ extension PlayShuffleButtons where Extra == EmptyView {
 }
 
 /// Play: the label color filled in, the page color for its text, so it is
-/// black on light pages and white on dark ones.
+/// black on light pages and white on dark ones, matching Apple Music.
 private struct PlayCapsuleButtonStyle: ButtonStyle {
     @Environment(\.isEnabled)
     private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 15, weight: .semibold))
+            .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(Color(platformColor: .windowBackgroundColor))
             .padding(.horizontal, 22)
             .frame(height: 36)
@@ -79,17 +89,17 @@ private struct PlayCapsuleButtonStyle: ButtonStyle {
     }
 }
 
-/// Shuffle, Edit: a gray disc with the glyph in the label color.
+/// Shuffle, Edit: a flat gray disc with the glyph in the label color, matching Apple Music.
 private struct RoundActionButtonStyle: ButtonStyle {
     @Environment(\.isEnabled)
     private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 15, weight: .semibold))
+            .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(.primary)
             .frame(width: 36, height: 36)
-            .background(Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.07)))
+            .background(Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.08)))
             .opacity(isEnabled ? 1 : 0.35)
             .contentShape(Circle())
     }

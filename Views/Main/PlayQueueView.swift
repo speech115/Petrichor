@@ -2,16 +2,21 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The main window's queue column, as in the Music app: "Queued" with Clear
-/// in red, the playlist it plays from under it, then the songs still to come.
-/// The capsule's queue button opens and closes it.
+/// in red, the playlist it plays from under it, then the songs still to come
+/// (or played songs when History is toggled on in the inspector toolbar).
 struct PlayQueueView: View {
     @EnvironmentObject var playlistManager: PlaylistManager
+    @Binding var showingHistory: Bool
     @State private var showingClearConfirmation = false
+
+    init(showingHistory: Binding<Bool> = .constant(false)) {
+        self._showingHistory = showingHistory
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            PlayQueueContent(upcomingOnly: true)
+            PlayQueueContent(upcomingOnly: !showingHistory, historyOnly: showingHistory)
         }
         .clearQueueConfirmation(isPresented: $showingClearConfirmation) {
             playlistManager.clearQueue()
@@ -22,12 +27,18 @@ struct PlayQueueView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Queued")
-                    .font(.system(size: 17, weight: .bold))
+                Group {
+                    if showingHistory {
+                        Text("History")
+                    } else {
+                        Text("Queued")
+                    }
+                }
+                .font(.system(size: 17, weight: .bold))
 
                 Spacer()
 
-                if !playlistManager.currentQueue.isEmpty {
+                if !showingHistory, !playlistManager.currentQueue.isEmpty {
                     Button("Clear") {
                         showingClearConfirmation = true
                     }
@@ -38,7 +49,7 @@ struct PlayQueueView: View {
                 }
             }
 
-            if let sourceName {
+            if !showingHistory, let sourceName {
                 Text("Source: \(sourceName)")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
@@ -91,16 +102,22 @@ struct PlayQueueContent: View {
     /// Only the songs after the current one, as the Music app's queue column;
     /// the mini player and immersive mode also show what has played.
     var upcomingOnly = false
+    /// Only the songs already played, most recent first, as the Music app's History view.
+    var historyOnly = false
 
     @EnvironmentObject var playbackManager: PlaybackManager
     @EnvironmentObject var playlistManager: PlaylistManager
     @State private var draggedIndex: Int?
 
-    private var visiblePositions: Range<Int> {
+    private var visiblePositions: [Int] {
         let queue = playlistManager.currentQueue
-        guard upcomingOnly else { return queue.indices }
+        if historyOnly {
+            let end = min(max(playlistManager.currentQueueIndex, 0), queue.count)
+            return Array((0..<end).reversed())
+        }
+        guard upcomingOnly else { return Array(queue.indices) }
         let start = min(max(playlistManager.currentQueueIndex + 1, 0), queue.count)
-        return start..<queue.count
+        return Array(start..<queue.count)
     }
 
     var body: some View {
@@ -142,14 +159,20 @@ struct PlayQueueContent: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(visiblePositions, id: \.self) { position in
-                        queueRow(for: playlistManager.currentQueue[position], at: position)
-                            .id(playlistManager.currentQueue[position].id)
+                    let positions = visiblePositions
+                    ForEach(Array(positions.enumerated()), id: \.element) { offset, position in
+                        queueRow(
+                            for: playlistManager.currentQueue[position],
+                            at: position,
+                            isLastItem: offset == positions.count - 1
+                        )
+                        .id(playlistManager.currentQueue[position].id)
                     }
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 6 * scale)
             }
+            .softTopScrollEdgeEffect()
             .onAppear { scrollToCurrentTrack(using: proxy) }
         }
     }
@@ -166,8 +189,7 @@ struct PlayQueueContent: View {
         }
     }
 
-    private func queueRow(for track: Track, at position: Int) -> some View {
-        let isLastItem = position == playlistManager.currentQueue.count - 1
+    private func queueRow(for track: Track, at position: Int, isLastItem: Bool) -> some View {
         let isCurrentTrack = position == playlistManager.currentQueueIndex
 
         return PlayQueueRow(
@@ -272,9 +294,21 @@ struct PlayQueueRow: View {
     private var moreMenu: some View {
         Menu {
             if !isCurrentTrack {
-                Button("Play") { playlistManager.playFromQueue(at: position) }
-                Button("Remove from queue") { playlistManager.removeFromQueue(at: position) }
+                Button("Play", systemImage: Icons.playFill) {
+                    playlistManager.playFromQueue(at: position)
+                }
+                Button("Remove from queue", systemImage: "minus.circle") {
+                    playlistManager.removeFromQueue(at: position)
+                }
+                Divider()
             }
+            TrackContextMenuContent(
+                items: TrackContextMenu.createMenuItems(
+                    for: [track],
+                    playlistManager: playlistManager,
+                    currentContext: .library
+                )
+            )
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13 * scale, weight: .semibold))
@@ -286,7 +320,6 @@ struct PlayQueueRow: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(isCurrentTrack)
         .help("More")
     }
 

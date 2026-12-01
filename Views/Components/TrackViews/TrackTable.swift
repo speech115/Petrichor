@@ -31,7 +31,7 @@ struct TrackTable: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> TrackTableContainer {
+    func makeNSView(context: Context) -> TrackScrollView {
         let coordinator = context.coordinator
         let table = TrackNSTableView()
         // Edge to edge, as the Music app's song list: a square selection
@@ -59,10 +59,9 @@ struct TrackTable: NSViewRepresentable {
             table.addTableColumn(column.makeTableColumn(sortable: layout == .standard))
         }
 
-        // The column titles sit above the scrolling rows, not over them: a
-        // header inside the scroll view floats over the rows on a system bar,
-        // and the Music app's list has no bar. It is still AppKit's header
-        // view, so sorting, column dragging and its menu work as before.
+        // The column titles scroll inside `TrackScrollView.contentView` right above
+        // row 0 (no floating system header bar), matching Apple Music. It is still
+        // AppKit's header view, so sorting, column dragging and its menu work natively.
         table.headerView = nil
         var header: NSTableHeaderView?
         if layout == .standard {
@@ -82,24 +81,16 @@ struct TrackTable: NSViewRepresentable {
         table.dataSource = coordinator
         table.delegate = coordinator
 
-        let scrollView = NSScrollView()
-        scrollView.documentView = table
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
-        scrollView.drawsBackground = false
-        // Rows scroll on under the floating player, and the last one stops
-        // above it; the container sets the insets.
-        scrollView.automaticallyAdjustsContentInsets = false
+        let scrollView = TrackScrollView(header: header, table: table)
         coordinator.table = table
         coordinator.appliedRowSize = rowSize
         coordinator.applySortIndicator()
-        let container = TrackTableContainer(header: header, scrollView: scrollView)
-        container.setPageHeader(pageHeader, topSafeArea: topSafeArea)
-        return container
+        scrollView.setPageHeader(pageHeader, topSafeArea: topSafeArea)
+        return scrollView
     }
 
-    func updateNSView(_ container: TrackTableContainer, context: Context) {
-        container.setPageHeader(pageHeader, topSafeArea: topSafeArea)
+    func updateNSView(_ scrollView: TrackScrollView, context: Context) {
+        scrollView.setPageHeader(pageHeader, topSafeArea: topSafeArea)
         context.coordinator.update(with: self)
     }
 
@@ -139,8 +130,16 @@ struct TrackTable: NSViewRepresentable {
                 table.rowHeight = parent.rowSize.rowHeight
                 reloadAll()
             } else if oldTracks.count != tracks.count || !oldTracks.elementsEqual(tracks, by: { $0.id == $1.id }) {
+                if parent.layout == .album {
+                    applyColumnVisibility(to: table)
+                    (table as? TrackNSTableView)?.fitColumns(to: table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width)
+                }
                 reloadAll()
             } else if oldParent.showsTrackNumbers != parent.showsTrackNumbers {
+                if parent.layout == .album {
+                    applyColumnVisibility(to: table)
+                    (table as? TrackNSTableView)?.fitColumns(to: table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width)
+                }
                 reloadAll()
             } else {
                 // Same rows: refresh what is on screen (playing state, favorites).
@@ -163,7 +162,7 @@ struct TrackTable: NSViewRepresentable {
             isApplyingState = false
             if scrollsToTopOnLoad, !tracks.isEmpty {
                 scrollsToTopOnLoad = false
-                (table.enclosingScrollView?.superview as? TrackTableContainer)?.scrollToTop()
+                (table.enclosingScrollView as? TrackScrollView)?.scrollToTop()
             }
             reloadVisibleRows()
             applySelection()
@@ -218,7 +217,16 @@ struct TrackTable: NSViewRepresentable {
             case .standard:
                 return Set(TrackColumn.storedVisibleIDs())
             case .album:
-                return ["trackNumber", "title", "artist", "duration", "more"]
+                // Match Apple Music's album tracklist: favorite gutter, optional track #,
+                // title, time and "…"; show Artist only on multi-artist albums.
+                var ids: Set<String> = ["favorite", "title", "duration", "more"]
+                if parent.showsTrackNumbers {
+                    ids.insert("trackNumber")
+                }
+                if Set(tracks.map(\.displayArtist)).count > 1 {
+                    ids.insert("artist")
+                }
+                return ids
             }
         }
 
@@ -238,8 +246,8 @@ struct TrackTable: NSViewRepresentable {
             (table as? TrackNSTableView)?.fitColumns(to: table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width)
             // The subtitle drops what a visible column shows; the separators follow the title.
             table.reloadData()
-            // The header lives in the container, outside the scroll view.
-            table.enclosingScrollView?.superview?.needsLayout = true
+            // The header lives inside `TrackScrollView.contentView`.
+            table.enclosingScrollView?.needsLayout = true
         }
 
         // MARK: Data source and delegate
@@ -325,6 +333,7 @@ struct TrackTable: NSViewRepresentable {
                 ?? TrackRowView()
             rowView.identifier = TrackRowView.identifier
             (rowView.titleColumn, rowView.textOffset) = separatorInset(in: tableView)
+            rowView.isLastRow = row == tracks.count - 1
             return rowView
         }
 
@@ -751,53 +760,6 @@ private final class LinkCellView: TextCellView {
     }
 }
 
-private final class FavoriteCellView: NSTableCellView {
-    private let button = NSButton()
-    private var action: (() -> Void)?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        button.isBordered = false
-        button.imagePosition = .imageOnly
-        button.target = self
-        button.action = #selector(tapped)
-        addSubview(button)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    /// Drawn in yellow, not as a template: it stays yellow on a selected
-    /// row, as in the Music app.
-    private static let star: NSImage? = NSImage(systemSymbolName: Icons.starFill, accessibilityDescription: nil)?
-        .withSymbolConfiguration(
-            NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [.systemYellow]))
-        )
-
-    /// The Music app marks a favorite with a star in the gutter and leaves
-    /// the other rows blank; a click on the star takes the favorite back.
-    func configure(isFavorite: Bool, action: @escaping () -> Void) {
-        self.action = action
-        button.isHidden = !isFavorite
-        button.image = Self.star
-        button.setAccessibilityLabel(String(localized: "Remove from Favorites"))
-    }
-
-    override func layout() {
-        super.layout()
-        // 20 pt from the star's center to the artwork, as in the Music app.
-        button.frame = NSRect(x: bounds.maxX - 12, y: bounds.minY, width: 12, height: bounds.height)
-    }
-
-    @objc
-    private func tapped() {
-        action?()
-    }
-}
-
 /// Artwork with a play/pause overlay on the current or selected row, then the
 /// title over the "Album — Artist" line.
 private final class TrackTitleCellView: NSTableCellView {
@@ -811,6 +773,9 @@ private final class TrackTitleCellView: NSTableCellView {
     private var trackKey: String?
     private var artworkTask: Task<Void, Never>?
     private var action: (() -> Void)?
+    private var alwaysShowsButton = false
+    private var isHovered = false
+    private var hoverTrackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -867,13 +832,13 @@ private final class TrackTitleCellView: NSTableCellView {
         subtitleLabel.isHidden = subtitle == nil
 
         let expanded = rowSize == .expanded
-        let showsButton = isCurrent || isSelected
+        if trackKey != track.id { isHovered = false }
+        alwaysShowsButton = isCurrent || isSelected
         artwork.isHidden = !expanded
-        dimmer.isHidden = !(expanded && showsButton)
-        playButton.isHidden = !showsButton
         let symbol = isCurrent && isPlaying ? Icons.pauseFill : Icons.playFill
         playButton.image = .symbol(symbol, size: expanded ? 20 : 14)
         playButton.contentTintColor = expanded ? .white : .labelColor
+        updatePlayOverlay()
 
         if expanded {
             loadArtwork(for: track, database: database)
@@ -882,6 +847,48 @@ private final class TrackTitleCellView: NSTableCellView {
             artworkTask?.cancel()
         }
         needsLayout = true
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        isHovered = false
+        alwaysShowsButton = false
+        updatePlayOverlay()
+    }
+
+    private func updatePlayOverlay() {
+        let expanded = rowSize == .expanded
+        let showsButton = alwaysShowsButton || isHovered
+        dimmer.isHidden = !(expanded && showsButton)
+        playButton.isHidden = !showsButton
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+        // Reconcile hover state when cells move or window loses key without delivering mouseExited.
+        let inside = (window?.isKeyWindow == true) && {
+            guard let window else { return false }
+            return bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        }()
+        if isHovered != inside {
+            isHovered = inside
+            updatePlayOverlay()
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard window?.isKeyWindow == true else { return }
+        isHovered = true
+        updatePlayOverlay()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updatePlayOverlay()
     }
 
     private func loadArtwork(for track: Track, database: DatabaseManager) {

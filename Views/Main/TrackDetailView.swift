@@ -6,135 +6,63 @@ struct TrackDetailView: View {
 
     @State private var fullTrack: FullTrack?
     @State private var isLoading = true
-    @State private var gradientColors: [Color] = []
-    @State private var gradientRevision: UInt64 = 0
-    @State private var gradientTask: Task<Void, Never>?
-
-    @AppStorage("useArtworkColors")
-    private var useArtworkColors = true
 
     @EnvironmentObject var libraryManager: LibraryManager
-    @Environment(\.colorScheme)
-    var colorScheme
 
     var body: some View {
-        ZStack {
-            // Background gradient layer
-            if !gradientColors.isEmpty {
-                LinearGradient(
-                    colors: gradientColors + [.clear],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .overlay(FocusStableMaterial())
-                .animation(
-                    .easeInOut(duration: AnimationDuration.standardDuration),
-                    value: gradientColors
-                )
-            }
-
-            VStack(spacing: 0) {
-                // Header with close button
-                headerSection
-
-                Divider()
-
-                // Show loading or content based on state
-                if isLoading && fullTrack == nil {
-                    // Loading state
-                    VStack {
-                        ProgressView()
-                            .progressViewStyle(.circular)
-                            .scaleEffect(0.8)
-                        Text("Loading track details...")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .padding(.top, 8)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let fullTrack = fullTrack {
-                    ScrollView {
-                        VStack(spacing: 24) {
-                            // Album artwork
-                            artworkSection(for: fullTrack)
-
-                            // Track info
-                            trackInfoSection(for: fullTrack)
-
-                            // Combined Track Information section
-                            let items = trackInformationItems(for: fullTrack)
-                            if !items.isEmpty {
-                                metadataSection(title: String(localized: "Details"), items: items)
-                            }
-
-                            // Collapsible File Details section
-                            FileDetailsSection(fullTrack: fullTrack)
-                        }
-                        .padding(20)
-                    }
-                } else {
-                    VStack(spacing: 16) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.system(size: 48))
-                            .foregroundColor(.secondary)
-                        Text("Unable to load track details")
-                            .font(.headline)
-                        Text("The track information could not be retrieved.")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if isLoading && fullTrack == nil {
+                VStack {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .scaleEffect(0.8)
+                    Text("Loading track details...")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .padding(.top, 8)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let fullTrack = fullTrack {
+                ScrollView {
+                    VStack(spacing: 20) {
+                        artworkSection(for: fullTrack)
+                        trackInfoSection(for: fullTrack)
+
+                        let items = trackInformationItems(for: fullTrack)
+                        if !items.isEmpty {
+                            metadataSection(title: String(localized: "Details"), items: items)
+                        }
+
+                        FileDetailsSection(fullTrack: fullTrack)
+                    }
+                    .padding(16)
+                }
+                .softTopScrollEdgeEffect()
+            } else {
+                VStack(spacing: 16) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 48))
+                        .foregroundColor(.secondary)
+                    Text("Unable to load track details")
+                        .font(.headline)
+                    Text("The track information could not be retrieved.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .onAppear {
             if fullTrack == nil {
                 loadFullTrack()
             }
-            updateGradientColors()
         }
         .onChange(of: track.id) { oldId, newId in
             if oldId != newId {
                 isLoading = true
                 fullTrack = nil
                 loadFullTrack()
-                updateGradientColors()
             }
-        }
-        .onChange(of: track.albumArtworkData) {
-            // A Track value can be replaced without changing its ID. This
-            // advances the retained revision so work launched by the previous
-            // value cannot publish its artwork colors afterward.
-            updateGradientColors()
-        }
-        .onChange(of: colorScheme) {
-            updateGradientColors()
-        }
-        .onChange(of: useArtworkColors) {
-            updateGradientColors()
-        }
-    }
-
-    private func updateGradientColors() {
-        gradientTask?.cancel()
-        gradientRevision &+= 1
-        let revision = gradientRevision
-        guard useArtworkColors else {
-            gradientColors = []
-            return
-        }
-        let trackID = track.id
-        let artworkInput = track.albumArtworkData
-        let isDark = colorScheme == .dark
-        gradientTask = Task { @MainActor in
-            let resolved = await track.backgroundGradientColors(isDark: isDark)
-            guard !Task.isCancelled,
-                  gradientRevision == revision,
-                  track.id == trackID,
-                  useArtworkColors,
-                  track.albumArtworkData == artworkInput,
-                  (colorScheme == .dark) == isDark else { return }
-            gradientColors = resolved
         }
     }
 
@@ -144,7 +72,6 @@ struct TrackDetailView: View {
         Task {
             do {
                 if let loaded = try await libraryManager.fullTrack(for: track) {
-
                     await MainActor.run {
                         self.fullTrack = loaded
                         self.isLoading = false
@@ -163,52 +90,35 @@ struct TrackDetailView: View {
         }
     }
 
-    // MARK: - Header Section
-
-    private var headerSection: some View {
-        ListHeader {
-            HStack(spacing: 12) {
-                Button(action: onClose) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
-
-                Text("Track Info")
-                    .headerTitleStyle()
-            }
-
-            Spacer()
-        }
-    }
-
     // MARK: - Artwork Section
 
     private func artworkSection(for fullTrack: FullTrack) -> some View {
-        ZStack {
+        Group {
             if let artworkData = fullTrack.artworkData,
                let platformImage = PlatformImage(data: artworkData) {
                 Image(platformImage: platformImage)
                     .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 250, height: 250)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .shadow(color: .black.opacity(0.2), radius: 10, x: 0, y: 5)
+                    .scaledToFill()
                     .id(fullTrack.id)
             } else {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.gray.opacity(0.2))
-                    .frame(width: 250, height: 250)
+                Rectangle()
+                    .fill(Color.secondary.opacity(0.15))
                     .overlay(
                         Image(systemName: Icons.musicNote)
-                            .font(.system(size: 60))
+                            .font(.system(size: 52))
                             .foregroundColor(.secondary)
                     )
                     .id("placeholder-\(fullTrack.id)")
             }
         }
-        .padding(.top, 10)
+        .frame(width: 220, height: 220)
+        .clipShape(RoundedRectangle(cornerRadius: DetailPageStyle.artworkCornerRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: DetailPageStyle.artworkCornerRadius, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.12), radius: 10, x: 0, y: 4)
+        .padding(.top, 4)
     }
 
     // MARK: - Track Info Section
@@ -258,7 +168,7 @@ struct TrackDetailView: View {
                         Text(item.label)
                             .font(.system(size: 13))
                             .foregroundColor(.secondary)
-                            .frame(width: 120, alignment: .trailing)
+                            .frame(width: 100, alignment: .trailing)
 
                         Text(item.value)
                             .font(.system(size: 13))
@@ -270,8 +180,8 @@ struct TrackDetailView: View {
             }
             .padding(12)
             .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(.thinMaterial)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.quaternary.opacity(0.5))
             )
         }
     }
@@ -433,52 +343,32 @@ private struct FileDetailsSection: View {
     @State private var isExpanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Collapsible header
-            Button(action: {
-                withAnimation(.easeInOut(duration: AnimationDuration.mediumDuration)) {
-                    isExpanded.toggle()
-                }
-            }, label: {
-                HStack {
-                    Image(systemName: Icons.chevronRight)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .font(.system(size: 12))
+        DisclosureGroup(isExpanded: $isExpanded) {
+            VStack(spacing: 8) {
+                ForEach(fileDetailsItems, id: \.label) { item in
+                    HStack(alignment: .top, spacing: 12) {
+                        Text(item.label)
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                            .frame(width: 100, alignment: .trailing)
 
-                    Text("File Details")
-                        .font(.headline)
-
-                    Spacer()
-                }
-                .contentShape(Rectangle())
-            })
-            .buttonStyle(.plain)
-
-            // Expandable content
-            if isExpanded {
-                VStack(spacing: 8) {
-                    ForEach(fileDetailsItems, id: \.label) { item in
-                        HStack(alignment: .top, spacing: 12) {
-                            Text(item.label)
-                                .font(.system(size: 13))
-                                .foregroundColor(.secondary)
-                                .frame(width: 120, alignment: .trailing)
-
-                            Text(item.value)
-                                .font(.system(size: 13))
-                                .foregroundColor(.primary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
-                        }
+                        Text(item.value)
+                            .font(.system(size: 13))
+                            .foregroundColor(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
                     }
                 }
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(.thinMaterial)
-                )
-                .transition(.opacity.combined(with: .move(edge: .top)))
             }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.quaternary.opacity(0.5))
+            )
+            .padding(.top, 6)
+        } label: {
+            Text("File Details")
+                .font(.headline)
         }
     }
 

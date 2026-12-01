@@ -10,9 +10,10 @@ struct EntityDetailView: View {
     @State private var selectedTrackID: String?
     @State private var isLoading = true
     @State private var showsTrackNumbers = true
-    @State private var isBackButtonHovered = false
     @State private var isArtworkHovered = false
     @State private var showingImagePicker = false
+    @State private var showingBioPopover = false
+    @State private var searchText = ""
     @State private var overrideArtworkData: Data?
     /// Full-size cover or artist photo, read from the database when the page
     /// opens: the entity cache carries no artwork.
@@ -40,44 +41,27 @@ struct EntityDetailView: View {
     @State private var trackTableSortOrder = [KeyPathComparator(\Track.title)]
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header with back button
-            entityHeader
-
-            // Track list
-            if isLoading {
-                loadingView
-            } else if tracks.isEmpty {
-                emptyView
+        GeometryReader { geometry in
+            if let list = trackList(topSafeArea: geometry.safeAreaInsets.top) {
+                // Whole page scrolls with the songs, matching PlaylistDetailView
+                // and Apple Music's album/artist pages.
+                list.ignoresSafeArea(.container, edges: .top)
             } else {
-                TrackView(
-                    tracks: tracks,
-                    selectedTrackID: $selectedTrackID,
-                    playlistID: nil,
-                    entityID: entity.id,
-                    layout: entity is AlbumEntity ? .album : .standard,
-                    showsTrackNumbers: showsTrackNumbers,
-                    sortOrder: $trackTableSortOrder,
-                    onPlayTrack: { track in
-                        playTrack(track)
-                    },
-                    contextMenuItems: { track, _ in
-                        TrackContextMenu.createMenuItems(
-                            for: track,
-                            playlistManager: playlistManager,
-                            currentContext: .library
-                        )
-                    }
-                )
+                VStack(spacing: 0) {
+                    entityHeader
+                    nonListContent
+                }
             }
         }
         .artworkWash(gradientColors)
+        .toolbar { entityToolbar }
         .onAppear {
             loadTracks()
             updateGradientColors()
         }
         .onChange(of: entity.id) { oldValue, newValue in
             if oldValue != newValue {
+                searchText = ""
                 loadTracks()
                 updateGradientColors()
             }
@@ -96,85 +80,127 @@ struct EntityDetailView: View {
         }
     }
 
+    // MARK: - Toolbar
+
+    private var searchPlaceholder: String {
+        isPersonEntity ? String(localized: "Find in Artist") : String(localized: "Find in Album")
+    }
+
+    @ToolbarContentBuilder private var entityToolbar: some ToolbarContent {
+        if let onBack {
+            ToolbarItem(placement: .navigation) {
+                Button(action: onBack) {
+                    Label("Back", systemImage: "chevron.left")
+                }
+                .help("Back")
+            }
+        }
+
+        ToolbarItemGroup(placement: .automatic) {
+            Menu {
+                Button("Play", systemImage: Icons.playFill) { playEntity() }
+                Button("Shuffle", systemImage: Icons.shuffleFill) { playEntity(shuffle: true) }
+                if isPersonEntity {
+                    Divider()
+                    Button("Update image", systemImage: "photo") {
+                        showingImagePicker = true
+                    }
+                }
+            } label: {
+                Label("More", systemImage: "ellipsis")
+            }
+            .menuIndicator(.hidden)
+            .help("More")
+
+            if !(entity is AlbumEntity) {
+                TrackTableOptionsDropdown(
+                    sortOrder: $trackTableSortOrder,
+                    tableRowSize: $trackTableRowSize,
+                    isToolbarItem: true
+                )
+            }
+        }
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed)
+        }
+        ToolbarItem(placement: .automatic) {
+            SearchInputField(
+                text: $searchText,
+                placeholder: searchPlaceholder,
+                fontSize: 13,
+                controlSize: .regular
+            )
+            .frame(width: 240)
+        }
+    }
+
+    // MARK: - Content
+
+    private var visibleTracks: [Track] {
+        PlaylistFind.filter(tracks, query: searchText)
+    }
+
+    private func trackList(topSafeArea: CGFloat) -> TrackView? {
+        let filtered = visibleTracks
+        guard !isLoading, !filtered.isEmpty else { return nil }
+        return TrackView(
+            tracks: filtered,
+            selectedTrackID: $selectedTrackID,
+            playlistID: nil,
+            entityID: entity.id,
+            layout: entity is AlbumEntity ? .album : .standard,
+            showsTrackNumbers: showsTrackNumbers,
+            sortOrder: $trackTableSortOrder,
+            onPlayTrack: { track in
+                playTrack(track)
+            },
+            contextMenuItems: { track, _ in
+                TrackContextMenu.createMenuItems(
+                    for: track,
+                    playlistManager: playlistManager,
+                    currentContext: .library
+                )
+            },
+            pageHeader: AnyView(entityHeader),
+            topSafeArea: topSafeArea
+        )
+    }
+
+    @ViewBuilder private var nonListContent: some View {
+        if isLoading {
+            loadingView
+        } else if !tracks.isEmpty, visibleTracks.isEmpty {
+            ContentUnavailableView.search(text: searchText)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            emptyView
+        }
+    }
+
     // MARK: - Header
 
+    /// Matches Apple Music's album & artist header: title vertically centered
+    /// beside the 240 pt cover, controls aligned to its bottom edge.
     private var entityHeader: some View {
         EntityHeader {
-            HStack(alignment: .bottom, spacing: 24) {
-                // Back button
-                if let onBack = onBack {
-                    backButton(onBack)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                }
-
-                // Artwork
+            HStack(alignment: .bottom, spacing: 32) {
                 entityArtwork
-                // Info and controls
-                VStack(alignment: .leading, spacing: 16) {
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Spacer(minLength: 0)
                     if entity is AlbumEntity {
                         albumEntityInfo
                     } else {
                         artistEntityInfo
                     }
-
+                    Spacer(minLength: 16)
                     entityControls
                 }
+                .frame(height: DetailPageStyle.artworkSize)
 
                 Spacer()
             }
             .fixedSize(horizontal: false, vertical: true)
-        }
-        .overlay(alignment: .bottomTrailing) {
-            HStack(spacing: 12) {
-                TrackTableOptionsDropdown(
-                    sortOrder: $trackTableSortOrder,
-                    tableRowSize: $trackTableRowSize
-                )
-            }
-            .padding([.bottom, .trailing], 12)
-        }
-    }
-
-    @ViewBuilder
-    private func backButton(_ onBack: @escaping () -> Void) -> some View {
-        if #available(macOS 26.0, *) {
-            Button(action: onBack) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .controlSize(.small)
-            .help("Back")
-        } else {
-            #if os(macOS)
-            Button {
-                onBack()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.primary)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(isBackButtonHovered ? Color(platformColor: .controlAccentColor).opacity(0.15) : Color.clear)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(
-                                isBackButtonHovered ? Color(platformColor: .controlAccentColor).opacity(0.3) : Color.clear,
-                                lineWidth: 1
-                            )
-                    )
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                isBackButtonHovered = hovering
-            }
-            .help("Back")
-            #endif
         }
     }
 
@@ -187,11 +213,6 @@ struct EntityDetailView: View {
         entity is ArtistEntity
     }
 
-    /// Artists are round, albums square with rounded corners, as in the Music app.
-    private var artworkShape: AnyShape {
-        isPersonEntity ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10))
-    }
-
     private var entityArtwork: some View {
         Group {
             if let artworkData = displayedArtworkData,
@@ -199,28 +220,24 @@ struct EntityDetailView: View {
                 Image(platformImage: platformImage)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: DetailPageStyle.artworkSize, height: DetailPageStyle.artworkSize)
-                    .clipShape(artworkShape)
-                    .shadow(color: .black.opacity(0.25), radius: 16, x: 0, y: 6)
             } else {
-                artworkShape
+                Rectangle()
                     .fill(Color.secondary.opacity(0.2))
-                    .frame(width: DetailPageStyle.artworkSize, height: DetailPageStyle.artworkSize)
-                    .overlay(
-                        Group {
-                            if isPersonEntity {
-                                Text(entity.name.artistInitials)
-                                    .font(.system(size: 64, weight: .medium, design: .rounded))
-                                    .foregroundColor(.secondary)
-                            } else {
-                                Image(systemName: Icons.opticalDiscFill)
-                                    .font(.system(size: 64))
-                                    .foregroundColor(.secondary)
-                            }
+                    .overlay {
+                        if isPersonEntity {
+                            Text(entity.name.artistInitials)
+                                .font(.system(size: 64, weight: .medium, design: .rounded))
+                                .foregroundColor(.secondary)
+                        } else {
+                            Image(systemName: Icons.opticalDiscFill)
+                                .font(.system(size: 64))
+                                .foregroundColor(.secondary)
                         }
-                    )
+                    }
             }
         }
+        .if(isPersonEntity) { $0.detailArtistArtworkFrame() }
+        .if(!isPersonEntity) { $0.detailArtworkFrame() }
         .contentShape(Rectangle())
         .onTapGesture {
             if isPersonEntity {
@@ -229,7 +246,7 @@ struct EntityDetailView: View {
         }
         .overlay {
             if isPersonEntity {
-                artworkShape
+                Circle()
                     .fill(Color.black.opacity(0.4))
                     .frame(width: DetailPageStyle.artworkSize, height: DetailPageStyle.artworkSize)
                     .overlay(
@@ -267,17 +284,36 @@ struct EntityDetailView: View {
     }
 
     private var artistEntityInfo: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(entity.name)
                 .font(DetailPageStyle.titleFont)
                 .lineLimit(2)
 
             if let bio = artistBio, !bio.isEmpty {
-                Text(bio)
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
-                    .lineLimit(2)
-                    .help(bio)
+                Button {
+                    showingBioPopover.toggle()
+                } label: {
+                    Text(bio)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showingBioPopover, arrowEdge: .bottom) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(entity.name)
+                                .font(.headline)
+                            Text(bio)
+                                .font(.body)
+                                .textSelection(.enabled)
+                        }
+                        .padding(16)
+                    }
+                    .frame(width: 380)
+                    .frame(maxHeight: 320)
+                }
             }
 
             trackStats()
@@ -309,7 +345,11 @@ struct EntityDetailView: View {
             }
 
             trackStats {
-                if let year = albumEntity?.year {
+                if let genre = albumGenre {
+                    statText(genre)
+                    statDot
+                }
+                if let year = albumEntity?.year, !year.isEmpty {
                     statText(year)
                     statDot
                 }
@@ -329,6 +369,11 @@ struct EntityDetailView: View {
                 }
             }
         }
+    }
+
+    private var albumGenre: String? {
+        guard let genre = tracks.first?.genre, !genre.isEmpty, genre != "Unknown Genre" else { return nil }
+        return genre
     }
 
     // Shared track count + duration stats line

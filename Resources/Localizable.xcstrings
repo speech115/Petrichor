@@ -33,6 +33,50 @@
         }
       }
     },
+    "Find in Album" : {
+      "comment" : "Toolbar search field on an album page.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Искать в альбоме"
+          }
+        }
+      }
+    },
+    "Find in Artist" : {
+      "comment" : "Toolbar search field on an artist page.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Искать у исполнителя"
+          }
+        }
+      }
+    },
+    "Find in Discover" : {
+      "comment" : "Toolbar search field on the Discover page.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Найти в открытиях"
+          }
+        }
+      }
+    },
+    "Find in Library" : {
+      "comment" : "Toolbar search field in the Library browser.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Искать в медиатеке"
+          }
+        }
+      }
+    },
     "Find in Playlist" : {
       "comment" : "Toolbar search field on a playlist page.",
       "localizations" : {

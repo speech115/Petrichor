@@ -66,6 +66,7 @@ struct ContentView: View {
     @State private var windowDelegate = WindowDelegate()
     @State private var shouldFocusSearch = false
     @State private var showingExportPlaylistSheet = false
+    @State private var showingQueueHistory = false
 
     // Sidebar selection state (owned here, passed as bindings to sidebars + content views)
     @State private var selectedPlaylist: Playlist?
@@ -93,34 +94,9 @@ struct ContentView: View {
         .inspector(isPresented: isSidePanelPresented) {
             sidePanel
                 .inspectorColumnWidth(min: 280, ideal: 300, max: 420)
-                // The column's own toolbar items, as the Music app's queue has:
-                // they give the inspector its toolbar section, so the content's
-                // items stop at the column's edge.
                 .toolbar {
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        Button {
-                            playlistManager.toggleShuffle()
-                        } label: {
-                            Label("Shuffle", systemImage: Icons.shuffleFill)
-                        }
-                        .tint(playlistManager.isShuffleEnabled ? .accentColor : nil)
-                        .help(playlistManager.isShuffleEnabled ? String(localized: "Disable Shuffle") : String(localized: "Enable Shuffle"))
-
-                        Button {
-                            playlistManager.toggleRepeatMode()
-                        } label: {
-                            Label("Repeat", systemImage: Icons.repeatIcon(for: playlistManager.repeatMode))
-                        }
-                        .help(playlistManager.repeatMode.tooltip)
-                    }
+                    inspectorToolbar
                 }
-        }
-        // One toolbar for the whole window, as in the Music app: its height
-        // holds on every page, and a page adds its own items after this space.
-        .toolbar {
-            if #available(macOS 26.0, *) {
-                ToolbarSpacer(.flexible)
-            }
         }
         .onKeyPress(.space) {
             if isCurrentlyEditingText() {
@@ -276,25 +252,35 @@ struct ContentView: View {
             NoMusicEmptyStateView(context: .mainWindow)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            PersistentSplitView(
-                left: {
-                    leftSidebar
-                },
-                center: {
-                    sectionContent
-                        // The player floats over the content column, as in the
-                        // Music app: lists keep scrolling under it, and their
-                        // last rows stop above it (track tables reserve the same
-                        // space in `TrackTable`).
-                        .contentMargins(.bottom, PlayerView.reservedHeight, for: .scrollContent)
-                        .overlay(alignment: .bottom) {
-                            playerCapsule
+            // Native NavigationSplitView gives macOS 26/27's floating Liquid Glass
+            // sidebar, automatic toolbar boundaries and native resize behavior.
+            NavigationSplitView {
+                leftSidebar
+                    .frame(minWidth: 205)
+                    .toolbar(removing: .sidebarToggle)
+                    .navigationSplitViewColumnWidth(
+                        min: 205,
+                        ideal: 225,
+                        max: 320
+                    )
+            } detail: {
+                sectionContent
+                    // The player floats over the content column, as in the
+                    // Music app: lists keep scrolling under it, and their
+                    // last rows stop above it (track tables reserve the same
+                    // space in `TrackTable`).
+                    .contentMargins(.bottom, PlayerView.reservedHeight, for: .scrollContent)
+                    .overlay(alignment: .bottom) {
+                        playerCapsule
+                    }
+                    // Keep unified toolbar height steady across all pages and push
+                    // trailing page actions to the right edge.
+                    .toolbar {
+                        if #available(macOS 26.0, *) {
+                            ToolbarSpacer(.flexible)
                         }
-                },
-                right: {
-                    EmptyView()
-                }
-            )
+                    }
+            }
             .frame(minHeight: 0, maxHeight: .infinity)
         }
     }
@@ -312,31 +298,37 @@ struct ContentView: View {
     private var sectionContent: some View {
         ZStack {
             // Kept alive while hidden: rebuilding the Discover table is slow.
-            DiscoverView()
-                .opacity(selectedTab == .discover ? 1 : 0)
-                .allowsHitTesting(selectedTab == .discover)
+            let isDiscoverActive = selectedTab == .discover && detailEntity == nil
+            DiscoverView(isActive: isDiscoverActive)
+                .opacity(isDiscoverActive ? 1 : 0)
+                .allowsHitTesting(isDiscoverActive)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if selectedTab == .home {
-                HomePage(
-                    onOpenEntity: { entity in
-                        // The shelf's album carries only a thumbnail; the library's has the cover.
-                        if let album = entity as? AlbumEntity {
-                            detailEntity = libraryManager.albumEntities.first { $0.albumId == album.albumId } ?? album
-                        } else {
-                            detailEntity = entity
+            if let entity = detailEntity {
+                EntityDetailView(entity: entity) {
+                    detailEntity = nil
+                }
+                .id(entity.id)
+            } else {
+                switch selectedTab {
+                case .home:
+                    HomePage(
+                        onOpenEntity: { entity in
+                            // The shelf's album carries only a thumbnail; the library's has the cover.
+                            if let album = entity as? AlbumEntity {
+                                detailEntity = libraryManager.albumEntities.first { $0.albumId == album.albumId } ?? album
+                            } else {
+                                detailEntity = entity
+                            }
+                        },
+                        onOpenPlaylist: { playlist in
+                            selectedPlaylist = playlist
+                            selectedTab = .playlists
                         }
-                    },
-                    onOpenPlaylist: { playlist in
-                        selectedPlaylist = playlist
-                        selectedTab = .playlists
-                    }
-                )
-            }
+                    )
 
-            if selectedTab == .library {
-                PersistentSplitView(
-                    left: {
+                case .library:
+                    HSplitView {
                         LibrarySidebarView(
                             selectedFilterType: $libraryFilterType,
                             selectedFilterItem: $libraryFilterItem,
@@ -344,8 +336,8 @@ struct ContentView: View {
                             filteredItems: $libraryFilteredItems,
                             selectedSidebarItem: $librarySelectedSidebarItem
                         )
-                    },
-                    main: {
+                        .frame(minWidth: 220, idealWidth: 250, maxWidth: 380)
+
                         LibraryView(
                             selectedFilterType: $libraryFilterType,
                             selectedFilterItem: $libraryFilterItem,
@@ -353,25 +345,19 @@ struct ContentView: View {
                             cachedFilteredTracks: $libraryCachedTracks,
                             pendingFilter: $pendingLibraryFilter
                         )
-                    },
-                    leftStorageKey: "libraryColumnSplitPosition"
-                )
-            }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
 
-            if selectedTab == .playlists {
-                PlaylistsView(selectedPlaylist: $selectedPlaylist)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+                case .playlists:
+                    PlaylistsView(selectedPlaylist: $selectedPlaylist)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if selectedTab == .search {
-                SearchPage(shouldFocusField: shouldFocusSearch) { detailEntity = $0 }
-            }
+                case .search:
+                    SearchPage(shouldFocusField: shouldFocusSearch) { detailEntity = $0 }
 
-            if let entity = detailEntity {
-                EntityDetailView(entity: entity) {
-                    detailEntity = nil
+                case .discover:
+                    EmptyView()
                 }
-                .id(entity.id)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -387,7 +373,7 @@ struct ContentView: View {
     @ViewBuilder private var sidePanel: some View {
         switch rightSidebarContent {
         case .queue:
-            PlayQueueView()
+            PlayQueueView(showingHistory: $showingQueueHistory)
         case .trackDetail(let track):
             TrackDetailView(track: track) {
                 rightSidebarContent = .none
@@ -396,6 +382,52 @@ struct ContentView: View {
             TrackLyricsView()
         case .none:
             EmptyView()
+        }
+    }
+
+    /// Context-aware inspector toolbar: Queue shows History, Shuffle and Repeat;
+    /// Track Info shows a native Close button; Lyrics stays uncluttered as in Music.
+    @ToolbarContentBuilder private var inspectorToolbar: some ToolbarContent {
+        switch rightSidebarContent {
+        case .queue:
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    showingQueueHistory.toggle()
+                } label: {
+                    Label("History", systemImage: "clock.arrow.circlepath")
+                }
+                .tint(showingQueueHistory ? .accentColor : nil)
+                .help(showingQueueHistory ? String(localized: "Playing Next") : String(localized: "History"))
+
+                Button {
+                    playlistManager.toggleShuffle()
+                } label: {
+                    Label("Shuffle", systemImage: Icons.shuffleFill)
+                }
+                .tint(playlistManager.isShuffleEnabled ? .accentColor : nil)
+                .help(playlistManager.isShuffleEnabled ? String(localized: "Disable Shuffle") : String(localized: "Enable Shuffle"))
+
+                Button {
+                    playlistManager.toggleRepeatMode()
+                } label: {
+                    Label("Repeat", systemImage: Icons.repeatIcon(for: playlistManager.repeatMode))
+                }
+                .tint(playlistManager.repeatMode != .off ? .accentColor : nil)
+                .help(playlistManager.repeatMode.tooltip)
+            }
+        case .trackDetail:
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    rightSidebarContent = .none
+                } label: {
+                    Label("Close", systemImage: "xmark")
+                }
+                .help("Close")
+            }
+        case .lyrics, .none:
+            ToolbarItem(placement: .primaryAction) {
+                EmptyView()
+            }
         }
     }
 

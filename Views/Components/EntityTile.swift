@@ -9,12 +9,14 @@ struct EntityTile: View {
     let entity: any Entity
     let subtitle: String?
     var size: CGFloat = 160
+    var onPlay: (() -> Void)?
     let onOpen: () -> Void
 
     @EnvironmentObject private var libraryManager: LibraryManager
     @State private var image: PlatformImage?
     /// Bumped when the artwork behind this tile may have changed, to rerun the load.
     @State private var artworkVersion = 0
+    @State private var isHovered = false
 
     private var isArtist: Bool { entity is ArtistEntity }
 
@@ -28,13 +30,40 @@ struct EntityTile: View {
     }
 
     var body: some View {
-        Button(action: onOpen) {
-            VStack(alignment: isArtist ? .center : .leading, spacing: 6) {
-                artwork
-                    .frame(width: size, height: size)
-                    .clipShape(isArtist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
-                    .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
+        VStack(alignment: isArtist ? .center : .leading, spacing: 6) {
+            ZStack(alignment: .bottomLeading) {
+                Button(action: onOpen) {
+                    artwork
+                        .frame(width: size, height: size)
+                        .clipShape(isArtist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10, style: .continuous)))
+                        .overlay {
+                            if isArtist {
+                                Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                            } else {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                            }
+                        }
+                        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
+                }
+                .buttonStyle(.plain)
 
+                if let onPlay, !isArtist, isHovered {
+                    Button(action: onPlay) {
+                        Image(systemName: Icons.playFill)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.plain)
+                    .interactiveGlassCircle()
+                    .padding(8)
+                    .help("Play")
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
+            }
+
+            Button(action: onOpen) {
                 VStack(alignment: isArtist ? .center : .leading, spacing: 2) {
                     Text(entity.displayName)
                         .font(.system(size: 13, weight: .semibold))
@@ -45,11 +74,17 @@ struct EntityTile: View {
                     }
                 }
                 .lineLimit(1)
+                .frame(width: size, alignment: isArtist ? .center : .leading)
+                .contentShape(Rectangle())
             }
-            .frame(width: size, alignment: isArtist ? .center : .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .frame(width: size, alignment: isArtist ? .center : .leading)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.15)) {
+                isHovered = hovering
+            }
+        }
         .task(id: [entity.id.hashValue, artworkVersion]) {
             if artworkVersion == 0, let cached = Self.imageCache.object(forKey: cacheKey) {
                 image = cached

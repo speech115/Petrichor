@@ -98,7 +98,7 @@ struct TrackLyricsContent: View {
     // MARK: - Empty Lyrics View
     private var emptyLyricsView: some View {
         VStack(spacing: 16) {
-            Image(Icons.customLyrics)
+            Image(systemName: Icons.lyricsBubble)
                 .font(.system(size: 48))
                 .foregroundColor(activeColor)
 
@@ -142,6 +142,7 @@ struct TrackLyricsContent: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
+            .softTopScrollEdgeEffect()
             .onChange(of: currentLineIndex) { _, newIndex in
                 guard hasTimedLyrics, newIndex >= 0 else { return }
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {

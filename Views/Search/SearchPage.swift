@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// Search, a sidebar section as in the Music app: a large title and the search
-/// field on top, then artists and albums as shelves that open their pages and
-/// the matching songs as a track table. The field edits
-/// `LibraryManager.globalSearchText`.
+/// Search, a sidebar section as in the Music app: native centered toolbar search
+/// field, then artists and albums as shelves that open their pages and the
+/// matching songs as a track table. The field edits `LibraryManager.globalSearchText`.
 struct SearchPage: View {
     @EnvironmentObject var libraryManager: LibraryManager
     @EnvironmentObject var playlistManager: PlaylistManager
@@ -14,9 +13,11 @@ struct SearchPage: View {
 
     @State private var selectedTrackID: String?
     @State private var trackTableSortOrder: [KeyPathComparator<Track>] = []
+    @State private var isSearchPresented = false
 
     /// Results are capped per shelf; the songs table holds everything else.
     private static let shelfLimit = 20
+    private static let margin: CGFloat = 24
 
     private var query: String {
         libraryManager.globalSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -46,22 +47,9 @@ struct SearchPage: View {
         let albums = albums
         let tracks = tracks
 
-        VStack(alignment: .leading, spacing: 24) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Search")
-                    .font(DetailPageStyle.titleFont)
-
-                SearchInputField(
-                    text: $libraryManager.globalSearchText,
-                    placeholder: String(localized: "Artists, Albums, Songs"),
-                    fontSize: 13,
-                    shouldFocus: shouldFocusField
-                )
-                .frame(maxWidth: 420)
-            }
-
+        VStack(alignment: .leading, spacing: 20) {
             if !artists.isEmpty {
-                EntityShelf(title: LibraryFilterType.artists.pluralDisplayName) {
+                EntityShelf(title: LibraryFilterType.artists.pluralDisplayName, horizontalInset: Self.margin) {
                     ForEach(artists) { artist in
                         EntityTile(entity: artist, subtitle: String(localized: "\(artist.trackCount) songs"), size: 120) {
                             onOpen(artist)
@@ -71,7 +59,7 @@ struct SearchPage: View {
             }
 
             if !albums.isEmpty {
-                EntityShelf(title: LibraryFilterType.albums.pluralDisplayName) {
+                EntityShelf(title: LibraryFilterType.albums.pluralDisplayName, horizontalInset: Self.margin) {
                     ForEach(albums) { album in
                         EntityTile(entity: album, subtitle: album.artistName, size: 120) {
                             onOpen(album)
@@ -81,9 +69,10 @@ struct SearchPage: View {
             }
 
             if !tracks.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("Songs")
                         .font(.title2.bold())
+                        .padding(.horizontal, Self.margin)
                     TrackView(
                         tracks: tracks,
                         selectedTrackID: $selectedTrackID,
@@ -105,11 +94,31 @@ struct SearchPage: View {
                 }
             }
         }
-        .padding([.top, .horizontal], 24)
+        .padding(.top, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .searchable(
+            text: $libraryManager.globalSearchText,
+            isPresented: $isSearchPresented,
+            placement: .toolbarPrincipal,
+            prompt: Text("Artists, Albums, Songs")
+        )
+        .onAppear {
+            if shouldFocusField {
+                isSearchPresented = true
+            }
+        }
+        .onChange(of: shouldFocusField) { _, shouldFocus in
+            if shouldFocus {
+                isSearchPresented = true
+            }
+        }
         .overlay {
             if query.isEmpty {
-                EmptyView()
+                ContentUnavailableView(
+                    String(localized: "Search"),
+                    systemImage: Icons.magnifyingGlass,
+                    description: Text(String(localized: "Artists, Albums, Songs"))
+                )
             } else if !isSearching {
                 ContentUnavailableView(
                     String(localized: "Keep Typing"),

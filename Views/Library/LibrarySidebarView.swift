@@ -20,28 +20,19 @@ struct LibrarySidebarView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header with filter type and search
-            headerSection
-
-            Divider()
-
-            // Sidebar content
-            SidebarView(
-                filterItems: filteredItems,
-                filterType: selectedFilterType,
-                totalTracksCount: libraryManager.globalSearchText.isEmpty ?
-                    libraryManager.totalTrackCount :
-                    libraryManager.searchResults.count,
-                selectedItem: $selectedSidebarItem,
-                showAllItem: !libraryManager.globalSearchText.isEmpty,
-                onItemTap: { item in
-                    handleItemSelection(item)
-                },
-                contextMenuItems: { item in
-                    createContextMenuItems(for: item)
+        Group {
+            if #available(macOS 26.0, *) {
+                nativeItemsList
+                    .safeAreaBar(edge: .top) {
+                        headerSection
+                    }
+            } else {
+                VStack(spacing: 0) {
+                    headerSection
+                    Divider()
+                    nativeItemsList
                 }
-            )
+            }
         }
         .onAppear {
             // First update the filtered items
@@ -125,6 +116,50 @@ struct LibrarySidebarView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .libraryDataDidChange)) { _ in
             updateFilteredItems()
+        }
+    }
+
+    // MARK: - Native List
+
+    private var sidebarItems: [LibrarySidebarItem] {
+        var items: [LibrarySidebarItem] = []
+        if !libraryManager.globalSearchText.isEmpty {
+            items.append(LibrarySidebarItem(allItemFor: selectedFilterType, count: libraryManager.searchResults.count))
+        }
+        let regular = filteredItems.filter { !isUnknownItem($0) }.map(LibrarySidebarItem.init(filterItem:))
+        let unknown = filteredItems.filter { isUnknownItem($0) }.map(LibrarySidebarItem.init(filterItem:))
+        items.append(contentsOf: regular)
+        items.append(contentsOf: unknown)
+        return items
+    }
+
+    private var selectedItemID: Binding<UUID?> {
+        Binding(
+            get: { selectedSidebarItem?.id },
+            set: { newID in
+                guard let newID, let item = sidebarItems.first(where: { $0.id == newID }) else { return }
+                handleItemSelection(item)
+            }
+        )
+    }
+
+    @ViewBuilder private var nativeItemsList: some View {
+        let items = sidebarItems
+        if items.isEmpty {
+            ContentUnavailableView(String(localized: "No Items"), systemImage: "tray")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List(items, selection: selectedItemID) { item in
+                LibraryBrowserRow(item: item)
+                    .tag(item.id)
+                    .contextMenu {
+                        ForEach(createContextMenuItems(for: item), id: \.id) { menuItem in
+                            ContextMenuItemView(item: menuItem)
+                        }
+                    }
+            }
+            .listStyle(.sidebar)
+            .softTopScrollEdgeEffect()
         }
     }
 
@@ -314,6 +349,105 @@ struct LibrarySidebarView: View {
         // Don't show context menu for "All" items
         guard !item.filterName.isEmpty else { return [] }
         return libraryManager.contextMenuItems(filterType: item.filterType, filterValue: item.filterName, albumId: item.albumId)
+    }
+}
+
+// MARK: - Native Library Browser Row
+
+/// One row in the Library browser column (Artists, Albums, Genres…), matching
+/// Apple Music's circular artist avatars and square album thumbnails.
+private struct LibraryBrowserRow: View {
+    let item: LibrarySidebarItem
+
+    @EnvironmentObject private var libraryManager: LibraryManager
+    @State private var thumbnail: PlatformImage?
+
+    @MainActor private static let cache = NSCache<NSString, PlatformImage>()
+
+    private var isArtistRow: Bool {
+        !item.filterName.isEmpty && (item.filterType == .artists || item.filterType == .albumArtists)
+    }
+
+    private var isAlbumRow: Bool {
+        !item.filterName.isEmpty && item.filterType == .albums
+    }
+
+    private var cacheKey: NSString? {
+        if isArtistRow { return "lib-artist-\(item.filterName)" as NSString }
+        if isAlbumRow { return "lib-album-\(item.albumId.map(String.init) ?? item.filterName)" as NSString }
+        return nil
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            leadingArtwork
+            Text(item.filterType.localizedDisplay(item.title))
+                .font(.system(size: 13))
+                .italic(item.title == item.filterType.unknownPlaceholder)
+                .lineLimit(1)
+        }
+        .padding(.vertical, 2)
+        .task(id: item.id) {
+            guard let cacheKey else { return }
+            if let cached = Self.cache.object(forKey: cacheKey) {
+                thumbnail = cached
+                return
+            }
+            let database = libraryManager.databaseManager
+            let name = item.filterName
+            let albumId = item.albumId
+            let isArtist = isArtistRow
+            let data = await Task.detached(priority: .utility) {
+                if isArtist { return database.getArtistArtworkThumbnail(name: name) }
+                guard let albumId else { return nil }
+                return database.getAlbumArtworkThumbnail(albumId: albumId)
+            }.value
+            guard !Task.isCancelled, let data, let image = PlatformImage(data: data) else { return }
+            Self.cache.setObject(image, forKey: cacheKey)
+            thumbnail = image
+        }
+    }
+
+    @ViewBuilder private var leadingArtwork: some View {
+        if isArtistRow {
+            Group {
+                if let thumbnail {
+                    Image(platformImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    ZStack {
+                        Color.secondary.opacity(0.2)
+                        Image(systemName: "music.microphone")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(width: 28, height: 28)
+            .clipShape(Circle())
+        } else if isAlbumRow {
+            Group {
+                if let thumbnail {
+                    Image(platformImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    ZStack {
+                        Color.secondary.opacity(0.2)
+                        Image(systemName: Icons.opticalDiscFill)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(width: 28, height: 28)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        } else if let icon = item.icon {
+            Image(systemName: icon)
+                .font(.system(size: 14))
+                .frame(width: 20, height: 20)
+        }
     }
 }
 
