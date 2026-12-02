@@ -773,9 +773,6 @@ private final class TrackTitleCellView: NSTableCellView {
     private var trackKey: String?
     private var artworkTask: Task<Void, Never>?
     private var action: (() -> Void)?
-    private var alwaysShowsButton = false
-    private var isHovered = false
-    private var hoverTrackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -832,13 +829,13 @@ private final class TrackTitleCellView: NSTableCellView {
         subtitleLabel.isHidden = subtitle == nil
 
         let expanded = rowSize == .expanded
-        if trackKey != track.id { isHovered = false }
-        alwaysShowsButton = isCurrent || isSelected
+        let showsButton = isCurrent || isSelected
         artwork.isHidden = !expanded
+        dimmer.isHidden = !(expanded && showsButton)
+        playButton.isHidden = !showsButton
         let symbol = isCurrent && isPlaying ? Icons.pauseFill : Icons.playFill
         playButton.image = .symbol(symbol, size: expanded ? 20 : 14)
         playButton.contentTintColor = expanded ? .white : .labelColor
-        updatePlayOverlay()
 
         if expanded {
             loadArtwork(for: track, database: database)
@@ -847,48 +844,6 @@ private final class TrackTitleCellView: NSTableCellView {
             artworkTask?.cancel()
         }
         needsLayout = true
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        isHovered = false
-        alwaysShowsButton = false
-        updatePlayOverlay()
-    }
-
-    private func updatePlayOverlay() {
-        let expanded = rowSize == .expanded
-        let showsButton = alwaysShowsButton || isHovered
-        dimmer.isHidden = !(expanded && showsButton)
-        playButton.isHidden = !showsButton
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self)
-        addTrackingArea(area)
-        hoverTrackingArea = area
-        // Reconcile hover state when cells move or window loses key without delivering mouseExited.
-        let inside = (window?.isKeyWindow == true) && {
-            guard let window else { return false }
-            return bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
-        }()
-        if isHovered != inside {
-            isHovered = inside
-            updatePlayOverlay()
-        }
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        guard window?.isKeyWindow == true else { return }
-        isHovered = true
-        updatePlayOverlay()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        updatePlayOverlay()
     }
 
     private func loadArtwork(for track: Track, database: DatabaseManager) {
