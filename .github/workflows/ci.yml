@@ -27,7 +27,8 @@ permissions:
   contents: read
 
 env:
-  # Pinned Xcode on the xcode-27 image (host macOS 27); matches the local Xcode.
+  # macOS jobs: pinned Xcode on the xcode-27 image (host macOS 27), as locally.
+  # The iOS jobs override it with Xcode 26.6 on macos-26 (see ios-test).
   # The SwiftLint image tag in the lint job is the single lint-version pin.
   XCODE_VERSION: '27.2'
   SCHEME: 'Petrichor'
@@ -219,10 +220,15 @@ jobs:
           if-no-files-found: ignore
 
   # The iOS target ships from the same branch as macOS, so its build and seam
-  # tests run on every PR, on the same Xcode version used locally.
+  # tests run on every PR.
   ios-test:
     name: iOS Build & Test
-    runs-on: xcode-27
+    runs-on: macos-26
+    # iOS jobs stay on Xcode 26.6: on the xcode-27 image the accessibility audit
+    # flags the mini player as clipped and XCTest records no launch or navigation
+    # metrics, while both pass locally on Xcode 27.2. Revisit on the next image.
+    env:
+      XCODE_VERSION: '26.6'
     timeout-minutes: 45
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
@@ -250,14 +256,14 @@ jobs:
           } >> "$GITHUB_ENV"
           DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
 
-      # The xcode-27 image can ship Xcode without iOS simulator runtimes (runner-images
+      # The macos-26 image can ship Xcode without iOS simulator runtimes (runner-images
       # disk-space policy); when the destination device is missing, download the platform
       # on demand. `xcrun simctl list` first wakes CoreSimulator so downloadPlatform can
       # connect. No-op when the image already carries the runtime.
       - name: Download iOS simulator runtime
         run: |
           xcrun simctl list > /dev/null
-          if xcrun simctl list devices available | grep -q "iPhone 18 Pro Max"; then
+          if xcrun simctl list devices available | grep -q "iPhone 17 Pro Max"; then
             echo "Simulator runtime present, nothing to download"
             exit 0
           fi
@@ -272,8 +278,8 @@ jobs:
               echo "downloadPlatform failed after 3 attempts"
             fi
           done
-          xcrun simctl list devices available | grep -q "iPhone 18 Pro Max" || {
-            echo "::error::iPhone 18 Pro Max simulator not available after platform download"
+          xcrun simctl list devices available | grep -q "iPhone 17 Pro Max" || {
+            echo "::error::iPhone 17 Pro Max simulator not available after platform download"
             exit 1
           }
 
@@ -319,7 +325,7 @@ jobs:
       # cache restores: booting first slowed the SwiftPM download to ~3 MB/s.
       - name: Boot iOS simulator
         run: |
-          NAME="iPhone 18 Pro Max"
+          NAME="iPhone 17 Pro Max"
           UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json, re, sys
           name = sys.argv[1]
@@ -395,7 +401,10 @@ jobs:
   # gate catches regressions of the "2x slower" kind, not a few percent.
   perf:
     name: Benchmark (iOS)
-    runs-on: xcode-27
+    runs-on: macos-26
+    # Xcode 26.6 on macos-26, as ios-test explains.
+    env:
+      XCODE_VERSION: '26.6'
     timeout-minutes: 60
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
@@ -423,14 +432,14 @@ jobs:
           } >> "$GITHUB_ENV"
           DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
 
-      # The xcode-27 image can ship Xcode without iOS simulator runtimes (runner-images
+      # The macos-26 image can ship Xcode without iOS simulator runtimes (runner-images
       # disk-space policy); when the destination device is missing, download the platform
       # on demand. `xcrun simctl list` first wakes CoreSimulator so downloadPlatform can
       # connect. No-op when the image already carries the runtime.
       - name: Download iOS simulator runtime
         run: |
           xcrun simctl list > /dev/null
-          if xcrun simctl list devices available | grep -q "iPhone 18 Pro Max"; then
+          if xcrun simctl list devices available | grep -q "iPhone 17 Pro Max"; then
             echo "Simulator runtime present, nothing to download"
             exit 0
           fi
@@ -445,8 +454,8 @@ jobs:
               echo "downloadPlatform failed after 3 attempts"
             fi
           done
-          xcrun simctl list devices available | grep -q "iPhone 18 Pro Max" || {
-            echo "::error::iPhone 18 Pro Max simulator not available after platform download"
+          xcrun simctl list devices available | grep -q "iPhone 17 Pro Max" || {
+            echo "::error::iPhone 17 Pro Max simulator not available after platform download"
             exit 1
           }
 
@@ -493,7 +502,7 @@ jobs:
       # cache restores: booting first slowed the SwiftPM download to ~3 MB/s.
       - name: Boot iOS simulator
         run: |
-          NAME="iPhone 18 Pro Max"
+          NAME="iPhone 17 Pro Max"
           UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json, re, sys
           name = sys.argv[1]
@@ -561,7 +570,10 @@ jobs:
   # asserts) early. Deliberately NOT part of ci-summary's required list.
   ios-release-build:
     name: iOS Release Build
-    runs-on: xcode-27
+    runs-on: macos-26
+    # Xcode 26.6 on macos-26, as ios-test explains.
+    env:
+      XCODE_VERSION: '26.6'
     timeout-minutes: 45
     if: github.event_name == 'workflow_dispatch'
     steps:
@@ -580,11 +592,11 @@ jobs:
           } >> "$GITHUB_ENV"
           DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
 
-      # Same insurance as ios-test: xcode-27 may omit simulator runtimes.
+      # Same insurance as ios-test: macos-26 may omit simulator runtimes.
       - name: Download iOS simulator runtime
         run: |
           xcrun simctl list > /dev/null
-          if xcrun simctl list devices available | grep -q "iPhone 18 Pro Max"; then
+          if xcrun simctl list devices available | grep -q "iPhone 17 Pro Max"; then
             echo "Simulator runtime present, nothing to download"
             exit 0
           fi
@@ -599,8 +611,8 @@ jobs:
               echo "downloadPlatform failed after 3 attempts"
             fi
           done
-          xcrun simctl list devices available | grep -q "iPhone 18 Pro Max" || {
-            echo "::error::iPhone 18 Pro Max simulator not available after platform download"
+          xcrun simctl list devices available | grep -q "iPhone 17 Pro Max" || {
+            echo "::error::iPhone 17 Pro Max simulator not available after platform download"
             exit 1
           }
 
@@ -646,7 +658,7 @@ jobs:
             -project "$PROJECT" \
             -scheme "$IOS_SCHEME" \
             -configuration Release \
-            -destination 'platform=iOS Simulator,name=iPhone 18 Pro Max,OS=latest' \
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max,OS=latest' \
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -derivedDataPath "$DD_DIR" \
             CODE_SIGN_IDENTITY="-" \
