@@ -139,6 +139,17 @@ struct ContentView: View {
             }
         }
         .onAppear(perform: handleOnAppear)
+        #if DEBUG
+        // Parity measurements open straight on a page: `-parityPlaylist "<name>"`.
+        .onChange(of: playlistManager.playlists.count, initial: true) {
+            guard selectedPlaylist == nil,
+                  let name = UserDefaults.standard.string(forKey: "parityPlaylist"),
+                  let playlist = playlistManager.playlists.first(where: { $0.name == name })
+            else { return }
+            selectedPlaylist = playlist
+            selectedTab = .playlists
+        }
+        #endif
         .contentViewNotificationHandlers(
             shouldFocusSearch: $shouldFocusSearch,
             showingSettings: $showingSettings,
