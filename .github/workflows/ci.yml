@@ -321,10 +321,12 @@ jobs:
         run: |
           NAME="iPhone 18 Pro Max"
           UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
+          import json, re, sys
           name = sys.argv[1]
           devices = json.load(sys.stdin)["devices"]
-          ios = sorted((k for k in devices if ".iOS-" in k), key=lambda k: [int(x) for x in k.rsplit("iOS-", 1)[1].split("-")])
+          # Plain runtimes only: device-specific ones (iOS-27-1-iPhone19 for the Duo) carry no version-only suffix.
+          plain = re.compile(r"\.iOS-(\d+(?:-\d+)*)$")
+          ios = sorted((k for k in devices if plain.search(k)), key=lambda k: [int(x) for x in plain.search(k).group(1).split("-")])
           hits = [d["udid"] for k in reversed(ios) for d in devices[k] if d["name"] == name]
           print(hits[0] if hits else "")
           ' "$NAME")
@@ -493,10 +495,12 @@ jobs:
         run: |
           NAME="iPhone 18 Pro Max"
           UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
+          import json, re, sys
           name = sys.argv[1]
           devices = json.load(sys.stdin)["devices"]
-          ios = sorted((k for k in devices if ".iOS-" in k), key=lambda k: [int(x) for x in k.rsplit("iOS-", 1)[1].split("-")])
+          # Plain runtimes only: device-specific ones (iOS-27-1-iPhone19 for the Duo) carry no version-only suffix.
+          plain = re.compile(r"\.iOS-(\d+(?:-\d+)*)$")
+          ios = sorted((k for k in devices if plain.search(k)), key=lambda k: [int(x) for x in plain.search(k).group(1).split("-")])
           hits = [d["udid"] for k in reversed(ios) for d in devices[k] if d["name"] == name]
           print(hits[0] if hits else "")
           ' "$NAME")
