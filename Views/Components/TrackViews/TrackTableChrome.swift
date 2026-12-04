@@ -49,7 +49,8 @@ final class TrackScrollView: NSScrollView {
     private var observers: [NSObjectProtocol] = []
     private var needsInitialScrollToTop = true
 
-    private static let headerHeight: CGFloat = 28
+    /// The Music app's column titles are 32 pt tall.
+    private static let headerHeight: CGFloat = 32
     private static let bottomInset = PlayerView.reservedHeight
 
     init(header: NSTableHeaderView?, table: NSTableView) {

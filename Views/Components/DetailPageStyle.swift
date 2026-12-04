@@ -15,8 +15,9 @@ enum DetailPageStyle {
     /// app's glyph height.
     static let playIconFont = Font.system(size: 16, weight: .bold)
     /// A cover header's inset from the sidebar. On top the Music app sets
-    /// the cover right under the toolbar.
-    static let coverHeaderInsets = EdgeInsets(top: 0, leading: 40, bottom: 20, trailing: 40)
+    /// the cover right under the toolbar; the column titles start 37 pt
+    /// below the actions.
+    static let coverHeaderInsets = EdgeInsets(top: 0, leading: 40, bottom: 37, trailing: 40)
 }
 
 extension View {
