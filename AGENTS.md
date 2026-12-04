@@ -1,7 +1,7 @@
 # Petrichor iOS — правила репозитория
 
 Форк `kushalpandya/Petrichor` (MIT © Kushal Pandya). Один проект, два таргета:
-`Petrichor` (macOS 14+) и `PetrichoriOS` (iOS 26+). Работа идёт в `main`.
+`Petrichor` (macOS 27+) и `PetrichoriOS` (iOS 26+). Работа идёт в `main`.
 
 Канон дизайна: спека
 `docs/superpowers/specs/2026-08-05-petrichor-ios-design.md` — замороженный

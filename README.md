@@ -107,7 +107,7 @@ MOD, IT, S3M, and XM that were supported in 1.6.x.
 
 ###  Requirements
 
-- macOS 14 or later (Apple Silicon or Intel)
+- macOS 27 or later (Apple Silicon)
 
 ### ⚙️ Installation
 
@@ -392,7 +392,7 @@ Petrichor wouldn't be possible without following open source projects!
 
 ### Development Setup
 
-- Make sure you’re running macOS 14 or later.
+- Make sure you’re running macOS 27 or later.
 - Install [Xcode](https://developer.apple.com/xcode/).
 - Clone the repository and open `Petrichor.xcodeproj`
 

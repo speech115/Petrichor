@@ -93,15 +93,8 @@ struct MiniPlayerView: View {
     private let panelRatio: CGFloat = 1.15
 
     // Borderless windows don't get the system's corner radius, so we clip to
-    // match it ourselves. macOS 26 (Tahoe) uses noticeably rounder window
-    // corners than earlier releases.
-    private var cornerRadius: CGFloat {
-        if #available(macOS 26.0, *) {
-            return 24
-        } else {
-            return 10
-        }
-    }
+    // match the system's window corner radius ourselves.
+    private let cornerRadius: CGFloat = 24
 
     private var hasCurrentTrack: Bool {
         playbackManager.currentTrack != nil

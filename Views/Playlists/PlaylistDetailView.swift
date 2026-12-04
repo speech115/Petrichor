@@ -239,9 +239,7 @@ struct PlaylistDetailView: View {
             )
             .id(playlistID)
         }
-        if #available(macOS 26.0, *) {
-            ToolbarSpacer(.fixed)
-        }
+        ToolbarSpacer(.fixed)
         // Native AppKit NSSearchField in the detail toolbar so it stays left of the inspector divider.
         ToolbarItem(placement: .automatic) {
             SearchInputField(

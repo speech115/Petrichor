@@ -87,11 +87,7 @@ struct SettingsView: View {
     }
 
     private var tabbedButtonStyle: TabbedButtonStyle {
-        if #available(macOS 26.0, *) {
-            return .moderncompact
-        } else {
-            return .compact
-        }
+        .moderncompact
     }
 }
 

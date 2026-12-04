@@ -113,9 +113,7 @@ struct DiscoverView: View {
                 isToolbarItem: true
             )
         }
-        if #available(macOS 26.0, *) {
-            ToolbarSpacer(.fixed)
-        }
+        ToolbarSpacer(.fixed)
         ToolbarItem(placement: .automatic) {
             SearchInputField(
                 text: $searchText,

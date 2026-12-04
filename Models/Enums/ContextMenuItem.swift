@@ -17,14 +17,10 @@ enum ContextMenuItem {
     }
     
     var icon: String? {
-        if #available(macOS 26.0, *) {
-            switch self {
-            case .button(_, let icon, _, _), .menu(_, let icon, _):
-                return icon
-            case .divider:
-                return nil
-            }
-        } else {
+        switch self {
+        case .button(_, let icon, _, _), .menu(_, let icon, _):
+            return icon
+        case .divider:
             return nil
         }
     }

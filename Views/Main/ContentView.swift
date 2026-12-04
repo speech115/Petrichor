@@ -276,9 +276,7 @@ struct ContentView: View {
                     // Keep unified toolbar height steady across all pages and push
                     // trailing page actions to the right edge.
                     .toolbar {
-                        if #available(macOS 26.0, *) {
-                            ToolbarSpacer(.flexible)
-                        }
+                        ToolbarSpacer(.flexible)
                     }
             }
             .frame(minHeight: 0, maxHeight: .infinity)
