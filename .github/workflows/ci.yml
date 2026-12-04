@@ -27,10 +27,10 @@ permissions:
   contents: read
 
 env:
-  # The newest Xcode the macos-26 image ships (no Xcode 27 there yet); bump
-  # this once the image has 27.x.
+  # macOS jobs: pinned Xcode on the xcode-27 image (host macOS 27), as locally.
+  # The iOS jobs override it with Xcode 26.6 on macos-26 (see ios-test).
   # The SwiftLint image tag in the lint job is the single lint-version pin.
-  XCODE_VERSION: '26.6'
+  XCODE_VERSION: '27.2'
   SCHEME: 'Petrichor'
   IOS_SCHEME: 'PetrichoriOS'
   PROJECT: 'Petrichor.xcodeproj'
@@ -107,7 +107,7 @@ jobs:
   # platform-neutral unit tests against the same build.
   build-analyze:
     name: Build & Analyze (Debug)
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
@@ -220,10 +220,15 @@ jobs:
           if-no-files-found: ignore
 
   # The iOS target ships from the same branch as macOS, so its build and seam
-  # tests run on every PR, on the same Xcode version used locally.
+  # tests run on every PR.
   ios-test:
     name: iOS Build & Test
     runs-on: macos-26
+    # iOS jobs stay on Xcode 26.6: on the xcode-27 image the accessibility audit
+    # flags the mini player as clipped and XCTest records no launch or navigation
+    # metrics, while both pass locally on Xcode 27.2. Revisit on the next image.
+    env:
+      XCODE_VERSION: '26.6'
     timeout-minutes: 45
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
@@ -322,10 +327,12 @@ jobs:
         run: |
           NAME="iPhone 17 Pro Max"
           UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
+          import json, re, sys
           name = sys.argv[1]
           devices = json.load(sys.stdin)["devices"]
-          ios = sorted((k for k in devices if ".iOS-" in k), key=lambda k: [int(x) for x in k.rsplit("iOS-", 1)[1].split("-")])
+          # Plain runtimes only: device-specific ones (iOS-27-1-iPhone19 for the Duo) carry no version-only suffix.
+          plain = re.compile(r"\.iOS-(\d+(?:-\d+)*)$")
+          ios = sorted((k for k in devices if plain.search(k)), key=lambda k: [int(x) for x in plain.search(k).group(1).split("-")])
           hits = [d["udid"] for k in reversed(ios) for d in devices[k] if d["name"] == name]
           print(hits[0] if hits else "")
           ' "$NAME")
@@ -395,6 +402,9 @@ jobs:
   perf:
     name: Benchmark (iOS)
     runs-on: macos-26
+    # Xcode 26.6 on macos-26, as ios-test explains.
+    env:
+      XCODE_VERSION: '26.6'
     timeout-minutes: 60
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
@@ -494,10 +504,12 @@ jobs:
         run: |
           NAME="iPhone 17 Pro Max"
           UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
+          import json, re, sys
           name = sys.argv[1]
           devices = json.load(sys.stdin)["devices"]
-          ios = sorted((k for k in devices if ".iOS-" in k), key=lambda k: [int(x) for x in k.rsplit("iOS-", 1)[1].split("-")])
+          # Plain runtimes only: device-specific ones (iOS-27-1-iPhone19 for the Duo) carry no version-only suffix.
+          plain = re.compile(r"\.iOS-(\d+(?:-\d+)*)$")
+          ios = sorted((k for k in devices if plain.search(k)), key=lambda k: [int(x) for x in plain.search(k).group(1).split("-")])
           hits = [d["udid"] for k in reversed(ios) for d in devices[k] if d["name"] == name]
           print(hits[0] if hits else "")
           ' "$NAME")
@@ -559,6 +571,9 @@ jobs:
   ios-release-build:
     name: iOS Release Build
     runs-on: macos-26
+    # Xcode 26.6 on macos-26, as ios-test explains.
+    env:
+      XCODE_VERSION: '26.6'
     timeout-minutes: 45
     if: github.event_name == 'workflow_dispatch'
     steps:
@@ -656,7 +671,7 @@ jobs:
   # Signing/notarization/DMG/Sparkle stay in the local release flow.
   release-build:
     name: Release Build Check
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     needs: [changes]
     if: needs.changes.outputs.code == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))))

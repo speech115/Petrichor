@@ -21,18 +21,10 @@ struct LibrarySidebarView: View {
 
     var body: some View {
         Group {
-            if #available(macOS 26.0, *) {
-                nativeItemsList
-                    .safeAreaBar(edge: .top) {
-                        headerSection
-                    }
-            } else {
-                VStack(spacing: 0) {
+            nativeItemsList
+                .safeAreaBar(edge: .top) {
                     headerSection
-                    Divider()
-                    nativeItemsList
                 }
-            }
         }
         .onAppear {
             // First update the filtered items

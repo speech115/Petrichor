@@ -133,11 +133,7 @@ struct PlayerView: View {
         }
         .animation(.snappy(duration: 0.25), value: showingVolume)
 
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: 8) {
-                content
-            }
-        } else {
+        GlassEffectContainer(spacing: 8) {
             content
         }
     }
@@ -202,14 +198,9 @@ struct PlayerView: View {
         .padding(.trailing, 6)
         .frame(height: 36)
 
-        if #available(macOS 26.0, *) {
-            pill
-                .glassEffect(.regular.interactive(), in: Capsule())
-                .glassEffectID("volume", in: glassNamespace)
-        } else {
-            pill
-                .background(Capsule().fill(Color.primary.opacity(0.06)))
-        }
+        pill
+            .glassEffect(.regular.interactive(), in: Capsule())
+            .glassEffectID("volume", in: glassNamespace)
     }
 
     private var moreMenu: some View {
@@ -261,11 +252,7 @@ struct PlayerView: View {
         .help("Volume")
         .accessibilityLabel(String(localized: "Volume"))
 
-        if #available(macOS 26.0, *) {
-            button.glassEffectID("volume", in: glassNamespace)
-        } else {
-            button
-        }
+        button.glassEffectID("volume", in: glassNamespace)
     }
 
     // MARK: - Building blocks

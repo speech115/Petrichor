@@ -129,11 +129,7 @@ extension PetrichorApp {
                 object: nil
             )
         } label: {
-            if #available(macOS 26.0, *) {
-                Label("About Petrichor", systemImage: Icons.infoCircle)
-            } else {
-                Text("About Petrichor")
-            }
+            Label("About Petrichor", systemImage: Icons.infoCircle)
         }
     }
 
@@ -144,11 +140,7 @@ extension PetrichorApp {
                 object: nil
             )
         } label: {
-            if #available(macOS 26.0, *) {
-                Label("Settings", systemImage: Icons.settings)
-            } else {
-                Text("Settings")
-            }
+            Label("Settings", systemImage: Icons.settings)
         }
         .keyboardShortcut(",", modifiers: .command)
     }
@@ -165,11 +157,7 @@ extension PetrichorApp {
                 newPlaylistMenuItem()
                 newPlaylistFromSelectionMenuItem()
             } label: {
-                if #available(macOS 26.0, *) {
-                    Label("New", systemImage: "plus.square")
-                } else {
-                    Text("New")
-                }
+                Label("New", systemImage: "plus.square")
             }
 
             Divider()
@@ -179,11 +167,7 @@ extension PetrichorApp {
                 addFolderMenuItem()
                 refreshLibraryMenuItem()
             } label: {
-                if #available(macOS 26.0, *) {
-                    Label("Library", image: "custom.music.note.rectangle.stack")
-                } else {
-                    Text("Library")
-                }
+                Label("Library", image: "custom.music.note.rectangle.stack")
             }
 
             // Playlists submenu
@@ -191,11 +175,7 @@ extension PetrichorApp {
                 importPlaylistsMenuItem()
                 exportPlaylistsMenuItem()
             } label: {
-                if #available(macOS 26.0, *) {
-                    Label("Playlists", systemImage: Icons.musicNoteList)
-                } else {
-                    Text("Playlists")
-                }
+                Label("Playlists", systemImage: Icons.musicNoteList)
             }
 
             Divider()
@@ -208,11 +188,7 @@ extension PetrichorApp {
         Button {
             closeWindow()
         } label: {
-            if #available(macOS 26.0, *) {
-                Label("Close", systemImage: "xmark")
-            } else {
-                Text("Close")
-            }
+            Label("Close", systemImage: "xmark")
         }
         .keyboardShortcut("w", modifiers: .command)
     }
@@ -236,11 +212,7 @@ extension PetrichorApp {
         Button {
             appCoordinator?.playlistManager.showCreatePlaylistModal()
         } label: {
-            if #available(macOS 26.0, *) {
-                Label("Playlist", systemImage: Icons.musicNoteList)
-            } else {
-                Text("Playlist")
-            }
+            Label("Playlist", systemImage: Icons.musicNoteList)
         }
         .keyboardShortcut("n", modifiers: .command)
     }
@@ -252,11 +224,7 @@ extension PetrichorApp {
                 object: nil
             )
         } label: {
-            if #available(macOS 26.0, *) {
-                Label("Playlist from Selection", systemImage: Icons.musicNoteList)
-            } else {
-                Text("Playlist from Selection")
-            }
+            Label("Playlist from Selection", systemImage: Icons.musicNoteList)
         }
         .keyboardShortcut("n", modifiers: [.command, .shift])
     }
@@ -268,11 +236,7 @@ extension PetrichorApp {
             guard let libraryManager = appCoordinator?.libraryManager else { return }
             AddFolderPanel.present(then: libraryManager.addFolders)
         } label: {
-            if #available(macOS 26.0, *) {
-                Label("Add Folder(s) to Library", systemImage: Icons.folderBadgePlus)
-            } else {
-                Text("Add Folder(s) to Library")
-            }
+            Label("Add Folder(s) to Library", systemImage: Icons.folderBadgePlus)
         }
         .keyboardShortcut("o", modifiers: .command)
     }
@@ -281,11 +245,7 @@ extension PetrichorApp {
         Button {
             appCoordinator?.libraryManager.refreshLibrary()
         } label: {
-            if #available(macOS 26.0, *) {
-                Label("Refresh Library Folders", systemImage: Icons.arrowClockwise)
-            } else {
-                Text("Refresh Library Folders")
-            }
+            Label("Refresh Library Folders", systemImage: Icons.arrowClockwise)
         }
         .keyboardShortcut("r", modifiers: [.command, .shift])
     }
@@ -296,11 +256,7 @@ extension PetrichorApp {
         Button {
             NotificationCenter.default.post(name: .importPlaylists, object: nil)
         } label: {
-            if #available(macOS 26.0, *) {
-                Label("Import Playlists", systemImage: "square.and.arrow.down")
-            } else {
-                Text("Import Playlists")
-            }
+            Label("Import Playlists", systemImage: "square.and.arrow.down")
         }
     }
 
@@ -308,11 +264,7 @@ extension PetrichorApp {
         Button {
             NotificationCenter.default.post(name: .exportPlaylists, object: nil)
         } label: {
-            if #available(macOS 26.0, *) {
-                Label("Export Playlists", systemImage: "square.and.arrow.up")
-            } else {
-                Text("Export Playlists")
-            }
+            Label("Export Playlists", systemImage: "square.and.arrow.up")
         }
     }
 
@@ -345,14 +297,10 @@ extension PetrichorApp {
                 appCoordinator?.playbackManager.togglePlayPause()
             }
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Play/Pause",
-                    systemImage: Icons.playPauseFill
-                )
-            } else {
-                Text("Play/Pause")
-            }
+            Label(
+                "Play/Pause",
+                systemImage: Icons.playPauseFill
+            )
         }
         .keyboardShortcut(" ", modifiers: [])
         .disabled(appCoordinator?.playbackManager.currentTrack == nil)
@@ -367,14 +315,10 @@ extension PetrichorApp {
         } label: {
             let isFavorite = appCoordinator?.playbackManager.currentTrack?.isFavorite == true
 
-            if #available(macOS 26.0, *) {
-                Label(
-                    isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites"),
-                    systemImage: isFavorite ? Icons.starFill : Icons.star
-                )
-            } else {
-                Text(isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites"))
-            }
+            Label(
+                isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites"),
+                systemImage: isFavorite ? Icons.starFill : Icons.star
+            )
         }
         .keyboardShortcut("f", modifiers: [.command, .shift])
         .disabled(appCoordinator?.playbackManager.currentTrack == nil)
@@ -389,11 +333,7 @@ extension PetrichorApp {
                 menuUpdateTrigger = UUID()
             }
         )) {
-            if #available(macOS 26.0, *) {
-                Label("Shuffle", systemImage: Icons.shuffleFill)
-            } else {
-                Text("Shuffle")
-            }
+            Label("Shuffle", systemImage: Icons.shuffleFill)
         }
         .keyboardShortcut("s", modifiers: .command)
         .id(menuUpdateTrigger)
@@ -404,14 +344,10 @@ extension PetrichorApp {
             appCoordinator?.playlistManager.toggleRepeatMode()
             menuUpdateTrigger = UUID()
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    repeatModeLabel,
-                    systemImage: Icons.repeatFill
-                )
-            } else {
-                Text(repeatModeLabel)
-            }
+            Label(
+                repeatModeLabel,
+                systemImage: Icons.repeatFill
+            )
         }
         .keyboardShortcut("r", modifiers: .command)
         .id(menuUpdateTrigger)
@@ -429,14 +365,10 @@ extension PetrichorApp {
         Button {
             appCoordinator?.playlistManager.playNextTrack()
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Next",
-                    systemImage: Icons.nextFill
-                )
-            } else {
-                Text("Next")
-            }
+            Label(
+                "Next",
+                systemImage: Icons.nextFill
+            )
         }
         .keyboardShortcut(.rightArrow, modifiers: .command)
         .disabled(appCoordinator?.playbackManager.currentTrack == nil)
@@ -446,14 +378,10 @@ extension PetrichorApp {
         Button {
             appCoordinator?.playlistManager.playPreviousTrack()
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Previous",
-                    systemImage: Icons.previousFIll
-                )
-            } else {
-                Text("Previous")
-            }
+            Label(
+                "Previous",
+                systemImage: Icons.previousFIll
+            )
         }
         .keyboardShortcut(.leftArrow, modifiers: .command)
         .disabled(appCoordinator?.playbackManager.currentTrack == nil)
@@ -470,14 +398,10 @@ extension PetrichorApp {
                 playbackManager.seekTo(time: newTime)
             }
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Seek Forward",
-                    systemImage: Icons.forwardFill
-                )
-            } else {
-                Text("Seek Forward")
-            }
+            Label(
+                "Seek Forward",
+                systemImage: Icons.forwardFill
+            )
         }
         .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
         .disabled(appCoordinator?.playbackManager.currentTrack == nil)
@@ -494,14 +418,10 @@ extension PetrichorApp {
                 playbackManager.seekTo(time: newTime)
             }
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Seek Backward",
-                    systemImage: Icons.backwardFill
-                )
-            } else {
-                Text("Seek Backward")
-            }
+            Label(
+                "Seek Backward",
+                systemImage: Icons.backwardFill
+            )
         }
         .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
         .disabled(appCoordinator?.playbackManager.currentTrack == nil)
@@ -518,14 +438,10 @@ extension PetrichorApp {
             guard let playbackManager = appCoordinator?.playbackManager else { return }
             playbackManager.setVolume(min(playbackManager.volume + 0.05, 1.0))
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Volume Up",
-                    systemImage: Icons.volumeIncrease
-                )
-            } else {
-                Text("Volume Up")
-            }
+            Label(
+                "Volume Up",
+                systemImage: Icons.volumeIncrease
+            )
         }
         .keyboardShortcut(.upArrow, modifiers: .command)
     }
@@ -535,14 +451,10 @@ extension PetrichorApp {
             guard let playbackManager = appCoordinator?.playbackManager else { return }
             playbackManager.setVolume(max(playbackManager.volume - 0.05, 0.0))
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Volume Down",
-                    systemImage: Icons.volumeDecrease
-                )
-            } else {
-                Text("Volume Down")
-            }
+            Label(
+                "Volume Down",
+                systemImage: Icons.volumeDecrease
+            )
         }
         .keyboardShortcut(.downArrow, modifiers: .command)
     }
@@ -555,28 +467,20 @@ extension PetrichorApp {
             Button {
                 openWindow(id: "equalizer")
             } label: {
-                if #available(macOS 26.0, *) {
-                    Label(
-                        "Equalizer",
-                        systemImage: "slider.vertical.3"
-                    )
-                } else {
-                    Text("Equalizer")
-                }
+                Label(
+                    "Equalizer",
+                    systemImage: "slider.vertical.3"
+                )
             }
             .keyboardShortcut("e", modifiers: [.command, .option])
 
             Button {
                 MiniPlayerWindowManager.shared.show()
             } label: {
-                if #available(macOS 26.0, *) {
-                    Label(
-                        "Mini Player",
-                        systemImage: Icons.miniPlayer
-                    )
-                } else {
-                    Text("Mini Player")
-                }
+                Label(
+                    "Mini Player",
+                    systemImage: Icons.miniPlayer
+                )
             }
             .keyboardShortcut("m", modifiers: [.command, .option])
             .disabled(appCoordinator?.playbackManager.currentTrack == nil)
@@ -584,14 +488,10 @@ extension PetrichorApp {
             Button {
                 NotificationCenter.default.post(name: .toggleImmersivePlayer, object: nil)
             } label: {
-                if #available(macOS 26.0, *) {
-                    Label(
-                        "Immersive Mode",
-                        systemImage: Icons.immersive
-                    )
-                } else {
-                    Text("Immersive Mode")
-                }
+                Label(
+                    "Immersive Mode",
+                    systemImage: Icons.immersive
+                )
             }
             .keyboardShortcut("f", modifiers: [.command, .option])
             .disabled(appCoordinator?.playbackManager.currentTrack == nil)
@@ -612,11 +512,7 @@ extension PetrichorApp {
 
     private func miniPlayerOnTopToggle() -> some View {
         Toggle(isOn: $miniPlayerAlwaysOnTop) {
-            if #available(macOS 26.0, *) {
-                Label("Keep Mini Player always on top", systemImage: Icons.miniPlayer)
-            } else {
-                Text("Keep Mini Player always on top")
-            }
+            Label("Keep Mini Player always on top", systemImage: Icons.miniPlayer)
         }
     }
 
@@ -624,14 +520,10 @@ extension PetrichorApp {
         Button {
             NotificationCenter.default.post(name: .focusSearchField, object: nil)
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Search Library",
-                    systemImage: Icons.magnifyingGlass
-                )
-            } else {
-                Text("Search Library")
-            }
+            Label(
+                "Search Library",
+                systemImage: Icons.magnifyingGlass
+            )
         }
         .keyboardShortcut("f", modifiers: .command)
     }
@@ -654,14 +546,10 @@ extension PetrichorApp {
         Button {
             openWindow(id: "report-problem")
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Report a Problem...",
-                    systemImage: "exclamationmark.bubble"
-                )
-            } else {
-                Text("Report a Problem...")
-            }
+            Label(
+                "Report a Problem...",
+                systemImage: "exclamationmark.bubble"
+            )
         }
     }
 
@@ -671,14 +559,10 @@ extension PetrichorApp {
                 NSWorkspace.shared.open(url)
             }
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Project Homepage",
-                    systemImage: "globe"
-                )
-            } else {
-                Text("Project Homepage")
-            }
+            Label(
+                "Project Homepage",
+                systemImage: "globe"
+            )
         }
     }
 
@@ -688,14 +572,10 @@ extension PetrichorApp {
                 NSWorkspace.shared.open(url)
             }
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Support Development",
-                    systemImage: "dollarsign.circle"
-                )
-            } else {
-                Text("Support Development")
-            }
+            Label(
+                "Support Development",
+                systemImage: "dollarsign.circle"
+            )
         }
     }
 
@@ -703,14 +583,10 @@ extension PetrichorApp {
         Button {
             openWindow(id: "acknowledgements")
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "License & Acknowledgements",
-                    systemImage: "doc.text"
-                )
-            } else {
-                Text("License & Acknowledgements")
-            }
+            Label(
+                "License & Acknowledgements",
+                systemImage: "doc.text"
+            )
         }
     }
 
@@ -720,14 +596,10 @@ extension PetrichorApp {
                 NSWorkspace.shared.open(url)
             }
         } label: {
-            if #available(macOS 26.0, *) {
-                Label(
-                    "Petrichor User Guide",
-                    systemImage: "book.pages"
-                )
-            } else {
-                Text("Petrichor User Guide")
-            }
+            Label(
+                "Petrichor User Guide",
+                systemImage: "book.pages"
+            )
         }
         .keyboardShortcut("?", modifiers: .command)
     }
