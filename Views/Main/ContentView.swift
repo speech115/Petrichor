@@ -336,6 +336,9 @@ struct ContentView: View {
                         }
                     )
 
+                case .library where libraryFilterType == .albums:
+                    AlbumsGridPage { detailEntity = $0 }
+
                 case .library:
                     HSplitView {
                         LibrarySidebarView(

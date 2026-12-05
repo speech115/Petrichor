@@ -152,6 +152,7 @@
 				Immersive/ImmersiveView.swift,
 				Library/LibrarySidebarView.swift,
 				Library/LibraryView.swift,
+				Library/AlbumsGridPage.swift,
 				Main/ContentView.swift,
 				Main/DatabaseUnavailableView.swift,
 				Main/MainSidebarView.swift,

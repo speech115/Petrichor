@@ -9,6 +9,8 @@ struct EntityTile: View {
     let entity: any Entity
     let subtitle: String?
     var size: CGFloat = 160
+    /// Shelves set the name semibold; the Music app's grids and search results don't.
+    var titleWeight: Font.Weight = .semibold
     var onPlay: (() -> Void)?
     let onOpen: () -> Void
 
@@ -66,7 +68,7 @@ struct EntityTile: View {
             Button(action: onOpen) {
                 VStack(alignment: isArtist ? .center : .leading, spacing: 2) {
                     Text(entity.displayName)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13, weight: titleWeight))
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.system(size: 12))
