@@ -98,8 +98,7 @@ final class TrackScrollView: NSScrollView {
     }
 
     /// Sets or updates the page header above the column header and rows.
-    func setPageHeader(_ content: AnyView?, topSafeArea: CGFloat) {
-        _ = topSafeArea
+    func setPageHeader(_ content: AnyView?) {
         if let content {
             if let pageHost {
                 pageHost.rootView = content

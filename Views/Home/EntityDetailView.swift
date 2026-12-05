@@ -34,8 +34,8 @@ struct EntityDetailView: View {
     @State private var trackTableSortOrder = [KeyPathComparator(\Track.title)]
 
     var body: some View {
-        GeometryReader { geometry in
-            if let list = trackList(topSafeArea: geometry.safeAreaInsets.top) {
+        Group {
+            if let list = trackList() {
                 // Whole page scrolls with the songs, matching PlaylistDetailView
                 // and Apple Music's album/artist pages.
                 list.ignoresSafeArea(.container, edges: .top)
@@ -46,6 +46,7 @@ struct EntityDetailView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .toolbar { entityToolbar }
         .onAppear {
             loadTracks()
@@ -116,7 +117,7 @@ struct EntityDetailView: View {
         PlaylistFind.filter(tracks, query: searchText)
     }
 
-    private func trackList(topSafeArea: CGFloat) -> TrackView? {
+    private func trackList() -> TrackView? {
         let filtered = visibleTracks
         guard !isLoading, !filtered.isEmpty else { return nil }
         return TrackView(
@@ -138,8 +139,7 @@ struct EntityDetailView: View {
                 )
             },
             pageHeader: AnyView(entityHeader),
-            pageFooter: entity is AlbumEntity ? AnyView(albumFooter) : nil,
-            topSafeArea: topSafeArea
+            pageFooter: entity is AlbumEntity ? AnyView(albumFooter) : nil
         )
     }
 

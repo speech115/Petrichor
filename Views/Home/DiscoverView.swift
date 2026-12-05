@@ -6,9 +6,6 @@ struct DiscoverView: View {
     @EnvironmentObject var libraryManager: LibraryManager
     @EnvironmentObject var playlistManager: PlaylistManager
 
-    /// Only attach toolbar and search field while Discover is the active section.
-    var isActive = true
-
     @AppStorage("trackTableRowSize")
     private var trackTableRowSize: TableRowSize = .expanded
 
@@ -21,7 +18,7 @@ struct DiscoverView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
+        Group {
             let filtered = visibleTracks
             if !filtered.isEmpty {
                 TrackView(
@@ -41,8 +38,7 @@ struct DiscoverView: View {
                             currentContext: .library
                         )
                     },
-                    pageHeader: AnyView(discoverHeader),
-                    topSafeArea: geometry.safeAreaInsets.top
+                    pageHeader: AnyView(discoverHeader)
                 )
                 .id(libraryManager.discoverLastUpdated)
                 .ignoresSafeArea(.container, edges: .top)
@@ -63,9 +59,8 @@ struct DiscoverView: View {
                 }
             }
         }
-        .if(isActive) { view in
-            view.toolbar { discoverToolbar }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .toolbar { discoverToolbar }
         .onAppear {
             if libraryManager.discoverTracks.isEmpty {
                 Task { await libraryManager.loadDiscoverTracks() }
