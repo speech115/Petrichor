@@ -18,8 +18,11 @@ struct LibraryView: View {
     @State private var trackTableSortOrder = [KeyPathComparator(\Track.title)]
     @State private var filterUpdateTask: Task<Void, Never>?
     @State private var lastFilterUpdateAt: Date = .distantPast
-    @State private var searchText = ""
     @Binding var pendingFilter: LibraryFilterRequest?
+    /// The list column's find field and sort order, shown in the toolbar as
+    /// the Music app's "Find in Artists".
+    @Binding var listSearchText: String
+    @Binding var listSortAscending: Bool
 
     var body: some View {
         if !libraryManager.shouldShowMainUI {
@@ -44,11 +47,9 @@ struct LibraryView: View {
                     }
                 }
                 .onChange(of: selectedFilterItem) {
-                    searchText = ""
                     updateFilteredTracks()
                 }
                 .onChange(of: selectedFilterType) {
-                    searchText = ""
                     updateFilteredTracks()
                 }
                 .onChange(of: libraryManager.totalTrackCount) {
@@ -92,19 +93,23 @@ struct LibraryView: View {
         selectedFilterItem: Binding<LibraryFilterItem?>,
         pendingSelection: Binding<LibraryFilterRequest?>,
         cachedFilteredTracks: Binding<[Track]>,
-        pendingFilter: Binding<LibraryFilterRequest?> = .constant(nil)
+        pendingFilter: Binding<LibraryFilterRequest?> = .constant(nil),
+        listSearchText: Binding<String> = .constant(""),
+        listSortAscending: Binding<Bool> = .constant(true)
     ) {
         self._selectedFilterType = selectedFilterType
         self._selectedFilterItem = selectedFilterItem
         self._pendingSelection = pendingSelection
         self._cachedFilteredTracks = cachedFilteredTracks
         self._pendingFilter = pendingFilter
+        self._listSearchText = listSearchText
+        self._listSortAscending = listSortAscending
     }
 
     // MARK: - Tracks List View
 
     private var visibleTracks: [Track] {
-        PlaylistFind.filter(cachedFilteredTracks, query: searchText)
+        cachedFilteredTracks
     }
 
     private var tracksListView: some View {
@@ -135,16 +140,24 @@ struct LibraryView: View {
             } else {
                 VStack(spacing: 0) {
                     libraryPageHeader
-                    if !cachedFilteredTracks.isEmpty, !searchText.isEmpty {
-                        ContentUnavailableView.search(text: searchText)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if !isLibrarySearchActive {
+                    if !isLibrarySearchActive {
                         emptyFilterView
                     }
                 }
             }
         }
         .toolbar {
+            // The list's title, as the Music app's "Artists" over its column.
+            ToolbarItem(placement: .navigation) {
+                Text(selectedFilterType.pluralDisplayName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .navigation) {
+                listMenu
+            }
             ToolbarItem(placement: .automatic) {
                 TrackTableOptionsDropdown(
                     sortOrder: $trackTableSortOrder,
@@ -155,14 +168,37 @@ struct LibraryView: View {
             ToolbarSpacer(.fixed)
             ToolbarItem(placement: .automatic) {
                 SearchInputField(
-                    text: $searchText,
-                    placeholder: String(localized: "Find in Library"),
+                    text: $listSearchText,
+                    placeholder: String(localized: "Find in “\(selectedFilterType.pluralDisplayName)”"),
                     fontSize: 13,
                     controlSize: .large
                 )
                 .frame(width: 327)
             }
         }
+    }
+
+    /// What the list shows (artists, genres, years…) and its order.
+    private var listMenu: some View {
+        Menu {
+            Picker(selection: $selectedFilterType) {
+                ForEach(LibraryFilterType.allCases, id: \.self) { type in
+                    Label(type.pluralDisplayName, systemImage: type.icon).tag(type)
+                }
+            } label: {
+                EmptyView()
+            }
+            .pickerStyle(.inline)
+            Picker("Sort order", selection: $listSortAscending) {
+                Text("Ascending").tag(true)
+                Text("Descending").tag(false)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("Sort by", systemImage: "line.3.horizontal.decrease")
+        }
+        .menuIndicator(.hidden)
+        .help("Sort by")
     }
 
     private var libraryPageHeader: some View {
