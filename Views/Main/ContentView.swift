@@ -77,6 +77,8 @@ struct ContentView: View {
     @State private var libraryFilteredItems: [LibraryFilterItem] = []
     @State private var libraryCachedTracks: [Track] = []
     @State private var librarySelectedSidebarItem: LibrarySidebarItem?
+    @State private var libraryListSearch = ""
+    @State private var libraryListAscending = true
 
     init() {
         let raw = UserDefaults.standard.string(forKey: mainWindowPanelStateKey)
@@ -343,16 +345,21 @@ struct ContentView: View {
                             selectedFilterItem: $libraryFilterItem,
                             pendingSelection: $libraryPendingSelection,
                             filteredItems: $libraryFilteredItems,
-                            selectedSidebarItem: $librarySelectedSidebarItem
+                            selectedSidebarItem: $librarySelectedSidebarItem,
+                            searchText: $libraryListSearch,
+                            sortAscending: $libraryListAscending
                         )
-                        .frame(minWidth: 220, idealWidth: 250, maxWidth: 380)
+                        // The Music app's artist column is 300 pt.
+                        .frame(width: 300)
 
                         LibraryView(
                             selectedFilterType: $libraryFilterType,
                             selectedFilterItem: $libraryFilterItem,
                             pendingSelection: $libraryPendingSelection,
                             cachedFilteredTracks: $libraryCachedTracks,
-                            pendingFilter: $pendingLibraryFilter
+                            pendingFilter: $pendingLibraryFilter,
+                            listSearchText: $libraryListSearch,
+                            listSortAscending: $libraryListAscending
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }

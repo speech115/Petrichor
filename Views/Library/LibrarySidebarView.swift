@@ -7,9 +7,9 @@ struct LibrarySidebarView: View {
     @Binding var pendingSelection: LibraryFilterRequest?
     @Binding var filteredItems: [LibraryFilterItem]
     @Binding var selectedSidebarItem: LibrarySidebarItem?
-
-    @State private var searchText = ""
-    @State private var sortAscending = true
+    /// The toolbar's "Find in Artists" field and sort order, owned by the page.
+    @Binding var searchText: String
+    @Binding var sortAscending: Bool
     @State private var sortCache: SortCache?
 
     private struct SortCache {
@@ -20,12 +20,7 @@ struct LibrarySidebarView: View {
     }
 
     var body: some View {
-        Group {
-            nativeItemsList
-                .safeAreaBar(edge: .top) {
-                    headerSection
-                }
-        }
+        nativeItemsList
         .onAppear {
             // First update the filtered items
             updateFilteredItems()
@@ -144,47 +139,18 @@ struct LibrarySidebarView: View {
             List(items, selection: selectedItemID) { item in
                 LibraryBrowserRow(item: item)
                     .tag(item.id)
+                    .listRowSeparator(.visible)
                     .contextMenu {
                         ForEach(createContextMenuItems(for: item), id: \.id) { menuItem in
                             ContextMenuItemView(item: menuItem)
                         }
                     }
             }
-            .listStyle(.sidebar)
+            // A plain list with separators, as the Music app's artist column:
+            // not a sidebar, which VoiceOver would also announce as one.
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .softTopScrollEdgeEffect()
-        }
-    }
-
-    // MARK: - Header Section
-
-    private var headerSection: some View {
-        ListHeader {
-            // Filter type dropdown - now icons-only
-            IconOnlyDropdown(
-                items: LibraryFilterType.allCases,
-                selection: $selectedFilterType,
-                iconProvider: { $0.icon },
-                tooltipProvider: { $0.pluralDisplayName }
-            )
-
-            // Filter bar
-            SearchInputField(
-                text: $searchText,
-                placeholder: selectedFilterType.filterPlaceholder,
-                fontSize: 11
-            )
-
-            // Sort button
-            Button {
-                sortAscending.toggle()
-            } label: {
-                Image(Icons.sortIcon(for: sortAscending))
-                    .renderingMode(.template)
-                    .scaleEffect(0.8)
-            }
-            .buttonStyle(.borderless)
-            .hoverEffect(scale: 1.1)
-            .help(sortAscending ? String(localized: "Sort descending") : String(localized: "Sort ascending"))
         }
     }
 
@@ -371,14 +337,17 @@ private struct LibraryBrowserRow: View {
     }
 
     var body: some View {
+        // The Music app's artist rows: 54 pt with a 36 pt portrait.
         HStack(spacing: 10) {
             leadingArtwork
             Text(item.filterType.localizedDisplay(item.title))
                 .font(.system(size: 13))
                 .italic(item.title == item.filterType.unknownPlaceholder)
                 .lineLimit(1)
+                // The separator starts under the name, as the Music app's.
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
-        .padding(.vertical, 2)
+        .frame(minHeight: 46)
         .task(id: item.id) {
             guard let cacheKey else { return }
             if let cached = Self.cache.object(forKey: cacheKey) {
@@ -416,7 +385,7 @@ private struct LibraryBrowserRow: View {
                     }
                 }
             }
-            .frame(width: 28, height: 28)
+            .frame(width: 36, height: 36)
             .clipShape(Circle())
         } else if isAlbumRow {
             Group {
@@ -433,7 +402,7 @@ private struct LibraryBrowserRow: View {
                     }
                 }
             }
-            .frame(width: 28, height: 28)
+            .frame(width: 36, height: 36)
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         } else if let icon = item.icon {
             Image(systemName: icon)
@@ -449,13 +418,17 @@ private struct LibraryBrowserRow: View {
     @Previewable @State var pendingSelection: LibraryFilterRequest?
     @Previewable @State var filteredItems: [LibraryFilterItem] = []
     @Previewable @State var selectedSidebarItem: LibrarySidebarItem?
+    @Previewable @State var searchText = ""
+    @Previewable @State var sortAscending = true
 
     LibrarySidebarView(
         selectedFilterType: $selectedFilterType,
         selectedFilterItem: $selectedFilterItem,
         pendingSelection: $pendingSelection,
         filteredItems: $filteredItems,
-        selectedSidebarItem: $selectedSidebarItem
+        selectedSidebarItem: $selectedSidebarItem,
+        searchText: $searchText,
+        sortAscending: $sortAscending
     )
     .environmentObject(LibraryManager())
     .frame(width: 250, height: 500)
