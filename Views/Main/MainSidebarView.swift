@@ -21,6 +21,10 @@ struct MainSidebarView: View {
     @AppStorage("librarySelectedFilterType")
     private var libraryFilterType: LibraryFilterType = .artists
 
+    /// Section titles folded away, as the Music app's sidebar keeps them.
+    @AppStorage("sidebarCollapsedSections")
+    private var collapsedSections: String = ""
+
     @State private var collageArtwork: [UUID: SidebarItemArtwork] = [:]
     @State private var playlistToDelete: Playlist?
     @State private var showingDeleteConfirmation = false
@@ -37,7 +41,7 @@ struct MainSidebarView: View {
                 sectionRow(.discover)
             }
 
-            Section {
+            Section(isExpanded: expanded("library")) {
                 ForEach(Self.libraryRows, id: \.self) { filterType in
                     SidebarRowLabel(item: LibrarySidebarRowItem(filterType: filterType))
                         .tag(Selection.library(filterType))
@@ -46,17 +50,18 @@ struct MainSidebarView: View {
                 SidebarSectionHeader(text: Text("Library"))
             }
 
-            Section {
+            Section(isExpanded: expanded("playlists")) {
                 playlistRows(displayed.filter { !$0.isUserEditable })
                 playlistRows(displayed.filter { $0.isUserEditable && !PlaylistSource.isImported($0) })
             } header: {
-                playlistsHeader
+                // No "+": new playlists come from the File menu, as in the Music app.
+                SidebarSectionHeader(text: Text("Playlists"))
             }
 
             ForEach(PlaylistSource.allCases, id: \.title) { source in
                 let playlists = source.members(of: displayed)
                 if !playlists.isEmpty {
-                    Section {
+                    Section(isExpanded: expanded("source-\(source.title)")) {
                         playlistRows(playlists, movable: false)
                     } header: {
                         SidebarSectionHeader(text: Text(verbatim: source.title))
@@ -170,32 +175,16 @@ struct MainSidebarView: View {
         }
     }
 
-    private var playlistsHeader: some View {
-        HStack {
-            SidebarSectionHeader(text: Text("Playlists"))
-            Spacer()
-            Menu {
-                Button("New Playlist") {
-                    playlistManager.showCreateRegularPlaylistModal()
-                }
-                Button("New Smart Playlist") {
-                    playlistManager.showCreateSmartPlaylistModal()
-                }
-                Divider()
-                Button("Import Playlists...") {
-                    NotificationCenter.default.post(name: .importPlaylists, object: nil)
-                }
-                Button("Export Playlists...") {
-                    NotificationCenter.default.post(name: .exportPlaylists, object: nil)
-                }
-            } label: {
-                Image(systemName: "plus")
+    /// A section's fold state; a section header shows its chevron on hover.
+    private func expanded(_ key: String) -> Binding<Bool> {
+        Binding(
+            get: { !collapsedSections.split(separator: "\n").contains(Substring(key)) },
+            set: { isExpanded in
+                var keys = Set(collapsedSections.split(separator: "\n").map(String.init))
+                if isExpanded { keys.remove(key) } else { keys.insert(key) }
+                collapsedSections = keys.sorted().joined(separator: "\n")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Create New Playlist")
-        }
+        )
     }
 
     // MARK: - Data
