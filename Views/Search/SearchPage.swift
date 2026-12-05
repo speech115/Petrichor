@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Search, a sidebar section as in the Music app: native centered toolbar search
-/// field, then artists and albums as shelves that open their pages and the
-/// matching songs as a track table. The field edits `LibraryManager.globalSearchText`.
+/// field, then artists, albums and songs as sections whose "Title ›" header opens
+/// every match of that kind. The field edits `LibraryManager.globalSearchText`.
 struct SearchPage: View {
     @EnvironmentObject var libraryManager: LibraryManager
     @EnvironmentObject var playlistManager: PlaylistManager
@@ -14,28 +14,36 @@ struct SearchPage: View {
     @State private var selectedTrackID: String?
     @State private var trackTableSortOrder: [KeyPathComparator<Track>] = []
     @State private var isSearchPresented = false
+    /// The section whose header was clicked: shown alone with every match.
+    @State private var expanded: Section?
 
-    /// Results are capped per shelf; the songs table holds everything else.
-    private static let shelfLimit = 20
-    private static let margin: CGFloat = 24
+    enum Section { case artists, albums, songs }
+
+    /// The Music app's measures: 34 pt page margin, artist circles 151.5 pt,
+    /// album tiles 180 pt, song tiles 380 × 56 pt.
+    private static let margin: CGFloat = 34
+    private static let artistSize: CGFloat = 151.5
+    private static let albumSize: CGFloat = 180
+    private static let songWidth: CGFloat = 380
+    /// Sections show a shelf's worth; the header opens the rest.
+    private static let previewLimit = 20
+    private static let songPreviewLimit = 8
 
     private var query: String {
         libraryManager.globalSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// FTS5 needs at least two characters (LibrarySearch); the shelves follow it.
+    /// FTS5 needs at least two characters (LibrarySearch); the sections follow it.
     private var isSearching: Bool { query.count >= 2 }
 
     private var artists: [ArtistEntity] {
         guard isSearching else { return [] }
-        return Array(libraryManager.artistEntities.filter { $0.name.localizedCaseInsensitiveContains(query) }
-            .prefix(Self.shelfLimit))
+        return libraryManager.artistEntities.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
 
     private var albums: [AlbumEntity] {
         guard isSearching else { return [] }
-        return Array(libraryManager.albumEntities.filter { $0.name.localizedCaseInsensitiveContains(query) }
-            .prefix(Self.shelfLimit))
+        return libraryManager.albumEntities.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
 
     private var tracks: [Track] {
@@ -47,55 +55,63 @@ struct SearchPage: View {
         let albums = albums
         let tracks = tracks
 
-        VStack(alignment: .leading, spacing: 20) {
-            if !artists.isEmpty {
-                EntityShelf(title: LibraryFilterType.artists.pluralDisplayName, horizontalInset: Self.margin) {
-                    ForEach(artists) { artist in
-                        EntityTile(entity: artist, subtitle: String(localized: "\(artist.trackCount) songs"), size: 120) {
-                            onOpen(artist)
-                        }
-                    }
-                }
-            }
-
-            if !albums.isEmpty {
-                EntityShelf(title: LibraryFilterType.albums.pluralDisplayName, horizontalInset: Self.margin) {
-                    ForEach(albums) { album in
-                        EntityTile(entity: album, subtitle: album.artistName, size: 120) {
-                            onOpen(album)
-                        }
-                    }
-                }
-            }
-
-            if !tracks.isEmpty {
+        Group {
+            switch expanded {
+            case .artists?:
+                ScrollView { tileGrid(artists, size: Self.artistSize, header: header(.artists)) }
+            case .albums?:
+                ScrollView { tileGrid(albums, size: Self.albumSize, header: header(.albums)) }
+            case .songs?:
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Songs")
-                        .font(.title2.bold())
-                        .padding(.horizontal, Self.margin)
-                    TrackView(
-                        tracks: tracks,
-                        selectedTrackID: $selectedTrackID,
-                        playlistID: nil,
-                        entityID: nil,
-                        sortOrder: $trackTableSortOrder,
-                        onPlayTrack: { track in
-                            playlistManager.playTrack(track, fromTracks: tracks)
-                            playlistManager.currentQueueSource = .library
-                        },
-                        contextMenuItems: { track, _ in
-                            TrackContextMenu.createMenuItems(
-                                for: track,
-                                playlistManager: playlistManager,
-                                currentContext: .library
-                            )
+                    header(.songs).padding(.horizontal, Self.margin)
+                    songTable(tracks)
+                }
+                .padding(.top, 16)
+            case nil:
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 36) {
+                        if !artists.isEmpty {
+                            shelf(header(.artists)) {
+                                ForEach(artists.prefix(Self.previewLimit)) { artist in
+                                    EntityTile(entity: artist, subtitle: nil, size: Self.artistSize) { onOpen(artist) }
+                                }
+                            }
                         }
-                    )
+                        if !albums.isEmpty {
+                            shelf(header(.albums)) {
+                                ForEach(albums.prefix(Self.previewLimit)) { album in
+                                    EntityTile(entity: album, subtitle: album.artistName, size: Self.albumSize) { onOpen(album) }
+                                }
+                            }
+                        }
+                        if !tracks.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                header(.songs)
+                                LazyVGrid(
+                                    columns: [GridItem(
+                                        .adaptive(minimum: Self.songWidth, maximum: Self.songWidth),
+                                        spacing: 24,
+                                        alignment: .leading
+                                    )],
+                                    alignment: .leading,
+                                    spacing: 8
+                                ) {
+                                    ForEach(tracks.prefix(Self.songPreviewLimit)) { track in
+                                        SearchSongTile(track: track) { play(track, in: tracks) }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, Self.margin)
+                        }
+                    }
+                    .padding(.top, 16)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
-        .padding(.top, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onChange(of: query) { _, _ in expanded = nil }
         .searchable(
             text: $libraryManager.globalSearchText,
             isPresented: $isSearchPresented,
@@ -128,6 +144,148 @@ struct SearchPage: View {
             } else if artists.isEmpty && albums.isEmpty && tracks.isEmpty {
                 ContentUnavailableView.search(text: query)
             }
+        }
+    }
+
+    // MARK: - Sections
+
+    private func title(of section: Section) -> String {
+        switch section {
+        case .artists: LibraryFilterType.artists.pluralDisplayName
+        case .albums: LibraryFilterType.albums.pluralDisplayName
+        case .songs: String(localized: "Songs")
+        }
+    }
+
+    /// "Artists ›": opens every match of the section; clicked again, goes back.
+    private func header(_ section: Section) -> some View {
+        Button {
+            expanded = expanded == section ? nil : section
+        } label: {
+            HStack(spacing: 4) {
+                Text(title(of: section))
+                    .font(.title2.bold())
+                Image(systemName: expanded == section ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// A header and one row of tiles that scrolls out at the window's edge.
+    private func shelf<Header: View, Content: View>(
+        _ header: Header,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header.padding(.horizontal, Self.margin)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 20) {
+                    content()
+                }
+            }
+            .contentMargins(.horizontal, Self.margin, for: .scrollContent)
+        }
+    }
+
+    private func tileGrid<Item: Entity, Header: View>(
+        _ items: [Item],
+        size: CGFloat,
+        header: Header
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: size, maximum: size), spacing: 20, alignment: .top)],
+                alignment: .leading,
+                spacing: 24
+            ) {
+                ForEach(items) { item in
+                    EntityTile(
+                        entity: item,
+                        subtitle: (item as? AlbumEntity)?.artistName,
+                        size: size
+                    ) { onOpen(item) }
+                }
+            }
+        }
+        .padding(.horizontal, Self.margin)
+        .padding(.vertical, 16)
+    }
+
+    private func songTable(_ tracks: [Track]) -> some View {
+        TrackView(
+            tracks: tracks,
+            selectedTrackID: $selectedTrackID,
+            playlistID: nil,
+            entityID: nil,
+            sortOrder: $trackTableSortOrder,
+            onPlayTrack: { track in play(track, in: tracks) },
+            contextMenuItems: { track, _ in
+                TrackContextMenu.createMenuItems(
+                    for: track,
+                    playlistManager: playlistManager,
+                    currentContext: .library
+                )
+            }
+        )
+    }
+
+    private func play(_ track: Track, in tracks: [Track]) {
+        playlistManager.playTrack(track, fromTracks: tracks)
+        playlistManager.currentQueueSource = .library
+    }
+}
+
+/// A song in the search results, as the Music app's: favorite star, artwork,
+/// title over artist, and "…" with the song's menu. Double-click plays it.
+private struct SearchSongTile: View {
+    let track: Track
+    let onPlay: () -> Void
+
+    @EnvironmentObject var playlistManager: PlaylistManager
+
+    private var menuItems: [ContextMenuItem] {
+        TrackContextMenu.createMenuItems(for: track, playlistManager: playlistManager, currentContext: .library)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            QueueArtwork(track: track, size: 48)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(track.title)
+                Text(track.artist)
+                    .foregroundStyle(.secondary)
+            }
+            .font(.system(size: 13))
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            Menu {
+                ForEach(menuItems, id: \.id) { ContextMenuItemView(item: $0) }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(.secondary)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+        .frame(width: 380, height: 56)
+        .overlay(alignment: .leading) {
+            if track.isFavorite {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.yellow)
+                    .offset(x: -12)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2, perform: onPlay)
+        .contextMenu {
+            ForEach(menuItems, id: \.id) { ContextMenuItemView(item: $0) }
         }
     }
 }

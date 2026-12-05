@@ -347,7 +347,7 @@ struct PlayQueueRow: View {
 
 /// A queue row's cover, from the same cache as the song lists, loaded from the
 /// library when the track arrived without one.
-private struct QueueArtwork: View {
+struct QueueArtwork: View {
     let track: Track
     let size: CGFloat
 
