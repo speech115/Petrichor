@@ -45,6 +45,9 @@ struct TrackTable: NSViewRepresentable {
         table.usesAlternatingRowBackgroundColors = false
         table.gridStyleMask = .solidHorizontalGridLineMask
         table.gridColor = .separatorColor
+        // Columns sit nearly edge to edge, as the Music app's: the gaps live
+        // inside the star and "…" columns.
+        table.intercellSpacing = NSSize(width: 3, height: table.intercellSpacing.height)
         table.allowsMultipleSelection = true
         table.allowsColumnReordering = layout == .standard
         table.columnAutoresizingStyle = .noColumnAutoresizing
@@ -512,7 +515,7 @@ private struct TrackColumn {
 
     static let all: [TrackColumn] = [
         TrackColumn(id: "trackNumber", title: "#", field: .trackNumber, minWidth: 20, width: 28, maxWidth: 44, isVisibleByDefault: false),
-        TrackColumn(id: "favorite", title: "", field: .favorite, minWidth: 23, width: 23, maxWidth: 23, isVisibleByDefault: true),
+        TrackColumn(id: "favorite", title: "", field: .favorite, minWidth: 37, width: 37, maxWidth: 37, isVisibleByDefault: true),
         TrackColumn(id: "discNumber", title: String(localized: "Disc"), field: .discNumber, minWidth: 20, isVisibleByDefault: false),
         TrackColumn(id: "title", title: String(localized: "Song"), field: .title, minWidth: 200, width: 600, isVisibleByDefault: true),
         TrackColumn(id: "artist", title: String(localized: "Artist"), field: .artist, minWidth: 100, isVisibleByDefault: false),
@@ -532,7 +535,7 @@ private struct TrackColumn {
             isVisibleByDefault: true
         ),
         // The "…" and the page's right margin after it.
-        TrackColumn(id: "more", title: "", field: nil, minWidth: 56, width: 56, maxWidth: 56, isVisibleByDefault: true),
+        TrackColumn(id: "more", title: "", field: nil, minWidth: 85, width: 85, maxWidth: 85, isVisibleByDefault: true),
     ]
 
     func makeTableColumn(sortable: Bool) -> NSTableColumn {
