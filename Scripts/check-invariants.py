@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Mechanical architectural, concurrency, and safety invariant checks for Petrichor.
+
+Replaces prose rules that used to live in AGENTS.md / CODING_STANDARDS.md with
+deterministic, fast (<0.2s) verification runnable locally, in pre-push, and in CI.
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+# The six platform seams — the ONLY files outside Views/ and Tests/ allowed to
+# branch on `#if os(...)`.
+SEAM_IF_OS_ALLOWLIST = frozenset({
+    "Core/Playback/PlaybackEngine.swift",
+    "Core/Metadata/MetadataEngine.swift",
+    "Core/Playback/PlaybackJournal.swift",
+    "Utilities/AppearanceApplier.swift",
+    "Utilities/ImageUtils.swift",
+    "Utilities/LibraryPathStore.swift",
+    "Utilities/PlatformShims.swift",
+})
+
+# Legacy `#if !os(macOS)` count in Views/ — frozen so no new iOS branches creep
+# into macOS-only Views/.
+VIEWS_NON_MACOS_LEGACY_BUDGET: dict[str, int] = {
+    "Views/Settings/LibraryTabView.swift": 2,
+}
+
+APPKIT_IMPORT_ALLOWLIST_FILES = frozenset({
+    "Application/AppDelegate.swift",
+    "Application/WindowDelegate.swift",
+    "Utilities/AppearanceApplier.swift",
+    "Utilities/ImageUtils.swift",
+    "Utilities/PlatformShims.swift",
+})
+
+UIKIT_IMPORT_ALLOWLIST_FILES = frozenset({
+    "Utilities/AppearanceApplier.swift",
+    "Utilities/ImageUtils.swift",
+    "Utilities/PlatformShims.swift",
+    # Legacy cross-compiled shims in Views/Components/ — frozen, no new files.
+    "Views/Components/ActivityAnimation.swift",
+    "Views/Components/FocusStableMaterial.swift",
+    "Views/Components/Widgets/IconOnlyDropdown.swift",
+    "Views/Components/Widgets/MarqueeText.swift",
+    "Views/Components/Widgets/SearchInputField.swift",
+    "Views/Components/Widgets/VerticalSlider.swift",
+})
+
+AVFOUNDATION_CALLBACK_FILES = (
+    "iOS/AVQueuePlayerBackend.swift",
+    "iOS/AudioSessionController.swift",
+)
+
+FORBIDDEN_SWIFTLINT_DISABLES = (
+    "force_unwrapping",
+    "force_cast",
+    "no_force_cast",
+    "force_try",
+    "no_force_try",
+)
+
+IF_OS_RE = re.compile(r"^\s*#(if|elseif)\b.*\bos\(")
+VIEWS_IOS_RE = re.compile(r"^\s*#(if|elseif)\b.*(!\s*os\(macOS\)|os\(iOS\))")
+DIRECT_DB_PATH_RE = re.compile(
+    r"(container\[\s*Columns\.path\s*\]\s*=|encode\([^)]*,\s*forKey:\s*\.path\))"
+)
+RAW_URL_PATH_RE = re.compile(r"\.(path|absoluteString)\b")
+DISPLAY_FIELD_RE = re.compile(r"\bdisplay(Artist|Album|Genre|Composer|Year)\b")
+DISALLOWED_DISABLE_RE = re.compile(
+    r"swiftlint:disable(?::(?:next|previous|this))?\b.*\b("
+    + "|".join(FORBIDDEN_SWIFTLINT_DISABLES)
+    + r")\b"
+)
+UNINSTALL_RE = re.compile(r"\bdevicectl\s+device\s+uninstall\b")
+REMOVE_EXISTING_RE = re.compile(r"--remove-existing-content\b")
+
+
+def strip_comment(line: str) -> str:
+    idx = line.find("//")
+    return line if idx == -1 else line[:idx]
+
+
+def iter_swift_files(root: pathlib.Path) -> list[pathlib.Path]:
+    excluded = {".git", ".build", "DerivedData", ".scratch", ".spm"}
+    files: list[pathlib.Path] = []
+    for path in sorted(root.rglob("*.swift")):
+        if any(part in excluded for part in path.parts):
+            continue
+        files.append(path)
+    return files
+
+
+def check_repo(root: pathlib.Path, *, check_git: bool = True) -> list[str]:
+    errors: list[str] = []
+
+    for path in iter_swift_files(root):
+        rel = path.relative_to(root).as_posix()
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        in_tests = rel.startswith("Tests/")
+        in_views = rel.startswith("Views/")
+        in_ios = rel.startswith("iOS/") or rel.startswith("PetrichorWidgets/")
+
+        # 1. Six seams only for `#if os(...)` outside Views/ and Tests/.
+        if not in_tests and not in_views and rel not in SEAM_IF_OS_ALLOWLIST:
+            for lineno, line in enumerate(lines, 1):
+                if IF_OS_RE.match(line):
+                    errors.append(
+                        f"{rel}:{lineno}: `#if os(...)` outside the 6 platform seams "
+                        f"and Views/. Route platform differences through a seam."
+                    )
+
+        # 2. No new `#if os(iOS)` / `#if !os(macOS)` inside macOS-only Views/.
+        if in_views:
+            non_mac_hits = [
+                (lineno, line.strip())
+                for lineno, line in enumerate(lines, 1)
+                if VIEWS_IOS_RE.match(line)
+            ]
+            budget = VIEWS_NON_MACOS_LEGACY_BUDGET.get(rel, 0)
+            if len(non_mac_hits) > budget:
+                lineno, text = non_mac_hits[budget]
+                errors.append(
+                    f"{rel}:{lineno}: `{text}` adds an iOS branch inside macOS-only Views/ "
+                    f"(legacy budget: {budget}). Put iOS screens in iOS/."
+                )
+
+        # 3. Platform framework import boundaries.
+        if not in_tests:
+            for lineno, line in enumerate(lines, 1):
+                stripped = line.strip()
+                if stripped == "import AppKit":
+                    if not in_views and rel not in APPKIT_IMPORT_ALLOWLIST_FILES:
+                        errors.append(
+                            f"{rel}:{lineno}: `import AppKit` outside Views/ and platform seams."
+                        )
+                elif stripped == "import UIKit":
+                    if not in_ios and rel not in UIKIT_IMPORT_ALLOWLIST_FILES:
+                        errors.append(
+                            f"{rel}:{lineno}: `import UIKit` outside iOS/ and platform seams."
+                        )
+
+        # 4. DB path writes must go through LibraryPathStore.storedPath(for:).
+        if rel.startswith(("Models/", "Managers/Database/")):
+            for lineno, line in enumerate(lines, 1):
+                code = strip_comment(line)
+                if DIRECT_DB_PATH_RE.search(code) and "LibraryPathStore.storedPath" not in code:
+                    if RAW_URL_PATH_RE.search(code):
+                        errors.append(
+                            f"{rel}:{lineno}: direct `.path`/`.absoluteString` written to DB; "
+                            f"use `LibraryPathStore.storedPath(for:)`."
+                        )
+
+        # 5. Forbidden swiftlint:disable on safety rules in production code.
+        if not in_tests:
+            for lineno, line in enumerate(lines, 1):
+                if DISALLOWED_DISABLE_RE.search(line):
+                    errors.append(
+                        f"{rel}:{lineno}: disabling force-unwrap/cast/try SwiftLint rules "
+                        f"is forbidden."
+                    )
+
+        # 6. `display*` localized sentinel fields are UI-only (not DB/Core logic).
+        if rel.startswith(("Managers/Database/", "Core/")):
+            for lineno, line in enumerate(lines, 1):
+                code = strip_comment(line)
+                if DISPLAY_FIELD_RE.search(code):
+                    errors.append(
+                        f"{rel}:{lineno}: `display*` sentinel field used in DB/Core logic; "
+                        f"use raw fields for sorting/grouping/queries."
+                    )
+
+        # 7. AVFoundation `@objc` callbacks must be `nonisolated`.
+        if rel in AVFOUNDATION_CALLBACK_FILES or rel.startswith("Core/Playback/"):
+            for lineno, line in enumerate(lines, 1):
+                code = strip_comment(line)
+                if "@objc" in code and "nonisolated" not in code:
+                    errors.append(
+                        f"{rel}:{lineno}: `@objc` playback/audio-session callback must be "
+                        f"`nonisolated` so AVFoundation threads cannot touch @MainActor state."
+                    )
+
+    # 8. Tracked scripts must never uninstall the phone app or wipe Documents.
+    script_roots = (".claude/skills", "Scripts", ".github", ".githooks")
+    for rel_dir in script_roots:
+        base = root / rel_dir
+        if not base.exists():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.suffix not in {".sh", ".py", ".yml", ".yaml", ""}:
+                continue
+            rel = path.relative_to(root).as_posix()
+            if rel == "Scripts/check-invariants.py":
+                continue
+            for lineno, line in enumerate(
+                path.read_text(encoding="utf-8", errors="ignore").splitlines(), 1
+            ):
+                stripped = line.lstrip()
+                if stripped.startswith("#"):
+                    continue
+                if UNINSTALL_RE.search(line):
+                    errors.append(
+                        f"{rel}:{lineno}: `devicectl device uninstall` wipes the iPhone music library."
+                    )
+                if REMOVE_EXISTING_RE.search(line):
+                    errors.append(
+                        f"{rel}:{lineno}: `--remove-existing-content` wipes container destination."
+                    )
+
+    # 9. Secrets & Claude Code permission guardrails.
+    gitignore = root / ".gitignore"
+    if gitignore.exists():
+        if "Configuration/Secrets.xcconfig" not in gitignore.read_text(encoding="utf-8"):
+            errors.append(".gitignore: missing `Configuration/Secrets.xcconfig`.")
+
+    settings_path = root / ".claude/settings.json"
+    if settings_path.exists():
+        settings = json.loads(settings_path.read_text(encoding="utf-8"))
+        denies = set(settings.get("permissions", {}).get("deny", []))
+        required_denies = {
+            "Read(./Configuration/Secrets.xcconfig)",
+            "Edit(./Configuration/Secrets.xcconfig)",
+            "Bash(xcrun devicectl device uninstall:*)",
+            "Bash(devicectl device uninstall:*)",
+        }
+        missing = sorted(required_denies - denies)
+        if missing:
+            errors.append(
+                f".claude/settings.json: missing required safety deny rules: {', '.join(missing)}"
+            )
+
+    if check_git:
+        tracked = subprocess.run(
+            ["git", "ls-files", "Configuration/Secrets.xcconfig"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if tracked.stdout.strip():
+            errors.append("Configuration/Secrets.xcconfig is tracked in git; remove it immediately.")
+
+    # 10. No Sparkle; CrescendoKit must stay excluded from PetrichoriOS.
+    pbxproj = root / "Petrichor.xcodeproj/project.pbxproj"
+    if pbxproj.exists():
+        pbx = pbxproj.read_text(encoding="utf-8", errors="ignore")
+        if "Sparkle" in pbx:
+            errors.append("Petrichor.xcodeproj/project.pbxproj: Sparkle reference found (ADR-0005).")
+        ios_target_match = re.search(
+            r"/\* PetrichoriOS \*/ = \{.*?frameworksBuildPhase = ([A-F0-9]+)",
+            pbx,
+            re.DOTALL,
+        )
+        if ios_target_match:
+            phase_id = ios_target_match.group(1)
+            phase_match = re.search(
+                rf"{phase_id} /\* Frameworks \*/ = \{{(.*?)\}};",
+                pbx,
+                re.DOTALL,
+            )
+            if phase_match and "CrescendoKit" in phase_match.group(1):
+                errors.append(
+                    "Petrichor.xcodeproj/project.pbxproj: CrescendoKit linked into PetrichoriOS."
+                )
+
+    return errors
+
+
+def run_self_test() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cases = {
+            "Core/BadSeam.swift": "#if os(iOS)\n#endif\n",
+            "Views/BadView.swift": "#if os(iOS)\n#endif\n",
+            "Core/BadImport.swift": "import AppKit\n",
+            "Managers/BadUIKit.swift": "import UIKit\n",
+            "Models/Core/BadModel.swift": "container[Columns.path] = url.path\n",
+            "Core/BadDisable.swift": "// swiftlint:disable:next force_unwrapping\n",
+            "Core/BadDisplay.swift": "let x = track.displayArtist\n",
+            "iOS/AVQueuePlayerBackend.swift": "@objc private func handleEnd() {}\n",
+            "Scripts/bad.sh": "xcrun devicectl device uninstall app --device X org.Petrichor.ios\n",
+            ".gitignore": "",
+            ".claude/settings.json": json.dumps({"permissions": {"deny": []}}),
+        }
+        for rel, content in cases.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content, encoding="utf-8")
+
+        errs = check_repo(root, check_git=False)
+        expected_substrings = [
+            "Core/BadSeam.swift:1:",
+            "Views/BadView.swift:1:",
+            "Core/BadImport.swift:1:",
+            "Managers/BadUIKit.swift:1:",
+            "Models/Core/BadModel.swift:1:",
+            "Core/BadDisable.swift:1:",
+            "Core/BadDisplay.swift:1:",
+            "iOS/AVQueuePlayerBackend.swift:1:",
+            "Scripts/bad.sh:1:",
+            ".gitignore:",
+            ".claude/settings.json:",
+        ]
+        missing = [s for s in expected_substrings if not any(s in e for e in errs)]
+        if missing:
+            print("SELF-TEST FAILED, missed:", missing, file=sys.stderr)
+            return 1
+        print(f"check-invariants self-test passed ({len(errs)} synthetic violations caught).")
+        return 0
+
+
+def main() -> int:
+    if "--self-test" in sys.argv:
+        return run_self_test()
+    root = pathlib.Path(__file__).resolve().parent.parent
+    errors = check_repo(root)
+    if errors:
+        for err in errors:
+            print(f"error: {err}", file=sys.stderr)
+        print(f"check-invariants: {len(errors)} violation(s) found.", file=sys.stderr)
+        return 1
+    print("check-invariants: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

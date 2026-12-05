@@ -14,8 +14,6 @@ class AppCoordinator: ObservableObject {
     let libraryManager: LibraryManager
     let playlistManager: PlaylistManager
     let playbackManager: PlaybackManager
-    #if os(macOS)
-    #endif
     /// Fifth seam: this device's listen/favorite journal for the other device.
     let playbackJournal: any PlaybackJournal
     

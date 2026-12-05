@@ -3,8 +3,12 @@
 # Paths to include
 included:
   - Application
+  - Core
+  - iOS
   - Managers
   - Models
+  - PetrichorWidgets
+  - PlaybackControls
   - Views
   - Utilities
   - PetrichorApp.swift
@@ -142,6 +146,9 @@ vertical_whitespace:
 empty_count:
   only_after_dot: true
 
+force_unwrapping:
+  severity: error
+
 type_name:
   min_length: 3
   max_length: 50
@@ -154,7 +161,7 @@ custom_rules:
     name: "Print Statement"
     regex: '^\s*print\('
     message: "Use proper logging instead of print statements"
-    severity: warning
+    severity: error
   
   no_force_cast:
     included: ".*\\.swift"
