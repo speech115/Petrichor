@@ -123,11 +123,23 @@ struct TrackLyricsContent: View {
     /// the next line's first, with wrapped lines at the font's own height.
     private static let panelLineGap: CGFloat = 36
 
+    /// Untimed lyrics in the panel read as plain text, line under line.
+    private var lineSpacing: CGFloat {
+        guard isPanelStyle else { return fontSize * 0.7 }
+        return hasTimedLyrics ? Self.panelLineGap : 0
+    }
+
+    /// Plain text starts 15 pt under the toolbar, as in the Music app.
+    private var contentInsets: EdgeInsets {
+        guard isPanelStyle else { return EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20) }
+        return EdgeInsets(top: hasTimedLyrics ? 21 : 15, leading: 21, bottom: 21, trailing: 21)
+    }
+
     // MARK: - Lyrics Content with Conditional Synced Highlight
     private var lyricsContent: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: isPanelStyle ? .leading : .center, spacing: isPanelStyle ? Self.panelLineGap : fontSize * 0.7) {
+                VStack(alignment: isPanelStyle ? .leading : .center, spacing: lineSpacing) {
                     ForEach(Array(lyricLines.enumerated()), id: \.offset) { index, line in
                         let isActive = hasTimedLyrics && currentLineIndex == index
                         let lyricText = line.text.isEmpty ? " " : line.text
@@ -142,7 +154,7 @@ struct TrackLyricsContent: View {
                         .id(index)
                     }
                 }
-                .padding(isPanelStyle ? 21 : 20)
+                .padding(contentInsets)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
@@ -182,12 +194,12 @@ struct TrackLyricsContent: View {
         .animation(.smooth(duration: 0.25), value: isActive)
     }
 
-    /// One line of the panel style. Untimed lyrics have no current line, so
-    /// they all read in `activeColor`.
+    /// One line of the panel style. Untimed lyrics have no current line: the
+    /// Music app shows them as plain secondary text at the body size.
     private func panelLine(_ text: String, line: LyricLine, isActive: Bool) -> some View {
         Text(text)
-            .font(.system(size: fontSize, weight: .bold))
-            .foregroundStyle(isActive || !hasTimedLyrics ? activeColor : inactiveColor.opacity(0.55))
+            .font(hasTimedLyrics ? .system(size: fontSize, weight: .bold) : .body)
+            .foregroundStyle(hasTimedLyrics ? (isActive ? activeColor : inactiveColor.opacity(0.55)) : Color.secondary)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())

@@ -25,12 +25,13 @@ expect() {
 }
 
 echo "changes=$CHANGES_RESULT macos=$MACOS ios=$IOS perf=$PERF"
-echo "lint=$LINT_RESULT actionlint=$ACTIONLINT_RESULT"
+echo "lint=$LINT_RESULT actionlint=$ACTIONLINT_RESULT invariants=$INVARIANTS_RESULT"
 echo "build-analyze=$BUILD_RESULT release-build=$RELEASE_RESULT ios-test=$IOS_RESULT perf=$PERF_RESULT"
 
 [ "$CHANGES_RESULT" = "success" ] || fail "Detect changes: $CHANGES_RESULT"
 [ "$LINT_RESULT" = "success" ] || fail "SwiftLint: $LINT_RESULT"
 [ "$ACTIONLINT_RESULT" = "success" ] || fail "Workflow Lint: $ACTIONLINT_RESULT"
+[ "$INVARIANTS_RESULT" = "success" ] || fail "Architectural Invariants: $INVARIANTS_RESULT"
 case "$MACOS:$IOS" in
   true:true | true:false | false:true | false:false) ;;
   *) fail "Detect changes gave no platform flags (macos='$MACOS' ios='$IOS')" ;;

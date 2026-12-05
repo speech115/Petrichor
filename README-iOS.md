@@ -22,23 +22,21 @@ xcodebuild test -scheme PetrichoriOS -destination 'platform=iOS Simulator,name=i
 xcodebuild -scheme Petrichor -destination 'platform=macOS' build
 ```
 
-Выход на реальное устройство — через скилл `.claude/skills/petrichor-device/`.
+Выход на реальное устройство — `.claude/skills/petrichor-device/scripts/deploy.sh`.
 
 ## Как музыка попадает на телефон
 
 Библиотека **переносится с мака целиком** (файл базы с переписыванием путей),
 а не сканируется заново — часть метаданных и плейлистов существует только в
-базе. Подробности и trade-off: [ADR 0003](docs/adr/0003-library-copied-from-mac.md).
-На телефоне библиотека — это `Documents` приложения; на маке пути абсолютные.
+базе. На телефоне библиотека — это `Documents` приложения; на маке пути абсолютные.
 
 ## Ограничения
 
 - Сборка на реальном устройстве — подпись бесплатным Apple ID: переустановка
   каждые 7 дней, без iCloud.
 - Воспроизведение — только MP3 (AVFoundation): FLAC на iOS не играет.
-- Избранное и счётчики прослушиваний, набранные на телефоне, теряются при
-  переносе библиотеки (ADR 0003); синк телефон→мак — в работе
-  (`PlaybackJournal`, тикет 05: `.scratch/official-port-gaps/issues/05-playback-journal.md`).
+- Избранное и прослушивания синхронизируются между устройствами через
+  `PlaybackJournal` (`Sync/playback-journal.jsonl`).
 
 ## Скриншоты
 
@@ -49,5 +47,4 @@ xcodebuild -scheme Petrichor -destination 'platform=macOS' build
 ## Происхождение
 
 Форк [kushalpandya/Petrichor](https://github.com/kushalpandya/Petrichor) (MIT).
-`main` — одиночный squash-импорт апстрима; обратный мерж не планируется
-(см. [ADR 0005](docs/adr/0005-fork-diverges-from-upstream.md)).
+`main` — одиночный squash-импорт апстрима; обратный мерж не планируется.

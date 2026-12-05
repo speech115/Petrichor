@@ -125,7 +125,10 @@ struct PlayerView: View {
     /// capsule, in place of Lyrics, Queue and AirPlay.
     @ViewBuilder private var panelButtons: some View {
         let content = HStack(spacing: 1) {
-            moreMenu
+            // Only a song has a menu: with nothing loaded the Music app shows no "…".
+            if hasCurrentTrack {
+                moreMenu
+            }
 
             if showingVolume {
                 volumePill
@@ -235,7 +238,6 @@ struct PlayerView: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
-                .opacity(hasCurrentTrack ? 1 : Self.disabledOpacity)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
@@ -243,7 +245,6 @@ struct PlayerView: View {
         .buttonStyle(.borderless)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(!hasCurrentTrack)
         .help("More")
         .accessibilityLabel(String(localized: "More"))
     }
