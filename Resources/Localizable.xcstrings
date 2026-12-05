@@ -12141,6 +12141,17 @@
         }
       }
     },
+    "Find in Albums" : {
+      "comment" : "Albums grid: placeholder of the find field.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Искать в альбомах"
+          }
+        }
+      }
+    },
     "Year" : {
       "localizations" : {
         "ru" : {
