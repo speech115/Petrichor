@@ -68,9 +68,8 @@ FORBIDDEN_SWIFTLINT_DISABLES = (
 
 IF_OS_RE = re.compile(r"^\s*#(if|elseif)\b.*\bos\(")
 VIEWS_IOS_RE = re.compile(r"^\s*#(if|elseif)\b.*(!\s*os\(macOS\)|os\(iOS\))")
-DIRECT_DB_PATH_RE = re.compile(
-    r"(container\[\s*Columns\.path\s*\]\s*=|encode\([^)]*,\s*forKey:\s*\.path\))"
-)
+CONTAINER_PATH_ASSIGN_RE = re.compile(r"container\[\s*Columns\.path\s*\]\s*=\s*(.+)")
+ENCODE_PATH_CALL_RE = re.compile(r"encode\(\s*([^,)]+),\s*forKey:\s*\.path\s*\)")
 RAW_URL_PATH_RE = re.compile(r"\.(path|absoluteString)\b")
 DISPLAY_FIELD_RE = re.compile(r"\bdisplay(Artist|Album|Genre|Composer|Year)\b")
 DISALLOWED_DISABLE_RE = re.compile(
@@ -153,12 +152,20 @@ def check_repo(root: pathlib.Path, *, check_git: bool = True) -> list[str]:
         if rel.startswith(("Models/", "Managers/Database/")):
             for lineno, line in enumerate(lines, 1):
                 code = strip_comment(line)
-                if DIRECT_DB_PATH_RE.search(code) and "LibraryPathStore.storedPath" not in code:
-                    if RAW_URL_PATH_RE.search(code):
-                        errors.append(
-                            f"{rel}:{lineno}: direct `.path`/`.absoluteString` written to DB; "
-                            f"use `LibraryPathStore.storedPath(for:)`."
-                        )
+                assigned_value = None
+                if m := CONTAINER_PATH_ASSIGN_RE.search(code):
+                    assigned_value = m.group(1)
+                elif m := ENCODE_PATH_CALL_RE.search(code):
+                    assigned_value = m.group(1)
+                if (
+                    assigned_value is not None
+                    and "LibraryPathStore.storedPath" not in assigned_value
+                    and RAW_URL_PATH_RE.search(assigned_value)
+                ):
+                    errors.append(
+                        f"{rel}:{lineno}: direct `.path`/`.absoluteString` written to DB; "
+                        f"use `LibraryPathStore.storedPath(for:)`."
+                    )
 
         # 5. Forbidden swiftlint:disable on safety rules in production code.
         if not in_tests:
@@ -259,28 +266,49 @@ def check_repo(root: pathlib.Path, *, check_git: bool = True) -> list[str]:
         if tracked.stdout.strip():
             errors.append("Configuration/Secrets.xcconfig is tracked in git; remove it immediately.")
 
-    # 10. No Sparkle; CrescendoKit must stay excluded from PetrichoriOS.
+    # 10. No Sparkle; Crescendo must stay excluded from PetrichoriOS.
     pbxproj = root / "Petrichor.xcodeproj/project.pbxproj"
     if pbxproj.exists():
         pbx = pbxproj.read_text(encoding="utf-8", errors="ignore")
         if "Sparkle" in pbx:
-            errors.append("Petrichor.xcodeproj/project.pbxproj: Sparkle reference found (ADR-0005).")
+            errors.append("Petrichor.xcodeproj/project.pbxproj: Sparkle reference found.")
         ios_target_match = re.search(
-            r"/\* PetrichoriOS \*/ = \{.*?frameworksBuildPhase = ([A-F0-9]+)",
+            r"/\* PetrichoriOS \*/ = \{(.*?)\n\t\t\};",
             pbx,
             re.DOTALL,
         )
         if ios_target_match:
-            phase_id = ios_target_match.group(1)
-            phase_match = re.search(
-                rf"{phase_id} /\* Frameworks \*/ = \{{(.*?)\}};",
-                pbx,
+            ios_target_body = ios_target_match.group(1)
+            pkg_match = re.search(
+                r"packageProductDependencies = \((.*?)\);",
+                ios_target_body,
                 re.DOTALL,
             )
-            if phase_match and "CrescendoKit" in phase_match.group(1):
+            if pkg_match and "Crescendo" in pkg_match.group(1):
                 errors.append(
-                    "Petrichor.xcodeproj/project.pbxproj: CrescendoKit linked into PetrichoriOS."
+                    "Petrichor.xcodeproj/project.pbxproj: Crescendo package product linked into PetrichoriOS."
                 )
+            phases_match = re.search(
+                r"buildPhases = \((.*?)\);",
+                ios_target_body,
+                re.DOTALL,
+            )
+            if phases_match:
+                fw_phase_match = re.search(
+                    r"([A-F0-9]+)\s+/\*\s*Frameworks\s*\*/",
+                    phases_match.group(1),
+                )
+                if fw_phase_match:
+                    phase_id = fw_phase_match.group(1)
+                    phase_match = re.search(
+                        rf"{phase_id} /\* Frameworks \*/ = \{{(.*?)\n\t\t\}};",
+                        pbx,
+                        re.DOTALL,
+                    )
+                    if phase_match and "Crescendo" in phase_match.group(1):
+                        errors.append(
+                            "Petrichor.xcodeproj/project.pbxproj: Crescendo framework linked into PetrichoriOS."
+                        )
 
     return errors
 
@@ -294,6 +322,7 @@ def run_self_test() -> int:
             "Core/BadImport.swift": "import AppKit\n",
             "Managers/BadUIKit.swift": "import UIKit\n",
             "Models/Core/BadModel.swift": "container[Columns.path] = url.path\n",
+            "Models/Core/GoodModel.swift": "container[Columns.path] = storedPath\n",
             "Core/BadDisable.swift": "// swiftlint:disable:next force_unwrapping\n",
             "Core/BadDisplay.swift": "let x = track.displayArtist\n",
             "iOS/AVQueuePlayerBackend.swift": "@objc private func handleEnd() {}\n",
@@ -301,6 +330,23 @@ def run_self_test() -> int:
             "Scripts/bad.sh": "xcrun devicectl device uninstall app --device X org.Petrichor.ios\n",
             ".gitignore": "",
             ".claude/settings.json": json.dumps({"permissions": {"deny": []}}),
+            "Petrichor.xcodeproj/project.pbxproj": (
+                "\t\t55A000000000000000000023 /* Frameworks */ = {\n"
+                "\t\t\tisa = PBXFrameworksBuildPhase;\n"
+                "\t\t\tfiles = (\n"
+                "\t\t\t\t55A000000000000000000099 /* Crescendo in Frameworks */,\n"
+                "\t\t\t);\n"
+                "\t\t};\n"
+                "\t\t55A000000000000000000020 /* PetrichoriOS */ = {\n"
+                "\t\t\tisa = PBXNativeTarget;\n"
+                "\t\t\tbuildPhases = (\n"
+                "\t\t\t\t55A000000000000000000023 /* Frameworks */,\n"
+                "\t\t\t);\n"
+                "\t\t\tpackageProductDependencies = (\n"
+                "\t\t\t\t552CE3E42FE3263900A5C93D /* Crescendo */,\n"
+                "\t\t\t);\n"
+                "\t\t};\n"
+            ),
         }
         for rel, content in cases.items():
             p = root / rel
@@ -321,10 +367,17 @@ def run_self_test() -> int:
             "Scripts/bad.sh:1:",
             ".gitignore:",
             ".claude/settings.json:",
+            "Crescendo package product linked into PetrichoriOS.",
+            "Crescendo framework linked into PetrichoriOS.",
         ]
         missing = [s for s in expected_substrings if not any(s in e for e in errs)]
-        if missing:
-            print("SELF-TEST FAILED, missed:", missing, file=sys.stderr)
+        false_positives = [e for e in errs if "GoodModel.swift" in e]
+        if missing or false_positives:
+            print(
+                "SELF-TEST FAILED",
+                {"missing": missing, "false_positives": false_positives},
+                file=sys.stderr,
+            )
             return 1
         print(f"check-invariants self-test passed ({len(errs)} synthetic violations caught).")
         return 0
