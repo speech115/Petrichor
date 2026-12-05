@@ -432,12 +432,12 @@ final class NowPlayingBarsView: NSView {
     private static let minHeight: CGFloat = 4
     /// Each bar's heights (as fractions of the box) and loop length, so the
     /// four never move in step.
-    /// About 0.4 s per height, as calm as the Music app's bars.
+    /// About 0.65 s per height, as calm as the Music app's bars.
     private static let rhythms: [(heights: [CGFloat], duration: CFTimeInterval)] = [
-        ([0.40, 0.85, 0.55, 1.00, 0.35, 0.70, 0.45, 0.90], 2.9),
-        ([0.75, 0.45, 1.00, 0.60, 0.90, 0.40, 0.80, 0.55], 3.4),
-        ([0.95, 0.60, 0.80, 0.40, 1.00, 0.70, 0.50, 0.85], 2.6),
-        ([0.55, 1.00, 0.45, 0.80, 0.60, 0.95, 0.35, 0.70], 3.1)
+        ([0.40, 0.85, 0.55, 1.00, 0.35, 0.70, 0.45, 0.90], 4.9),
+        ([0.75, 0.45, 1.00, 0.60, 0.90, 0.40, 0.80, 0.55], 5.8),
+        ([0.95, 0.60, 0.80, 0.40, 1.00, 0.70, 0.50, 0.85], 4.4),
+        ([0.55, 1.00, 0.45, 0.80, 0.60, 0.95, 0.35, 0.70], 5.3)
     ]
 
     private let bars: [CALayer]

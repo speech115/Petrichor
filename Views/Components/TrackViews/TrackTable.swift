@@ -845,12 +845,12 @@ private final class TrackTitleCellView: NSTableCellView {
         let showsButton = isCurrent || isSelected
         artwork.isHidden = !expanded
         playButton.isHidden = !showsButton
-        // The playing row shows the bars; the button over them still pauses.
-        let showsEqualizer = expanded && isCurrent && isPlaying
+        // The playing row shows the bars over a dimmed cover; selected, it
+        // shows the pause glyph instead, as the Music app does.
+        let showsEqualizer = expanded && isCurrent && isPlaying && !isSelected
         equalizer.isHidden = !showsEqualizer
         equalizer.isAnimating = showsEqualizer
-        // The Music app leaves the playing row's cover undimmed under its bars.
-        dimmer.isHidden = !(expanded && showsButton) || showsEqualizer
+        dimmer.isHidden = !(expanded && showsButton)
         let symbol = isCurrent && isPlaying ? Icons.pauseFill : Icons.playFill
         playButton.image = showsEqualizer ? nil : .symbol(symbol, size: expanded ? 20 : 14)
         playButton.contentTintColor = expanded ? .white : .labelColor
