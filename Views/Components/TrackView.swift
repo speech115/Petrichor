@@ -15,7 +15,6 @@ struct TrackView: View {
     var pageHeader: AnyView?
     /// Text under the last row that scrolls with the page, as an album's release notes.
     var pageFooter: AnyView?
-    var topSafeArea: CGFloat = 0
 
     @AppStorage("trackTableRowSize")
     private var tableRowSize: TableRowSize = .expanded
@@ -32,8 +31,7 @@ struct TrackView: View {
             sortOrder: $sortOrder,
             tableRowSize: $tableRowSize,
             pageHeader: pageHeader,
-            pageFooter: pageFooter,
-            topSafeArea: topSafeArea
+            pageFooter: pageFooter
         )
     }
 }

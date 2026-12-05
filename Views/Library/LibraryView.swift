@@ -113,7 +113,7 @@ struct LibraryView: View {
     }
 
     private var tracksListView: some View {
-        GeometryReader { geometry in
+        Group {
             let tracks = visibleTracks
             if !tracks.isEmpty {
                 TrackView(
@@ -133,8 +133,7 @@ struct LibraryView: View {
                             currentContext: .library
                         )
                     },
-                    pageHeader: AnyView(libraryPageHeader),
-                    topSafeArea: geometry.safeAreaInsets.top
+                    pageHeader: AnyView(libraryPageHeader)
                 )
                 .ignoresSafeArea(.container, edges: .top)
             } else if isAwaitingArtist {
@@ -150,6 +149,7 @@ struct LibraryView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .toolbar {
             // The list's title, as the Music app's "Artists" over its column.
             ToolbarItem(placement: .navigation) {

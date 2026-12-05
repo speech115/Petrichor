@@ -21,7 +21,7 @@ struct DiscoverView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
+        Group {
             let filtered = visibleTracks
             if !filtered.isEmpty {
                 TrackView(
@@ -41,8 +41,7 @@ struct DiscoverView: View {
                             currentContext: .library
                         )
                     },
-                    pageHeader: AnyView(discoverHeader),
-                    topSafeArea: geometry.safeAreaInsets.top
+                    pageHeader: AnyView(discoverHeader)
                 )
                 .id(libraryManager.discoverLastUpdated)
                 .ignoresSafeArea(.container, edges: .top)
@@ -63,6 +62,7 @@ struct DiscoverView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .if(isActive) { view in
             view.toolbar { discoverToolbar }
         }

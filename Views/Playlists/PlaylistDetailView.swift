@@ -31,8 +31,8 @@ struct PlaylistDetailView: View {
 
     var body: some View {
         if let playlist = playlist {
-            GeometryReader { geometry in
-                if let list = trackList(of: playlist, topSafeArea: geometry.safeAreaInsets.top) {
+            Group {
+                if let list = trackList(of: playlist) {
                     // The whole page scrolls with the songs, as in the Music
                     // app: the list runs up under the toolbar, and the header
                     // rides inside it (see `TrackTableContainer`).
@@ -44,6 +44,7 @@ struct PlaylistDetailView: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .toolbar { playlistToolbar }
             .task(id: playlistArtworkTaskID) {
                 let fresh = await playlist.warmArtworkCacheIfNeeded()
@@ -259,7 +260,7 @@ struct PlaylistDetailView: View {
 
     /// The songs with the page header scrolling above them, or nil when there
     /// are none to show (empty playlist, nothing found).
-    private func trackList(of playlist: Playlist, topSafeArea: CGFloat) -> TrackView? {
+    private func trackList(of playlist: Playlist) -> TrackView? {
         let tracks = visibleTracks(of: playlist)
         guard !tracks.isEmpty else { return nil }
         return TrackView(
@@ -281,8 +282,7 @@ struct PlaylistDetailView: View {
                     currentContext: .playlist(playlist)
                 )
             },
-            pageHeader: AnyView(playlistHeader),
-            topSafeArea: topSafeArea
+            pageHeader: AnyView(playlistHeader)
         )
     }
 
