@@ -6,7 +6,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Исполнители, альбомы, песни"
+            "value" : "Артисты, альбомы, песни"
           }
         }
       }
@@ -39,7 +39,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Искать в альбоме"
+            "value" : "Искать в альбоме"
           }
         }
       }
@@ -50,7 +50,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Искать у исполнителя"
+            "value" : "Искать у артиста"
           }
         }
       }
@@ -72,7 +72,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Искать в медиатеке"
+            "value" : "Поиск в медиатеке"
           }
         }
       }
@@ -83,7 +83,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Найти в плейлисте"
+            "value" : "Найти в плейлисте"
           }
         },
         "zh-Hans" : {
@@ -120,7 +120,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На очереди"
+            "value" : "На очереди"
           }
         },
         "zh-Hans" : {
@@ -1365,7 +1365,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Добавить папки в медиатеку"
+            "value" : "Импортировать…"
           }
         }
       }
@@ -1484,7 +1484,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "В избранное"
+            "value" : "Добавить в Избранное"
           }
         },
         "zh-Hans" : {
@@ -1673,7 +1673,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Исполнитель альбома"
+            "value" : "Артист альбома"
           }
         },
         "zh-Hans" : {
@@ -1689,7 +1689,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Исполнители альбомов"
+            "value" : "Артисты альбомов"
           }
         },
         "zh-Hans" : {
@@ -1773,7 +1773,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Все исполнители альбомов"
+            "value" : "Все артисты альбомов"
           }
         },
         "zh-Hans" : {
@@ -1809,7 +1809,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Все исполнители"
+            "value" : "Все артисты"
           }
         },
         "zh-Hans" : {
@@ -2133,7 +2133,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Исполнитель"
+            "value" : "Артист"
           }
         },
         "zh-Hans" : {
@@ -2149,7 +2149,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Исполнители"
+            "value" : "Артисты"
           }
         },
         "zh-Hans" : {
@@ -2173,7 +2173,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сведения об исполнителях обновлены"
+            "value" : "Сведения об артистах обновлены"
           }
         }
       }
@@ -2243,7 +2243,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Загружать фото и биографии исполнителей из интернета"
+            "value" : "Загружать фото и биографии артистов из интернета"
           }
         }
       }
@@ -2516,7 +2516,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Выбрать фото исполнителя"
+            "value" : "Выбрать фото артиста"
           }
         }
       }
@@ -3371,7 +3371,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Выключить перемешивание"
+            "value" : "перемешивание"
           }
         }
       }
@@ -3769,7 +3769,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Включить перемешивание"
+            "value" : "не перемешивать"
           }
         }
       }
@@ -4411,7 +4411,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не удалось обновить сведения об исполнителях"
+            "value" : "Не удалось обновить сведения об артистах"
           }
         }
       }
@@ -4499,7 +4499,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Загружать фото и биографию исполнителя"
+            "value" : "Загружать фото и биографию артиста"
           }
         }
       }
@@ -4597,7 +4597,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Поиск исполнителей альбомов…"
+            "value" : "Искать в разделе «Артисты альбомов»"
           }
         },
         "zh-Hans" : {
@@ -4631,7 +4631,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Поиск исполнителей…"
+            "value" : "Искать в разделе «Артисты»"
           }
         },
         "zh-Hans" : {
@@ -5081,7 +5081,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Скрыть текст"
+            "value" : "Текст"
           }
         }
       }
@@ -5099,7 +5099,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Скрыть очередь"
+            "value" : "на очереди"
           }
         }
       }
@@ -5203,7 +5203,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Режим погружения"
+            "value" : "Исполняется"
           }
         }
       }
@@ -6035,7 +6035,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Загрузка текста песни"
+            "value" : "Загрузка…"
           }
         },
         "zh-Hans" : {
@@ -6483,7 +6483,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Новый"
+            "value" : "Создать"
           }
         }
       }
@@ -6549,7 +6549,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Следующая песня"
+            "value" : "Далее"
           }
         },
         "zh-Hans" : {
@@ -6567,7 +6567,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Следующий трек"
+            "value" : "Следующая дорожка"
           }
         },
         "zh-Hans" : {
@@ -6601,7 +6601,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "В медиатеке нет исполнителей альбомов"
+            "value" : "В медиатеке нет артистов альбомов"
           }
         },
         "zh-Hans" : {
@@ -6633,7 +6633,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "В медиатеке нет исполнителей"
+            "value" : "В медиатеке нет артистов"
           }
         },
         "zh-Hans" : {
@@ -6787,7 +6787,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Текст не найден"
+            "value" : "Текст недоступен"
           }
         },
         "zh-Hans" : {
@@ -7617,7 +7617,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Руководство Petrichor"
+            "value" : "Справка Petrichor"
           }
         }
       }
@@ -7705,7 +7705,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Слушать исполнителя альбома"
+            "value" : "Слушать артиста альбома"
           }
         }
       }
@@ -7741,7 +7741,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Слушать исполнителя"
+            "value" : "Слушать артиста"
           }
         }
       }
@@ -7972,7 +7972,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Воспроизведение"
+            "value" : "Управление"
           }
         }
       }
@@ -8205,7 +8205,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Включает песни исполнителя альбома в Petrichor."
+            "value" : "Включает песни артиста альбома в Petrichor."
           }
         }
       }
@@ -8223,7 +8223,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Включает песни исполнителя в Petrichor."
+            "value" : "Включает песни артиста в Petrichor."
           }
         }
       }
@@ -8339,7 +8339,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Предыдущая песня"
+            "value" : "Назад"
           }
         },
         "zh-Hans" : {
@@ -8363,7 +8363,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Предыдущая песня"
+            "value" : "Предыдущая дорожка"
           }
         }
       }
@@ -8463,7 +8463,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Очередь пуста"
+            "value" : "В очереди ничего нет."
           }
         },
         "zh-Hans" : {
@@ -8977,7 +8977,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Убрать из избранного"
+            "value" : "Отменить добавление в Избранное"
           }
         },
         "zh-Hans" : {
@@ -9797,7 +9797,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Имя исполнителя или ссылка на изображение"
+            "value" : "Имя артиста или ссылка на изображение"
           }
         }
       }
@@ -10352,7 +10352,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Показать текст"
+            "value" : "Текст"
           }
         }
       }
@@ -10388,7 +10388,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Показать очередь"
+            "value" : "на очереди"
           }
         }
       }
@@ -10618,7 +10618,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сортировка и вид"
+            "value" : "Параметры сортировки"
           }
         }
       }
@@ -11517,7 +11517,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Неизвестный исполнитель альбома"
+            "value" : "Неизвестный артист альбома"
           }
         },
         "zh-Hans" : {
@@ -11535,7 +11535,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Неизвестный исполнитель"
+            "value" : "Неизвестный артист"
           }
         },
         "zh-Hans" : {
@@ -11683,7 +11683,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Обновление исполнителей альбомов…"
+            "value" : "Обновление артистов альбомов…"
           }
         }
       }
@@ -11701,7 +11701,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Обновление исполнителей…"
+            "value" : "Обновление артистов…"
           }
         }
       }
@@ -11933,7 +11933,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Тише"
+            "value" : "Уменьшить громкость"
           }
         }
       }
@@ -11951,7 +11951,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Громче"
+            "value" : "Увеличить громкость"
           }
         }
       }
@@ -12459,7 +12459,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не удалось загрузить текст"
+            "value" : "Не удается показать текст"
           }
         }
       }
@@ -12525,7 +12525,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Загружать фото и биографии исполнителей"
+            "value" : "Загружать фото и биографии артистов"
           }
         }
       }
@@ -12558,7 +12558,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Найдите песню, исполнителя или альбом."
+            "value" : "Найдите песню, артиста или альбом."
           }
         }
       }
@@ -12657,7 +12657,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ещё"
+            "value" : "Еще"
           }
         }
       }
@@ -12811,7 +12811,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Текст этой песни не найден."
+            "value" : "Текст этой песни недоступен."
           }
         }
       }
@@ -12954,7 +12954,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Поиск плейлистов"
+            "value" : "Искать во всех плейлистах"
           }
         }
       }
@@ -12976,7 +12976,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Открыть исполнителя"
+            "value" : "Открыть артиста"
           }
         }
       }
@@ -13531,6 +13531,106 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Играет"
+          }
+        }
+      }
+    },
+    "Export Playlist…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Экспортировать плейлист…"
+          }
+        }
+      }
+    },
+    "Find" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Найти"
+          }
+        }
+      }
+    },
+    "Import Playlist…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Импортировать плейлист…"
+          }
+        }
+      }
+    },
+    "Pause Playback" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приостановить"
+          }
+        }
+      }
+    },
+    "Settings…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройки…"
+          }
+        }
+      }
+    },
+    "Show Now Playing" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать раздел «Исполняется»"
+          }
+        }
+      }
+    },
+    "Shuffle Mode" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перемешивание"
+          }
+        }
+      }
+    },
+    "do not repeat" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "не повторять"
+          }
+        }
+      }
+    },
+    "repeat all" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "повторять все"
+          }
+        }
+      }
+    },
+    "repeat one" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "повторять одну"
           }
         }
       }

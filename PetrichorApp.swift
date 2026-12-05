@@ -140,7 +140,7 @@ extension PetrichorApp {
                 object: nil
             )
         } label: {
-            Label("Settings", systemImage: Icons.settings)
+            Label("Settings…", systemImage: Icons.settings)
         }
         .keyboardShortcut(",", modifiers: .command)
     }
@@ -256,7 +256,7 @@ extension PetrichorApp {
         Button {
             NotificationCenter.default.post(name: .importPlaylists, object: nil)
         } label: {
-            Label("Import Playlists", systemImage: "square.and.arrow.down")
+            Label("Import Playlist…", systemImage: "square.and.arrow.down")
         }
     }
 
@@ -264,7 +264,7 @@ extension PetrichorApp {
         Button {
             NotificationCenter.default.post(name: .exportPlaylists, object: nil)
         } label: {
-            Label("Export Playlists", systemImage: "square.and.arrow.up")
+            Label("Export Playlist…", systemImage: "square.and.arrow.up")
         }
     }
 
@@ -297,8 +297,10 @@ extension PetrichorApp {
                 appCoordinator?.playbackManager.togglePlayPause()
             }
         } label: {
+            // The Music app names the action the item will take.
             Label(
-                "Play/Pause",
+                appCoordinator?.playbackManager.isPlaying == true
+                    ? String(localized: "Pause Playback") : String(localized: "Play"),
                 systemImage: Icons.playPauseFill
             )
         }
@@ -333,7 +335,7 @@ extension PetrichorApp {
                 menuUpdateTrigger = UUID()
             }
         )) {
-            Label("Shuffle", systemImage: Icons.shuffleFill)
+            Label("Shuffle Mode", systemImage: Icons.shuffleFill)
         }
         .keyboardShortcut("s", modifiers: .command)
         .id(menuUpdateTrigger)
@@ -366,7 +368,7 @@ extension PetrichorApp {
             appCoordinator?.playlistManager.playNextTrack()
         } label: {
             Label(
-                "Next",
+                "Next Track",
                 systemImage: Icons.nextFill
             )
         }
@@ -379,7 +381,7 @@ extension PetrichorApp {
             appCoordinator?.playlistManager.playPreviousTrack()
         } label: {
             Label(
-                "Previous",
+                "Previous Track",
                 systemImage: Icons.previousFIll
             )
         }
@@ -521,7 +523,7 @@ extension PetrichorApp {
             NotificationCenter.default.post(name: .focusSearchField, object: nil)
         } label: {
             Label(
-                "Search Library",
+                "Find",
                 systemImage: Icons.magnifyingGlass
             )
         }
