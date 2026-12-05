@@ -20,6 +20,8 @@ struct EntityDetailView: View {
     @State private var artworkData: Data?
     @State private var artworkDeleted = false
     @State private var artistBio: String?
+    /// The album's release date and copyright, from its first song's full tags.
+    @State private var albumRelease: (date: String?, copyright: String?)?
 
     init(entity: any Entity, onBack: (() -> Void)? = nil) {
         self.entity = entity
@@ -136,6 +138,7 @@ struct EntityDetailView: View {
                 )
             },
             pageHeader: AnyView(entityHeader),
+            pageFooter: entity is AlbumEntity ? AnyView(albumFooter) : nil,
             topSafeArea: topSafeArea
         )
     }
@@ -325,31 +328,72 @@ struct EntityDetailView: View {
                     }
             }
 
-            trackStats {
-                if let genre = albumGenre {
-                    statText(genre)
-                    statDot
-                }
-                if let year = albumEntity?.year, !year.isEmpty {
-                    statText(year)
-                    statDot
-                }
-            } trailing: {
-                if isAlbumFullyLossless {
-                    statDot
-                    HStack(spacing: 4) {
-                        Image(Icons.customLossless)
-                            .renderingMode(.template)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 15, height: 15)
-                        Text("Lossless")
-                    }
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
+            // Genre · year · Lossless, as the Music app; the song count and
+            // length are in the footer under the list.
+            HStack(spacing: 4) {
+                ForEach(Array(albumFacts.enumerated()), id: \.offset) { index, fact in
+                    if index > 0 { Text(verbatim: "·") }
+                    fact
                 }
             }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
         }
+    }
+
+    private var albumFacts: [AnyView] {
+        var facts: [AnyView] = []
+        if let genre = albumGenre { facts.append(AnyView(Text(genre))) }
+        if let year = (entity as? AlbumEntity)?.year, !year.isEmpty { facts.append(AnyView(Text(year))) }
+        if isAlbumFullyLossless {
+            facts.append(AnyView(HStack(spacing: 2) {
+                Image(Icons.customLossless)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 13, height: 13)
+                Text("Lossless")
+            }))
+        }
+        return facts
+    }
+
+    /// Release date, song count and length, copyright: under the list, as the Music app.
+    private var albumFooter: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let date = albumRelease?.date {
+                Text(date)
+            }
+            Text(String(localized: "Songs: \(tracks.count), \(HelperUtils.formattedDurationSummary(totalTrackDuration))"))
+            if let copyright = albumRelease?.copyright {
+                Text(copyright)
+            }
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, DetailPageStyle.coverHeaderInsets.leading + 12)
+        .padding(.top, 38)
+        .padding(.bottom, 16)
+        .task(id: entity.id) { await loadAlbumRelease() }
+    }
+
+    private func loadAlbumRelease() async {
+        albumRelease = nil
+        guard let first = tracks.first,
+              let full = try? await libraryManager.fullTrack(for: first) else { return }
+        let copyright = full.extendedMetadata?.copyright.flatMap { $0.isEmpty ? nil : $0 }
+        albumRelease = (Self.formattedReleaseDate(full.releaseDate), copyright)
+    }
+
+    /// "2009-05-11" as "11 May 2009"; a bare year is already in the facts line.
+    private static func formattedReleaseDate(_ raw: String?) -> String? {
+        guard let raw, raw.count >= 10 else { return nil }
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: String(raw.prefix(10))) else { return nil }
+        return date.formatted(date: .long, time: .omitted)
     }
 
     private var albumGenre: String? {

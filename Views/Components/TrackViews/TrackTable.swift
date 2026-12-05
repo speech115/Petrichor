@@ -24,6 +24,8 @@ struct TrackTable: NSViewRepresentable {
     let contextMenuItems: ([Track]) -> [ContextMenuItem]
     /// A page header that scrolls with the rows, so the whole page scrolls.
     var pageHeader: AnyView?
+    /// Text under the last row that scrolls with the page.
+    var pageFooter: AnyView?
     /// The window's top safe area the page header starts below.
     var topSafeArea: CGFloat = 0
 
@@ -86,11 +88,13 @@ struct TrackTable: NSViewRepresentable {
         coordinator.appliedRowSize = rowSize
         coordinator.applySortIndicator()
         scrollView.setPageHeader(pageHeader, topSafeArea: topSafeArea)
+        scrollView.setPageFooter(pageFooter)
         return scrollView
     }
 
     func updateNSView(_ scrollView: TrackScrollView, context: Context) {
         scrollView.setPageHeader(pageHeader, topSafeArea: topSafeArea)
+        scrollView.setPageFooter(pageFooter)
         context.coordinator.update(with: self)
     }
 

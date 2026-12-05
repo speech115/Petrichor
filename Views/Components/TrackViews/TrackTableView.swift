@@ -22,6 +22,7 @@ struct TrackTableView: View {
     @Binding var tableRowSize: TableRowSize
     /// See `TrackTable`: a page header the whole page scrolls with.
     var pageHeader: AnyView?
+    var pageFooter: AnyView?
     var topSafeArea: CGFloat = 0
 
     @EnvironmentObject var playbackManager: PlaybackManager
@@ -80,6 +81,7 @@ struct TrackTableView: View {
             },
             contextMenuItems: { contextMenuItems($0, playbackManager) },
             pageHeader: pageHeader,
+            pageFooter: pageFooter,
             topSafeArea: topSafeArea
         )
         .onChange(of: sortOrder) { oldValue, newValue in
