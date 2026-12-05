@@ -62,7 +62,7 @@ jobs:
       perf: ${{ steps.diff.outputs.perf }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           filter: blob:none
@@ -124,7 +124,7 @@ jobs:
       image: ghcr.io/realm/swiftlint:0.63.3
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # No --strict: gates on error-level violations only; warnings surface as
       # inline PR annotations. Tighten to --strict (or a baseline) once the
@@ -139,7 +139,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Run actionlint
         run: docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:1.7.12 -color
@@ -151,7 +151,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Run invariant checks
         run: |
@@ -168,7 +168,7 @@ jobs:
     if: needs.changes.outputs.macos == 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           filter: blob:none
@@ -191,7 +191,7 @@ jobs:
           DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
 
       - name: Cache SwiftPM
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: .spm
           key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
@@ -199,7 +199,7 @@ jobs:
             ${{ runner.os }}-spm-
 
       - name: Cache DerivedData
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/Library/Developer/Xcode/DerivedData
           key: ${{ runner.os }}-dd-mt-debug-${{ hashFiles('**/*.swift', '**/Package.resolved') }}
@@ -265,7 +265,7 @@ jobs:
 
       - name: Upload xcresult on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: debug-xcresult
           path: |
@@ -289,7 +289,7 @@ jobs:
     if: needs.changes.outputs.ios == 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           filter: blob:none
@@ -339,7 +339,7 @@ jobs:
           }
 
       - name: Cache SwiftPM
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: .spm
           key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
@@ -347,7 +347,7 @@ jobs:
             ${{ runner.os }}-spm-
 
       - name: Cache DerivedData
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/Library/Developer/Xcode/DerivedData
           key: ${{ runner.os }}-dd-mt-ios-${{ hashFiles('**/*.swift', '**/Package.resolved') }}
@@ -441,7 +441,7 @@ jobs:
 
       - name: Upload xcresult on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-xcresult
           path: ${{ runner.temp }}/iOS.xcresult
@@ -470,7 +470,7 @@ jobs:
     if: needs.changes.outputs.perf == 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           filter: blob:none
@@ -520,7 +520,7 @@ jobs:
           }
 
       - name: Cache SwiftPM
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: .spm
           key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
@@ -528,7 +528,7 @@ jobs:
             ${{ runner.os }}-spm-
 
       - name: Cache DerivedData
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/Library/Developer/Xcode/DerivedData
           key: ${{ runner.os }}-dd-mt-perf-${{ hashFiles('**/*.swift', '**/Package.resolved') }}
@@ -614,7 +614,7 @@ jobs:
 
       - name: Upload benchmark results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: perf-results
           path: |
@@ -638,7 +638,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Pinned Xcode via xcode-select, DerivedData/SwiftPM in the paths
       # actions/cache restores.
@@ -677,7 +677,7 @@ jobs:
           }
 
       - name: Cache SwiftPM
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: .spm
           key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
@@ -685,7 +685,7 @@ jobs:
             ${{ runner.os }}-spm-
 
       - name: Cache DerivedData
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/Library/Developer/Xcode/DerivedData
           key: ${{ runner.os }}-dd-ios-release-${{ hashFiles('**/*.swift', '**/Package.resolved') }}
@@ -737,7 +737,7 @@ jobs:
     if: needs.changes.outputs.macos == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))))
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           filter: blob:none
@@ -760,7 +760,7 @@ jobs:
           DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
 
       - name: Cache SwiftPM
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: .spm
           key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
@@ -768,7 +768,7 @@ jobs:
             ${{ runner.os }}-spm-
 
       - name: Cache DerivedData
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/Library/Developer/Xcode/DerivedData
           key: ${{ runner.os }}-dd-mt-release-${{ hashFiles('**/*.swift', '**/Package.resolved') }}
@@ -824,7 +824,7 @@ jobs:
     if: always()
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
 
