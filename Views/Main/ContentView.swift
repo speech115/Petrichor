@@ -93,7 +93,7 @@ struct ContentView: View {
         // content with its toolbar items narrows to make room for it.
         .inspector(isPresented: isSidePanelPresented) {
             sidePanel
-                .inspectorColumnWidth(min: 280, ideal: 300, max: 420)
+                .inspectorColumnWidth(min: 258, ideal: 258, max: 420)
                 .toolbar {
                     inspectorToolbar
                 }

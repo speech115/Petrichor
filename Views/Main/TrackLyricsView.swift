@@ -5,7 +5,7 @@ import SwiftUI
 /// and closes it.
 struct TrackLyricsView: View {
     var body: some View {
-        TrackLyricsContent(fontSize: 22, isPanelStyle: true)
+        TrackLyricsContent(fontSize: 24, isPanelStyle: true)
     }
 }
 
@@ -119,11 +119,15 @@ struct TrackLyricsContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// The Music app's lyrics panel: 64 pt from one line's last baseline to
+    /// the next line's first, with wrapped lines at the font's own height.
+    private static let panelLineGap: CGFloat = 36
+
     // MARK: - Lyrics Content with Conditional Synced Highlight
     private var lyricsContent: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: isPanelStyle ? .leading : .center, spacing: fontSize * (isPanelStyle ? 0.6 : 0.7)) {
+                VStack(alignment: isPanelStyle ? .leading : .center, spacing: isPanelStyle ? Self.panelLineGap : fontSize * 0.7) {
                     ForEach(Array(lyricLines.enumerated()), id: \.offset) { index, line in
                         let isActive = hasTimedLyrics && currentLineIndex == index
                         let lyricText = line.text.isEmpty ? " " : line.text
@@ -138,7 +142,7 @@ struct TrackLyricsContent: View {
                         .id(index)
                     }
                 }
-                .padding(isPanelStyle ? 24 : 20)
+                .padding(isPanelStyle ? 21 : 20)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
@@ -185,7 +189,6 @@ struct TrackLyricsContent: View {
             .font(.system(size: fontSize, weight: .bold))
             .foregroundStyle(isActive || !hasTimedLyrics ? activeColor : inactiveColor.opacity(0.55))
             .multilineTextAlignment(.leading)
-            .lineSpacing(4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture {
