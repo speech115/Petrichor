@@ -8,7 +8,8 @@ struct AlbumsGridPage: View {
 
     let onOpen: (AlbumEntity) -> Void
 
-    @AppStorage("albumsGridSort") private var sort: Sort = .title
+    @AppStorage("albumsGridSort")
+    private var sort: Sort = .title
     @State private var searchText = ""
 
     enum Sort: String, CaseIterable {
