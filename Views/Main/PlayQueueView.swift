@@ -234,13 +234,14 @@ struct PlayQueueRow: View {
 
     var body: some View {
         HStack(spacing: 10 * scale) {
-            QueueArtwork(track: track, size: 40 * scale)
+            QueueArtwork(track: track, size: 32 * scale)
             trackInfo
             Spacer(minLength: 4)
             moreMenu
         }
         .padding(.horizontal, 10 * scale)
-        .padding(.vertical, 6 * scale)
+        // 48 pt rows around a 32 pt cover, as the Music app's queue.
+        .padding(.vertical, 8 * scale)
         .background(rowBackground)
         .contentShape(Rectangle())
         // Played songs stay in the list, dimmed, as the Music app shows history.
@@ -250,7 +251,7 @@ struct PlayQueueRow: View {
             isLastItem ? nil : Rectangle()
                 .frame(height: 0.5)
                 .foregroundColor(Color.secondary.opacity(0.3))
-                .padding(.leading, (10 + 40 + 10) * scale)
+                .padding(.leading, (10 + 32 + 10) * scale)
                 .padding(.trailing, 10 * scale),
             alignment: .bottom
         )
