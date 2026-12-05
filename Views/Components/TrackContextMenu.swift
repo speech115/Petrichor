@@ -28,9 +28,10 @@ enum TrackContextMenu {
         items += queueItems(for: [track], playlistManager: playlistManager)
         items += [.divider] + trackItems(for: track, playlistManager: playlistManager)
         if case .playlist(let playlist) = currentContext, playlist.type == .regular {
-            items += [.divider, .button(title: String(localized: "Remove from Playlist"), role: .destructive) {
+            items.append(.divider)
+            items.append(.button(title: String(localized: "Remove from Playlist"), role: .destructive) {
                 playlistManager.removeTrackFromPlaylist(track: track, playlistID: playlist.id)
-            }]
+            })
         }
         return items
     }
@@ -67,11 +68,12 @@ enum TrackContextMenu {
             }
         ]
         if case .playlist(let playlist) = currentContext, playlist.type == .regular {
-            items += [.divider, .button(title: String(localized: "Remove from Playlist"), role: .destructive) {
+            items.append(.divider)
+            items.append(.button(title: String(localized: "Remove from Playlist"), role: .destructive) {
                 Task {
                     await playlistManager.removeTracksFromPlaylist(tracks: tracks, playlistID: playlist.id)
                 }
-            }]
+            })
         }
         return items
     }
