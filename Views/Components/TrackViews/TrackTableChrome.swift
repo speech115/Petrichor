@@ -417,7 +417,11 @@ final class NowPlayingBarsView: NSView {
     var isAnimating = false {
         didSet {
             guard oldValue != isAnimating else { return }
-            isAnimating ? startAnimating() : stopAnimating()
+            if isAnimating {
+                startAnimating()
+            } else {
+                stopAnimating()
+            }
         }
     }
 
