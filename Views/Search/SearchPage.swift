@@ -25,6 +25,9 @@ struct SearchPage: View {
     private static let artistSize: CGFloat = 151.5
     private static let albumSize: CGFloat = 180
     private static let songWidth: CGFloat = 380
+    private static let songColumns = [
+        GridItem(.adaptive(minimum: songWidth, maximum: songWidth), spacing: 24, alignment: .leading)
+    ]
     /// Sections show a shelf's worth; the header opens the rest.
     private static let previewLimit = 20
     private static let songPreviewLimit = 8
@@ -87,15 +90,7 @@ struct SearchPage: View {
                         if !tracks.isEmpty {
                             VStack(alignment: .leading, spacing: 12) {
                                 header(.songs)
-                                LazyVGrid(
-                                    columns: [GridItem(
-                                        .adaptive(minimum: Self.songWidth, maximum: Self.songWidth),
-                                        spacing: 24,
-                                        alignment: .leading
-                                    )],
-                                    alignment: .leading,
-                                    spacing: 8
-                                ) {
+                                LazyVGrid(columns: Self.songColumns, alignment: .leading, spacing: 8) {
                                     ForEach(tracks.prefix(Self.songPreviewLimit)) { track in
                                         SearchSongTile(track: track) { play(track, in: tracks) }
                                     }
