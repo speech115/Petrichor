@@ -119,9 +119,9 @@ struct DiscoverView: View {
                 text: $searchText,
                 placeholder: String(localized: "Find in Discover"),
                 fontSize: 13,
-                controlSize: .regular
+                controlSize: .large
             )
-            .frame(width: 240)
+            .frame(width: 327)
         }
     }
 
