@@ -6,9 +6,6 @@ struct DiscoverView: View {
     @EnvironmentObject var libraryManager: LibraryManager
     @EnvironmentObject var playlistManager: PlaylistManager
 
-    /// Only attach toolbar and search field while Discover is the active section.
-    var isActive = true
-
     @AppStorage("trackTableRowSize")
     private var trackTableRowSize: TableRowSize = .expanded
 
@@ -63,9 +60,7 @@ struct DiscoverView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .if(isActive) { view in
-            view.toolbar { discoverToolbar }
-        }
+        .toolbar { discoverToolbar }
         .onAppear {
             if libraryManager.discoverTracks.isEmpty {
                 Task { await libraryManager.loadDiscoverTracks() }

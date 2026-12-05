@@ -312,13 +312,6 @@ struct ContentView: View {
 
     private var sectionContent: some View {
         ZStack {
-            // Kept alive while hidden: rebuilding the Discover table is slow.
-            let isDiscoverActive = selectedTab == .discover && detailEntity == nil
-            DiscoverView(isActive: isDiscoverActive)
-                .opacity(isDiscoverActive ? 1 : 0)
-                .allowsHitTesting(isDiscoverActive)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
             if let entity = detailEntity {
                 EntityDetailView(entity: entity) {
                     detailEntity = nil
@@ -379,7 +372,8 @@ struct ContentView: View {
                     SearchPage(shouldFocusField: shouldFocusSearch) { detailEntity = $0 }
 
                 case .discover:
-                    EmptyView()
+                    DiscoverView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
