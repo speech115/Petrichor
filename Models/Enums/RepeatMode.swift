@@ -5,12 +5,12 @@ enum RepeatMode: String, Codable {
     case one
     case all
 
-    /// Human-readable description of the current repeat mode, used for control tooltips.
+    /// The repeat control's state, worded as the Music app's.
     var tooltip: String {
         switch self {
-        case .off: return String(localized: "Repeat: Off")
-        case .one: return String(localized: "Repeat: Current Track")
-        case .all: return String(localized: "Repeat: All")
+        case .off: return String(localized: "do not repeat")
+        case .one: return String(localized: "repeat one")
+        case .all: return String(localized: "repeat all")
         }
     }
 }

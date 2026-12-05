@@ -406,7 +406,7 @@ private struct PlayerLCD: View, Equatable {
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel(String(localized: "Not Playing"))
+                    .accessibilityLabel(String(localized: "Show Now Playing"))
             }
         }
         .frame(height: Self.height)
