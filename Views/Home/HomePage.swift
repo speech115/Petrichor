@@ -14,12 +14,11 @@ struct HomePage: View {
     /// artists" that needs no play history.
     private static let artistLimit = 15
 
-    /// Tile sizes chosen so all three shelves fit above the floating player
-    /// in a 900 pt window: the artist names no longer sit under the capsule.
-    static let tileSize: CGFloat = 140
+    /// The Music app's Home tile and gap.
+    static let tileSize: CGFloat = 180
     private static let artistTileSize: CGFloat = 112
     /// The page's side margin, kept inside the shelves' scrolls.
-    private static let margin: CGFloat = 24
+    private static let margin: CGFloat = 34
 
     /// The last shelf, so Home shows it at once while the fresh one loads.
     @MainActor private static var lastRecentAlbums: [AlbumEntity] = []
@@ -29,7 +28,7 @@ struct HomePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 Text("Home")
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.system(size: 34, weight: .bold))
                     .padding(.horizontal, Self.margin)
 
                 if !recentAlbums.isEmpty {
@@ -58,7 +57,7 @@ struct HomePage: View {
                     }
                 }
             }
-            .padding(.vertical, 16)
+            .padding(.bottom, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .softTopScrollEdgeEffect()
@@ -79,18 +78,18 @@ struct HomePage: View {
                         Image(systemName: Icons.chevronRight)
                             .foregroundStyle(.secondary)
                     }
-                    .font(.title2.bold())
+                    .font(.system(size: 15, weight: .semibold))
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, Self.margin)
             } else {
                 Text("Recently Played")
-                    .font(.title2.bold())
+                    .font(.system(size: 15, weight: .semibold))
                     .padding(.horizontal, Self.margin)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 16) {
+                LazyHStack(alignment: .top, spacing: 20) {
                     ForEach(recentAlbums) { album in
                         EntityTile(
                             entity: album,
@@ -178,35 +177,17 @@ private struct PlaylistTile: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .bottomLeading) {
-                Button(action: onOpen) {
-                    cover
-                        .frame(width: Self.size, height: Self.size)
-                        .clipShape(shape)
-                        .overlay {
-                            shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                        }
-                        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
-                }
-                .buttonStyle(.plain)
-
-                if let onPlay, playlist.trackCount > 0, isHovered {
-                    Button(action: onPlay) {
-                        Image(systemName: Icons.playFill)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 30, height: 30)
+        // The whole tile, cover and caption, is one button, as the Music app's.
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 6) {
+                cover
+                    .frame(width: Self.size, height: Self.size)
+                    .clipShape(shape)
+                    .overlay {
+                        shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
                     }
-                    .buttonStyle(.plain)
-                    .interactiveGlassCircle()
-                    .padding(8)
-                    .help("Play")
-                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
-                }
-            }
+                    .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
 
-            Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(PlaylistDisplay.name(for: playlist))
                         .font(.system(size: 13, weight: .semibold))
@@ -216,11 +197,27 @@ private struct PlaylistTile: View {
                 }
                 .lineLimit(1)
                 .frame(width: Self.size, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .frame(width: Self.size, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .frame(width: Self.size, alignment: .leading)
+        .buttonStyle(.plain)
+        .overlay(alignment: .topLeading) {
+            if let onPlay, playlist.trackCount > 0, isHovered {
+                Button(action: onPlay) {
+                    Image(systemName: Icons.playFill)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.plain)
+                .interactiveGlassCircle()
+                .padding(8)
+                .help("Play")
+                .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                .frame(width: Self.size, height: Self.size, alignment: .bottomLeading)
+            }
+        }
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) {
                 isHovered = hovering
