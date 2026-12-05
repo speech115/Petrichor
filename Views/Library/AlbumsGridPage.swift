@@ -25,7 +25,8 @@ struct AlbumsGridPage: View {
     }
 
     /// The Music app's grid: 224 pt covers 20 pt apart, rows 296 pt apart,
-    /// the first cover 35 pt from the sidebar.
+    /// covers 35 pt from the sidebar and 30 pt from the right edge (the
+    /// Music app's tiles are 234 pt with the cover 5 pt inside).
     private static let coverSize: CGFloat = 224
     private static let columns = [
         GridItem(.adaptive(minimum: coverSize, maximum: coverSize), spacing: 20, alignment: .top)
@@ -60,7 +61,8 @@ struct AlbumsGridPage: View {
                     ) { onOpen(album) }
                 }
             }
-            .padding(.horizontal, 35)
+            .padding(.leading, 35)
+            .padding(.trailing, 30)
             .padding(.top, 30)
             .padding(.bottom, PlayerView.reservedHeight)
         }
