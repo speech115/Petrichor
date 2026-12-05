@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# CI Summary for .github/workflows/ci.yml: the single required status.
+#
+# Reads the needs.*.result values and the `changes` flags from the
+# environment. A macOS-runner job must succeed when its platform is affected
+# and must skip when not: a skip with the platform affected means a broken
+# filter, a run with it unaffected means the flags and the job conditions
+# disagree. Release Build Check is skipped on manual dispatches.
+set -u
+
+fail() {
+  echo "::error::$1"
+  exit 1
+}
+
+# expect <job> <result> <true|false>
+expect() {
+  if [ "$3" = "true" ]; then
+    [ "$2" = "success" ] || fail "$1: $2, but its platform is affected"
+  else
+    [ "$2" = "skipped" ] || fail "$1: $2, but its platform is not affected"
+  fi
+}
+
+echo "changes=$CHANGES_RESULT macos=$MACOS ios=$IOS"
+echo "lint=$LINT_RESULT actionlint=$ACTIONLINT_RESULT"
+echo "build-analyze=$BUILD_RESULT release-build=$RELEASE_RESULT ios-test=$IOS_RESULT perf=$PERF_RESULT"
+
+[ "$CHANGES_RESULT" = "success" ] || fail "Detect changes: $CHANGES_RESULT"
+[ "$LINT_RESULT" = "success" ] || fail "SwiftLint: $LINT_RESULT"
+[ "$ACTIONLINT_RESULT" = "success" ] || fail "Workflow Lint: $ACTIONLINT_RESULT"
+case "$MACOS:$IOS" in
+  true:true | true:false | false:true | false:false) ;;
+  *) fail "Detect changes gave no platform flags (macos='$MACOS' ios='$IOS')" ;;
+esac
+
+expect "Build & Analyze" "$BUILD_RESULT" "$MACOS"
+if [ "$EVENT" = "workflow_dispatch" ]; then
+  expect "Release Build Check" "$RELEASE_RESULT" false
+else
+  expect "Release Build Check" "$RELEASE_RESULT" "$MACOS"
+fi
+expect "iOS Build & Test" "$IOS_RESULT" "$IOS"
+expect "Benchmark (iOS)" "$PERF_RESULT" "$IOS"
+echo "All required checks passed for macos=$MACOS ios=$IOS ✅"
