@@ -3,8 +3,12 @@
 # Paths to include
 included:
   - Application
+  - Core
+  - iOS
   - Managers
   - Models
+  - PetrichorWidgets
+  - PlaybackControls
   - Views
   - Utilities
   - PetrichorApp.swift
@@ -142,6 +146,12 @@ vertical_whitespace:
 empty_count:
   only_after_dot: true
 
+attributes:
+  always_on_same_line: ["@IBAction", "@NSManaged", "@Test"]
+
+force_unwrapping:
+  severity: error
+
 type_name:
   min_length: 3
   max_length: 50
@@ -154,7 +164,7 @@ custom_rules:
     name: "Print Statement"
     regex: '^\s*print\('
     message: "Use proper logging instead of print statements"
-    severity: warning
+    severity: error
   
   no_force_cast:
     included: ".*\\.swift"
@@ -190,7 +200,7 @@ custom_rules:
   # already-correct code (a literal wrapped in String(localized:) or a plain
   # SwiftUI Text("…")/Button("…") literal, both of which ARE localized).
   # They cannot catch every case — run the app under the Accented Pseudolanguage
-  # before a release to find anything these miss (see docs/LOCALIZATION.md).
+  # before a release to find anything these miss.
 
   localized_view_string_ternary:
     included: ".*\\.swift"
