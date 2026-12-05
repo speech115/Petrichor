@@ -111,7 +111,9 @@ struct SearchPage: View {
             text: $libraryManager.globalSearchText,
             isPresented: $isSearchPresented,
             placement: .toolbarPrincipal,
-            prompt: Text("Artists, Albums, Songs")
+            // The Music app's Library scope: "Library" in the field and
+            // "Search in Library" under a magnifier until something is typed.
+            prompt: Text("Library")
         )
         .onAppear {
             if shouldFocusField {
@@ -125,11 +127,15 @@ struct SearchPage: View {
         }
         .overlay {
             if query.isEmpty {
-                ContentUnavailableView(
-                    String(localized: "Search"),
-                    systemImage: Icons.magnifyingGlass,
-                    description: Text(String(localized: "Artists, Albums, Songs"))
-                )
+                // The Music app's empty Library search: a large gray magnifier
+                // over a 26 pt bold title, larger than `ContentUnavailableView`.
+                VStack(spacing: 15) {
+                    Image(systemName: Icons.magnifyingGlass)
+                        .font(.system(size: 61, weight: .medium))
+                    Text("Search in Library")
+                        .font(.system(size: 26, weight: .bold))
+                }
+                .foregroundStyle(.secondary)
             } else if !isSearching {
                 ContentUnavailableView(
                     String(localized: "Keep Typing"),
