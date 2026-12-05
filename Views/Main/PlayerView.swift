@@ -19,10 +19,10 @@ struct PlayerView: View {
     @State private var volumeCollapseTask: Task<Void, Never>?
     @Namespace private var glassNamespace
 
-    /// Fixed height of the capsule.
-    static let height: CGFloat = 56
+    /// Fixed height of the capsule (58 pt with its glass edge, as the Music app's).
+    static let height: CGFloat = 57
     /// Gap between the capsule and the window's bottom edge.
-    static let bottomMargin: CGFloat = 14
+    static let bottomMargin: CGFloat = 19
     /// Space lists leave at their end so their last row clears the capsule.
     static let reservedHeight: CGFloat = height + bottomMargin + 10
 
@@ -72,41 +72,43 @@ struct PlayerView: View {
 
     // MARK: - Transport
 
+    /// Sizes as the Music app's: 28 pt buttons edge to edge around a 36 pt
+    /// Play, shuffle and repeat at 11 pt, previous and next at 15 pt medium.
     private var transport: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             capsuleButton(
                 Icons.shuffleFill,
-                size: 13,
+                size: 11,
                 isActive: playlistManager.isShuffleEnabled,
                 isToggle: true,
                 help: playlistManager.isShuffleEnabled ? String(localized: "Disable Shuffle") : String(localized: "Enable Shuffle")
             ) { playlistManager.toggleShuffle() }
 
-            capsuleButton(Icons.backwardFill, size: 16, help: String(localized: "Previous")) {
+            capsuleButton(Icons.backwardFill, size: 15, weight: .medium, help: String(localized: "Previous")) {
                 playlistManager.playPreviousTrack()
             }
 
             Button {
                 playbackManager.togglePlayPause()
             } label: {
-                PlayPauseIcon(isPlaying: playbackManager.isPlaying, size: 20, color: .primary)
-                    .frame(width: 34, height: 34)
+                PlayPauseIcon(isPlaying: playbackManager.isPlaying, size: 22, color: .primary)
+                    .frame(width: 36, height: 36)
                     .contentShape(Rectangle())
                     .opacity(hasCurrentTrack ? 1 : Self.disabledOpacity)
             }
             .buttonStyle(ControlButtonStyle())
             .disabled(!hasCurrentTrack)
-            .accessibilityLabel(playbackManager.isPlaying ? String(localized: "Pause") : String(localized: "Play"))
-            .help(playbackManager.isPlaying ? String(localized: "Pause") : String(localized: "Play"))
+            .accessibilityLabel(playbackManager.isPlaying ? String(localized: "Pause Playback") : String(localized: "Play"))
+            .help(playbackManager.isPlaying ? String(localized: "Pause Playback") : String(localized: "Play"))
             .id("playPause")
 
-            capsuleButton(Icons.forwardFill, size: 16, help: String(localized: "Next")) {
+            capsuleButton(Icons.forwardFill, size: 15, weight: .medium, help: String(localized: "Next")) {
                 playlistManager.playNextTrack()
             }
 
             capsuleButton(
                 Icons.repeatIcon(for: playlistManager.repeatMode),
-                size: 13,
+                size: 11,
                 isActive: playlistManager.repeatMode != .off,
                 isToggle: true,
                 help: playlistManager.repeatMode.tooltip
@@ -119,7 +121,7 @@ struct PlayerView: View {
     /// As in the Music app, the volume button opens its slider inside the
     /// capsule, in place of Lyrics, Queue and AirPlay.
     @ViewBuilder private var panelButtons: some View {
-        let content = HStack(spacing: 2) {
+        let content = HStack(spacing: 1) {
             moreMenu
 
             if showingVolume {
@@ -138,12 +140,15 @@ struct PlayerView: View {
         }
     }
 
+    /// 36 pt buttons 1 pt apart with 17 pt medium glyphs, as the Music app's.
     private var panelToggles: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 1) {
             capsuleButton(
                 // The Music app's lyrics glyph.
                 Icons.lyricsBubble,
-                size: 14,
+                size: 17,
+                weight: .medium,
+                side: Self.panelButtonSide,
                 isActive: rightSidebarContent == .lyrics,
                 help: rightSidebarContent == .lyrics ? String(localized: "Hide Lyrics") : String(localized: "Show Lyrics")
             ) {
@@ -152,7 +157,9 @@ struct PlayerView: View {
 
             capsuleButton(
                 Icons.queueList,
-                size: 14,
+                size: 17,
+                weight: .medium,
+                side: Self.panelButtonSide,
                 isActive: rightSidebarContent == .queue,
                 enabled: true,
                 help: rightSidebarContent == .queue ? String(localized: "Hide Queue") : String(localized: "Show Queue")
@@ -161,7 +168,7 @@ struct PlayerView: View {
             }
 
             AirPlayButton()
-                .frame(width: 28, height: 28)
+                .frame(width: Self.panelButtonSide, height: Self.panelButtonSide)
                 .help("AirPlay")
         }
     }
@@ -243,9 +250,9 @@ struct PlayerView: View {
             showingVolume = true
         } label: {
             Image(systemName: volumeIcon)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.primary)
-                .frame(width: 28, height: 28)
+                .frame(width: Self.panelButtonSide, height: Self.panelButtonSide)
                 .contentShape(Rectangle())
         }
         .buttonStyle(ControlButtonStyle())
@@ -263,6 +270,8 @@ struct PlayerView: View {
     private func capsuleButton(
         _ symbol: String,
         size: CGFloat,
+        weight: Font.Weight = .semibold,
+        side: CGFloat = 28,
         isActive: Bool = false,
         isToggle: Bool = false,
         enabled: Bool? = nil,
@@ -272,13 +281,13 @@ struct PlayerView: View {
         let isEnabled = enabled ?? hasCurrentTrack
         return Button(action: action) {
             Image(systemName: symbol)
-            .font(.system(size: size, weight: .semibold))
+            .font(.system(size: size, weight: weight))
             // An explicit style overrides the disabled dimming, so dim by hand.
             .foregroundStyle(
                 isActive ? AnyShapeStyle(.tint) : isToggle ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
             )
             .opacity(isEnabled ? 1 : Self.disabledOpacity)
-            .frame(width: 28, height: 28)
+            .frame(width: side, height: side)
             .contentShape(Rectangle())
         }
         .buttonStyle(ControlButtonStyle())
@@ -288,6 +297,7 @@ struct PlayerView: View {
     }
 
     private static let disabledOpacity: Double = 0.3
+    private static let panelButtonSide: CGFloat = 36
 
     private var hasCurrentTrack: Bool {
         playbackManager.currentTrack != nil
