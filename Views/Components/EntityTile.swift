@@ -30,40 +30,22 @@ struct EntityTile: View {
     }
 
     var body: some View {
-        VStack(alignment: isArtist ? .center : .leading, spacing: 6) {
-            ZStack(alignment: .bottomLeading) {
-                Button(action: onOpen) {
-                    artwork
-                        .frame(width: size, height: size)
-                        .clipShape(isArtist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10, style: .continuous)))
-                        .overlay {
-                            if isArtist {
-                                Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                            } else {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                            }
+        // The whole tile, cover and caption, is one button, as the Music app's.
+        Button(action: onOpen) {
+            VStack(alignment: isArtist ? .center : .leading, spacing: 6) {
+                artwork
+                    .frame(width: size, height: size)
+                    .clipShape(isArtist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10, style: .continuous)))
+                    .overlay {
+                        if isArtist {
+                            Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        } else {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
                         }
-                        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
-                }
-                .buttonStyle(.plain)
-
-                if let onPlay, !isArtist, isHovered {
-                    Button(action: onPlay) {
-                        Image(systemName: Icons.playFill)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 30, height: 30)
                     }
-                    .buttonStyle(.plain)
-                    .interactiveGlassCircle()
-                    .padding(8)
-                    .help("Play")
-                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
-                }
-            }
+                    .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
 
-            Button(action: onOpen) {
                 VStack(alignment: isArtist ? .center : .leading, spacing: 2) {
                     Text(entity.displayName)
                         .font(.system(size: 13, weight: .semibold))
@@ -75,11 +57,27 @@ struct EntityTile: View {
                 }
                 .lineLimit(1)
                 .frame(width: size, alignment: isArtist ? .center : .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .frame(width: size, alignment: isArtist ? .center : .leading)
+            .contentShape(Rectangle())
         }
-        .frame(width: size, alignment: isArtist ? .center : .leading)
+        .buttonStyle(.plain)
+        .overlay(alignment: .topLeading) {
+            if let onPlay, !isArtist, isHovered {
+                Button(action: onPlay) {
+                    Image(systemName: Icons.playFill)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.plain)
+                .interactiveGlassCircle()
+                .padding(8)
+                .help("Play")
+                .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                .frame(width: size, height: size, alignment: .bottomLeading)
+            }
+        }
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) {
                 isHovered = hovering
@@ -157,10 +155,10 @@ struct EntityShelf<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
-                .font(.title2.bold())
+                .font(.system(size: 15, weight: .semibold))
                 .padding(.horizontal, horizontalInset)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 16) {
+                LazyHStack(alignment: .top, spacing: 20) {
                     content()
                 }
             }
