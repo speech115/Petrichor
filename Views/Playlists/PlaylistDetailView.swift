@@ -210,6 +210,8 @@ struct PlaylistDetailView: View {
                 }
             } label: {
                 Label("More", systemImage: "ellipsis")
+                    // Medium, as the Music app's toolbar glyphs.
+                    .fontWeight(.medium)
             }
             .menuIndicator(.hidden)
             .help("More")

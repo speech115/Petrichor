@@ -152,6 +152,7 @@ struct TrackTableOptionsDropdown: View {
             if isToolbarItem {
                 optionsMenu {
                     Label("Sort and display options", systemImage: "line.3.horizontal.decrease")
+                        .fontWeight(.medium)
                 }
                 .menuIndicator(.hidden)
             } else {
