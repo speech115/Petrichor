@@ -40,12 +40,24 @@ struct AlbumsGridPage: View {
         }
         switch sort {
         case .title:
-            return found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            return found.sorted { Self.sortKey($0.name).localizedStandardCompare(Self.sortKey($1.name)) == .orderedAscending }
         case .artist:
-            return found.sorted { ($0.artistName ?? "").localizedStandardCompare($1.artistName ?? "") == .orderedAscending }
+            return found.sorted {
+                Self.sortKey($0.artistName ?? "").localizedStandardCompare(Self.sortKey($1.artistName ?? "")) == .orderedAscending
+            }
         case .year:
             return found.sorted { ($0.year ?? "") > ($1.year ?? "") }
         }
+    }
+
+    /// The Music app sorts past a leading English article: "The Alchemist"
+    /// files under A.
+    private static func sortKey(_ name: String) -> String {
+        for article in ["The ", "A ", "An "] where name.count > article.count
+            && name.prefix(article.count).caseInsensitiveCompare(article) == .orderedSame {
+            return String(name.dropFirst(article.count))
+        }
+        return name
     }
 
     var body: some View {
