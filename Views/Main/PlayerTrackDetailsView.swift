@@ -15,7 +15,7 @@ struct FavoriteButtonView: View, Equatable {
     var body: some View {
         Button(action: onToggle) {
             Image(systemName: isFavorite ? Icons.starFill : Icons.star)
-                .font(.system(size: 12))
+                .font(.system(size: 10))
                 .foregroundColor(isFavorite ? .yellow : .secondary)
                 .opacity(isFavorite || showWhenUnfavorited ? 1 : 0)
                 .animation(.easeInOut(duration: 0.2), value: isFavorite)

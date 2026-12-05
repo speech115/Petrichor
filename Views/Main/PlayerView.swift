@@ -23,6 +23,9 @@ struct PlayerView: View {
     static let height: CGFloat = 57
     /// Gap between the capsule and the window's bottom edge.
     static let bottomMargin: CGFloat = 19
+    /// Lifts the capsule's glass to the Music app's shade (#414040 on a dark
+    /// window, white on a light one).
+    static let glassTint = Color.white.opacity(0.08)
     /// Space lists leave at their end so their last row clears the capsule.
     static let reservedHeight: CGFloat = height + bottomMargin + 10
 
@@ -52,7 +55,7 @@ struct PlayerView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: Self.height)
-        .floatingControlClusterBackground(interactive: true)
+        .glassEffect(.regular.tint(Self.glassTint).interactive(), in: Capsule())
         // The open volume pill folds back once the pointer leaves the player,
         // as in the Music app.
         .onHover { hovering in
@@ -376,7 +379,7 @@ private struct PlayerLCD: View, Equatable {
                         }
 
                     VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 3) {
                             Text(track.title)
                                 .font(.system(size: 12, weight: .semibold))
                                 .lineLimit(1)
@@ -401,8 +404,8 @@ private struct PlayerLCD: View, Equatable {
                                     .link { TrackContextMenu.goToAlbum(of: track) }
                             }
                         }
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     }
