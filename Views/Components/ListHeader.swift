@@ -72,16 +72,12 @@ struct ListHeader<Content: View>: View {
 // MARK: - Specialized Header Components
 
 struct PlaylistHeader<Content: View>: View {
-    let content: () -> Content
-
-    init(@ViewBuilder content: @escaping () -> Content) {
-        self.content = content
-    }
+    var insets = EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20)
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
         content()
-            .padding(.horizontal, 20)
-            .padding(.vertical, 20)
+            .padding(insets)
             .frame(maxWidth: .infinity)
     }
 }

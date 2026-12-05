@@ -97,7 +97,7 @@ struct PlaylistDetailView: View {
     /// actions on its bottom edge.
     @ViewBuilder private var playlistHeader: some View {
         if playlist != nil {
-            PlaylistHeader {
+            PlaylistHeader(insets: DetailPageStyle.coverHeaderInsets) {
                 HStack(alignment: .bottom, spacing: 32) {
                     playlistArtwork
 
