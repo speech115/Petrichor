@@ -109,6 +109,13 @@ struct PlayQueueContent: View {
     @EnvironmentObject var playlistManager: PlaylistManager
     @State private var draggedIndex: Int?
 
+    /// Each row carries its own track, so a row SwiftUI still lays out after the
+    /// queue shrank (Clear Queue) never indexes the live queue out of range.
+    private var visibleSlots: [QueueSlot] {
+        let queue = playlistManager.currentQueue
+        return visiblePositions.map { QueueSlot(position: $0, track: queue[$0]) }
+    }
+
     private var visiblePositions: [Int] {
         let queue = playlistManager.currentQueue
         if historyOnly {
@@ -159,14 +166,14 @@ struct PlayQueueContent: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    let positions = visiblePositions
-                    ForEach(Array(positions.enumerated()), id: \.element) { offset, position in
+                    let slots = visibleSlots
+                    ForEach(Array(slots.enumerated()), id: \.element.position) { offset, slot in
                         queueRow(
-                            for: playlistManager.currentQueue[position],
-                            at: position,
-                            isLastItem: offset == positions.count - 1
+                            for: slot.track,
+                            at: slot.position,
+                            isLastItem: offset == slots.count - 1
                         )
-                        .id(playlistManager.currentQueue[position].id)
+                        .id(slot.track.id)
                     }
                 }
                 .padding(.horizontal, 6)
@@ -444,4 +451,10 @@ struct QueueDropDelegate: DropDelegate {
         }())
         .environmentObject(PlaylistManager())
         .frame(width: 350, height: 600)
+}
+
+/// One row of the queue: where it sits and what it holds.
+private struct QueueSlot {
+    let position: Int
+    let track: Track
 }
