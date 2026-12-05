@@ -106,22 +106,3 @@ extension PlayShuffleButtons where Extra == EmptyView {
         self.init(onPlay: onPlay, onShuffle: onShuffle, isDisabled: isDisabled) { EmptyView() }
     }
 }
-
-extension View {
-    /// The window background with the cover's colors washing the page from the
-    /// window's top edge and fading out downward, as on the iPhone detail pages.
-    func artworkWash(_ colors: [Color]) -> some View {
-        background {
-            ZStack {
-                Color(platformColor: .windowBackgroundColor)
-                if !colors.isEmpty {
-                    GradientBackground(colors: colors)
-                        .mask(LinearGradient(colors: [.black, .black.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom))
-                        .transaction { $0.animation = nil }
-                }
-            }
-            // Up to the window's top edge: no blank title-bar strip above the wash.
-            .ignoresSafeArea(.container, edges: .top)
-        }
-    }
-}

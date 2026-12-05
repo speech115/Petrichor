@@ -20,23 +20,14 @@ struct EntityDetailView: View {
     @State private var artworkData: Data?
     @State private var artworkDeleted = false
     @State private var artistBio: String?
-    @State private var gradientColors: [Color] = []
-    @State private var gradientRevision: UInt64 = 0
-    @State private var gradientTask: Task<Void, Never>?
 
     init(entity: any Entity, onBack: (() -> Void)? = nil) {
         self.entity = entity
         self.onBack = onBack
     }
 
-    @AppStorage("useArtworkColors")
-    private var useArtworkColors = true
-
     @AppStorage("trackTableRowSize")
     private var trackTableRowSize: TableRowSize = .expanded
-
-    @Environment(\.colorScheme)
-    var colorScheme
 
     @State private var trackTableSortOrder = [KeyPathComparator(\Track.title)]
 
@@ -53,30 +44,15 @@ struct EntityDetailView: View {
                 }
             }
         }
-        .artworkWash(gradientColors)
         .toolbar { entityToolbar }
         .onAppear {
             loadTracks()
-            updateGradientColors()
         }
         .onChange(of: entity.id) { oldValue, newValue in
             if oldValue != newValue {
                 searchText = ""
                 loadTracks()
-                updateGradientColors()
             }
-        }
-        .onChange(of: displayedArtworkData) {
-            // Same entity IDs can receive replacement artwork. Advancing the
-            // retained revision here invalidates extraction started by the old
-            // view value before it can publish into the shared @State slot.
-            updateGradientColors()
-        }
-        .onChange(of: colorScheme) {
-            updateGradientColors()
-        }
-        .onChange(of: useArtworkColors) {
-            updateGradientColors()
         }
     }
 
@@ -464,36 +440,6 @@ struct EntityDetailView: View {
 // MARK: - Methods
 
 extension EntityDetailView {
-    private func updateGradientColors() {
-        gradientTask?.cancel()
-        gradientRevision &+= 1
-        let revision = gradientRevision
-        guard useArtworkColors else {
-            gradientColors = []
-            return
-        }
-
-        let entity = entity
-        let artworkInput = displayedArtworkData
-        let isDark = colorScheme == .dark
-        gradientTask = Task { @MainActor in
-            let resolved = if let artworkInput {
-                await ImageUtils.cachedBackgroundGradientColors(
-                    id: entity.id.uuidString,
-                    imageData: artworkInput,
-                    isDark: isDark
-                )
-            } else { [Color]() }
-            guard !Task.isCancelled,
-                  gradientRevision == revision,
-                  self.entity.id == entity.id,
-                  useArtworkColors,
-                  displayedArtworkData == artworkInput,
-                  (colorScheme == .dark) == isDark else { return }
-            gradientColors = resolved
-        }
-    }
-
     private func loadTracks() {
         isLoading = true
 
