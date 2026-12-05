@@ -80,6 +80,9 @@ DISALLOWED_DISABLE_RE = re.compile(
 )
 UNINSTALL_RE = re.compile(r"\bdevicectl\s+device\s+uninstall\b")
 REMOVE_EXISTING_RE = re.compile(r"--remove-existing-content\b")
+# Swift treats "\r\n" as a single extended grapheme cluster (Character), so
+# String.contains("\r") and String.contains("\n") silently miss CRLF.
+CRLF_GRAPHEME_CONTAINS_RE = re.compile(r'(?<!unicodeScalars)\.contains\(\s*"(?:\\r|\\n)"\s*\)')
 
 
 def strip_comment(line: str) -> str:
@@ -186,6 +189,16 @@ def check_repo(root: pathlib.Path, *, check_git: bool = True) -> list[str]:
                         f"`nonisolated` so AVFoundation threads cannot touch @MainActor state."
                     )
 
+        # 8. String.contains("\r") / .contains("\n") misses CRLF ("\r\n") grapheme clusters.
+        if not in_tests:
+            for lineno, line in enumerate(lines, 1):
+                code = strip_comment(line)
+                if CRLF_GRAPHEME_CONTAINS_RE.search(code):
+                    errors.append(
+                        f"{rel}:{lineno}: `String.contains(\"\\r\"/\"\\n\")` misses CRLF "
+                        f"grapheme clusters (`\"\\r\\n\"`); inspect `.unicodeScalars` or `CharacterSet.newlines`."
+                    )
+
     # 8. Tracked scripts must never uninstall the phone app or wipe Documents.
     script_roots = (".claude/skills", "Scripts", ".github", ".githooks")
     for rel_dir in script_roots:
@@ -284,6 +297,7 @@ def run_self_test() -> int:
             "Core/BadDisable.swift": "// swiftlint:disable:next force_unwrapping\n",
             "Core/BadDisplay.swift": "let x = track.displayArtist\n",
             "iOS/AVQueuePlayerBackend.swift": "@objc private func handleEnd() {}\n",
+            "Core/BadCRLF.swift": 'let bad = path.contains("\\n")\n',
             "Scripts/bad.sh": "xcrun devicectl device uninstall app --device X org.Petrichor.ios\n",
             ".gitignore": "",
             ".claude/settings.json": json.dumps({"permissions": {"deny": []}}),
@@ -303,6 +317,7 @@ def run_self_test() -> int:
             "Core/BadDisable.swift:1:",
             "Core/BadDisplay.swift:1:",
             "iOS/AVQueuePlayerBackend.swift:1:",
+            "Core/BadCRLF.swift:1:",
             "Scripts/bad.sh:1:",
             ".gitignore:",
             ".claude/settings.json:",

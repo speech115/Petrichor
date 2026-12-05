@@ -1,9 +1,9 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 #
-# CodeRabbit для Petrichor. Настроен под раздел «Проверка вместо ревью» в
-# AGENTS.md: абстрактное ревью не нужно, стиль держат SwiftLint и
-# CODING_STANDARDS.md. Бот комментирует только узкие риски: concurrency,
-# миграции БД, контракты шести швов, безопасность. Всё остальное — молчит.
+# CodeRabbit для Petrichor. Абстрактное ревью не нужно, стиль и инварианты
+# держат SwiftLint и Scripts/check-invariants.py. Бот комментирует только узкие
+# риски: concurrency, миграции БД, контракты шести швов, безопасность. Всё
+# остальное — молчит.
 
 language: ru-RU
 tone_instructions: >-
@@ -44,21 +44,17 @@ reviews:
     - "!**/*.icon/**"
     - "!**/*.xcstrings"
     - "!**/Package.resolved"
-    - "!.scratch/**"
-    - "!plans/**"
 
   path_instructions:
     - path: "**/*.swift"
       instructions: |
-        Проект работает по правилу «проверка вместо ревью» (AGENTS.md).
         Комментируй только реальные дефекты: краш, потеря данных, гонка,
         неверное поведение — со сценарием, как его воспроизвести.
         НЕ пиши про стиль, форматирование, нейминг, длину функций, документацию,
         «можно вынести в отдельный тип», обратную совместимость и
-        гипотетическую расширяемость: стиль держат SwiftLint и
-        CODING_STANDARDS.md. Если дефект можно поймать тестом, предложи
+        гипотетическую расширяемость: стиль и инварианты держат SwiftLint и
+        Scripts/check-invariants.py. Если дефект можно поймать тестом, предложи
         конкретный падающий тест (Swift Testing, @Test) вместо рассуждений.
-        Новый #if os(...) вне шести швов и вне Views/ — дефект дизайна.
 
     - path: "Managers/Database/{DatabaseMigration,DMBackgroundMigration,DMSetup}.swift"
       instructions: |
@@ -127,4 +123,3 @@ knowledge_base:
     enabled: true
     filePatterns:
       - "AGENTS.md"
-      - "CODING_STANDARDS.md"
