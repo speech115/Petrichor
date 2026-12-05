@@ -46,6 +46,7 @@ final class TrackScrollView: NSScrollView {
     private let table: NSTableView
     private let header: NSTableHeaderView?
     private var pageHost: PageHeaderHostingView?
+    private var footerHost: PageHeaderHostingView?
     private var observers: [NSObjectProtocol] = []
     private var needsInitialScrollToTop = true
 
@@ -119,6 +120,23 @@ final class TrackScrollView: NSScrollView {
         }
     }
 
+    /// Sets or updates the text under the last row.
+    func setPageFooter(_ content: AnyView?) {
+        if let content {
+            if let footerHost {
+                footerHost.rootView = content
+            } else {
+                let host = PageHeaderHostingView(rootView: content)
+                documentContainer.addSubview(host)
+                footerHost = host
+            }
+        } else {
+            footerHost?.removeFromSuperview()
+            footerHost = nil
+        }
+        needsLayout = true
+    }
+
     func scrollToTop() {
         layoutSubtreeIfNeeded()
         contentView.scroll(to: NSPoint(x: 0, y: -contentView.contentInsets.top))
@@ -150,9 +168,16 @@ final class TrackScrollView: NSScrollView {
 
         let rows = table.numberOfRows
         let tableHeight = rows > 0 ? table.rect(ofRow: rows - 1).maxY : 0
+        let footerHeight: CGFloat
+        if let footerHost {
+            footerHost.frame.size.width = width
+            footerHeight = footerHost.fittingSize.height
+        } else {
+            footerHeight = 0
+        }
         let totalHeight = max(
             contentView.bounds.height - contentView.contentInsets.top,
-            heroHeight + headerHeight + tableHeight + Self.bottomInset
+            heroHeight + headerHeight + tableHeight + footerHeight + Self.bottomInset
         )
 
         let sizeChanged = documentContainer.frame.size != NSSize(width: width, height: totalHeight)
@@ -163,6 +188,7 @@ final class TrackScrollView: NSScrollView {
         if table.frame != targetTableFrame {
             table.frame = targetTableFrame
         }
+        footerHost?.frame = NSRect(x: 0, y: heroHeight + headerHeight + tableHeight, width: width, height: footerHeight)
         header?.needsDisplay = true
 
         if sizeChanged || needsInitialScrollToTop {

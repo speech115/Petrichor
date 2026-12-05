@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Songs: %lld, %@" : {
+      "comment" : "Album page footer: number of songs and total length.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Песен: %1$lld, %2$@"
+          }
+        }
+      }
+    },
     "Artists, Albums, Songs" : {
       "localizations" : {
         "ru" : {
