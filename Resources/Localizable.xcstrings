@@ -1520,7 +1520,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "В плейлист"
+            "value" : "Добавить в плейлист"
           }
         },
         "zh-Hans" : {
@@ -7840,7 +7840,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Слушать далее"
+            "value" : "Воспроизвести далее"
           }
         },
         "zh-Hans" : {
@@ -13631,6 +13631,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "повторять одну"
+          }
+        }
+      }
+    },
+    "Show Album in Library" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать альбом в медиатеке"
+          }
+        }
+      }
+    },
+    "Show Artist in Library" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать артиста в медиатеке"
           }
         }
       }

@@ -2,48 +2,39 @@ import SwiftUI
 
 @MainActor
 enum TrackContextMenu {
+    /// A song row's menu in the Music app's order, one group per separator:
+    /// Play, Add to Playlist, Play Next, Show Info, Show Album / Artist in
+    /// Library, the favorite toggle. Add to Queue and Reveal in Finder are ours.
     static func createMenuItems(
         for track: Track,
         playlistManager: PlaylistManager,
         currentContext: MenuContext
     ) -> [ContextMenuItem] {
-        var items: [ContextMenuItem] = []
-        
-        // Add playback items
-        items.append(contentsOf: createPlaybackItems(
-            for: track,
-            playlistManager: playlistManager,
-            currentContext: currentContext
-        ))
-        
-        // Add info item
-        items.append(createShowInfoItem(for: track))
-        
-        items.append(createRevealInFinderItem(for: track))
-        
-        items.append(.divider)
-        
-        // Add "Go to" submenu
-        items.append(createGoToMenu(for: track))
-        
-        items.append(.divider)
-        
-        // Add playlist items
-        items.append(contentsOf: createPlaylistItems(
-            for: track,
-            playlistManager: playlistManager
-        ))
-        
-        // Add context-specific items
-        items.append(contentsOf: createContextSpecificItems(
-            for: track,
-            playlistManager: playlistManager,
-            currentContext: currentContext
-        ))
-        
+        var items: [ContextMenuItem] = [
+            .button(title: String(localized: "Play"), icon: "play") {
+                switch currentContext {
+                case .library:
+                    playlistManager.playTrack(track, fromTracks: [track])
+                case .playlist(let playlist):
+                    if let index = playlist.tracks.firstIndex(of: track) {
+                        playlistManager.playTrackFromPlaylist(playlist, at: index)
+                    }
+                }
+            },
+            .divider,
+            playlistMenu(adding: [track], playlistManager: playlistManager),
+            .divider
+        ]
+        items += queueItems(for: [track], playlistManager: playlistManager)
+        items += [.divider] + trackItems(for: track, playlistManager: playlistManager)
+        if case .playlist(let playlist) = currentContext, playlist.type == .regular {
+            items += [.divider, .button(title: String(localized: "Remove from Playlist"), role: .destructive) {
+                playlistManager.removeTrackFromPlaylist(track: track, playlistID: playlist.id)
+            }]
+        }
         return items
     }
-    
+
     static func createMenuItems(
         for tracks: [Track],
         playlistManager: PlaylistManager,
@@ -56,205 +47,115 @@ enum TrackContextMenu {
                 currentContext: currentContext
             )
         }
-        
-        var items: [ContextMenuItem] = []
-        
-        items.append(contentsOf: createBulkPlaybackItems(
-            for: tracks,
-            playlistManager: playlistManager
-        ))
-        
-        items.append(.divider)
-        
-        items.append(contentsOf: createBulkPlaylistItems(
-            for: tracks,
-            playlistManager: playlistManager,
-            currentContext: currentContext
-        ))
-        
+
+        let allFavorited = tracks.allSatisfy { $0.isFavorite }
+        var items: [ContextMenuItem] = [
+            .button(title: String(localized: "Play"), icon: "play") {
+                if let firstTrack = tracks.first {
+                    playlistManager.playTrack(firstTrack, fromTracks: tracks)
+                }
+            },
+            .divider,
+            playlistMenu(adding: tracks, playlistManager: playlistManager),
+            .divider
+        ]
+        items += queueItems(for: tracks, playlistManager: playlistManager)
+        items += [
+            .divider,
+            .button(title: allFavorited ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")) {
+                playlistManager.toggleFavorite(for: tracks, setTo: !allFavorited)
+            }
+        ]
+        if case .playlist(let playlist) = currentContext, playlist.type == .regular {
+            items += [.divider, .button(title: String(localized: "Remove from Playlist"), role: .destructive) {
+                Task {
+                    await playlistManager.removeTracksFromPlaylist(tracks: tracks, playlistID: playlist.id)
+                }
+            }]
+        }
         return items
     }
-    
+
+    /// The player's "…" menu: the song's own groups, without playback.
     static func createPlayerViewMenuItems(
         for track: Track,
         playlistManager: PlaylistManager
     ) -> [ContextMenuItem] {
-        var items: [ContextMenuItem] = []
-        
-        // Add info item
-        items.append(createShowInfoItem(for: track))
-        
-        items.append(createRevealInFinderItem(for: track))
-        
-        items.append(.divider)
-        
-        // Add "Go to" submenu
-        items.append(createGoToMenu(for: track))
-        
-        items.append(.divider)
-        
-        // Add playlist items
-        items.append(contentsOf: createPlaylistItems(
-            for: track,
-            playlistManager: playlistManager
-        ))
-        
-        return items
+        [playlistMenu(adding: [track], playlistManager: playlistManager), .divider]
+            + trackItems(for: track, playlistManager: playlistManager)
     }
-    
-    // MARK: - Helper Methods
-    
-    private static func createPlaybackItems(
-        for track: Track,
-        playlistManager: PlaylistManager,
-        currentContext: MenuContext
-    ) -> [ContextMenuItem] {
-        var items: [ContextMenuItem] = []
-        
-        // Play
-        items.append(.button(title: String(localized: "Play"), icon: Icons.playFill) {
-            switch currentContext {
-            case .library:
-                playlistManager.playTrack(track, fromTracks: [track])
-            case .playlist(let playlist):
-                if let index = playlist.tracks.firstIndex(of: track) {
-                    playlistManager.playTrackFromPlaylist(playlist, at: index)
+
+    // MARK: - Groups
+
+    private static func queueItems(for tracks: [Track], playlistManager: PlaylistManager) -> [ContextMenuItem] {
+        [
+            .button(title: String(localized: "Play Next"), icon: "text.line.first.and.arrowtriangle.forward") {
+                for track in tracks.reversed() {
+                    playlistManager.playNext(track)
+                }
+            },
+            .button(title: String(localized: "Add to Queue")) {
+                for track in tracks {
+                    playlistManager.addToQueue(track)
                 }
             }
-        })
-        
-        // Play Next
-        items.append(.button(title: String(localized: "Play Next"), icon: "text.line.first.and.arrowtriangle.forward") {
-            playlistManager.playNext(track)
-        })
-        
-        // Add to Queue
-        items.append(.button(title: String(localized: "Add to Queue"), icon: "text.append") {
-            playlistManager.addToQueue(track)
-        })
-        
-        return items
+        ]
     }
-    
-    private static func createBulkPlaybackItems(
-        for tracks: [Track],
-        playlistManager: PlaylistManager
-    ) -> [ContextMenuItem] {
-        var items: [ContextMenuItem] = []
-        
-        // Play
-        items.append(.button(title: String(localized: "Play"), icon: Icons.playFill) {
-            if let firstTrack = tracks.first {
-                playlistManager.playTrack(firstTrack, fromTracks: tracks)
-            }
-        })
-        
-        // Play Next
-        items.append(.button(title: String(localized: "Play Next"), icon: "text.line.first.and.arrowtriangle.forward") {
-            for track in tracks.reversed() {
-                playlistManager.playNext(track)
-            }
-        })
-        
-        // Add to Queue
-        items.append(.button(title: String(localized: "Add to Queue"), icon: "text.append") {
-            for track in tracks {
-                playlistManager.addToQueue(track)
-            }
-        })
-        
-        return items
+
+    /// Show Info, Show Album / Artist in Library, the favorite toggle, Reveal in Finder.
+    private static func trackItems(for track: Track, playlistManager: PlaylistManager) -> [ContextMenuItem] {
+        [
+            .button(title: String(localized: "Show Info")) {
+                NotificationCenter.default.post(
+                    name: NSNotification.Name("ShowTrackInfo"),
+                    object: nil,
+                    userInfo: ["track": track]
+                )
+            },
+            .divider,
+            .button(title: String(localized: "Show Album in Library")) { goToAlbum(of: track) },
+            .button(title: String(localized: "Show Artist in Library")) { goToArtist(of: track) },
+            .divider,
+            .button(title: track.isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")) {
+                playlistManager.toggleFavorite(for: track)
+            },
+            .divider,
+            revealInFinderItem(for: track)
+        ]
     }
-    
-    private static func createShowInfoItem(for track: Track) -> ContextMenuItem {
-        .button(title: String(localized: "Show Info"), icon: Icons.infoCircle) {
-            NotificationCenter.default.post(
-                name: NSNotification.Name("ShowTrackInfo"),
-                object: nil,
-                userInfo: ["track": track]
-            )
-        }
-    }
-    
-    private static func createRevealInFinderItem(for track: Track) -> ContextMenuItem {
+
+    private static func revealInFinderItem(for track: Track) -> ContextMenuItem {
         #if os(macOS)
-        return .button(title: String(localized: "Reveal in Finder"), icon: "finder") {
+        return .button(title: String(localized: "Reveal in Finder")) {
             NSWorkspace.shared.selectFile(track.url.path, inFileViewerRootedAtPath: "")
         }
         #else
-        return .button(title: String(localized: "Copy File Path"), icon: "doc.on.doc") {
+        return .button(title: String(localized: "Copy File Path")) {
             UIPasteboard.general.string = track.url.path
         }
         #endif
     }
-    
-    private static func createGoToMenu(for track: Track) -> ContextMenuItem {
-        var goToItems: [ContextMenuItem] = []
-        
-        for filterType in LibraryFilterType.allCases {
-            if filterType.usesMultiArtistParsing {
-                goToItems.append(contentsOf: createMultiValueFilterItems(
-                    for: track,
-                    filterType: filterType
-                ))
-            } else {
-                goToItems.append(createSingleValueFilterItem(
-                    for: track,
-                    filterType: filterType
-                ))
+
+    /// Add to Playlist: New Playlist…, then every regular playlist, as plain
+    /// names. Adding a song a playlist already holds changes nothing.
+    private static func playlistMenu(adding tracks: [Track], playlistManager: PlaylistManager) -> ContextMenuItem {
+        var items: [ContextMenuItem] = [
+            .button(title: String(localized: "New Playlist...")) {
+                playlistManager.showCreatePlaylistModal(with: tracks)
             }
-        }
-        
-        return .menu(title: String(localized: "Go to"), icon: "arrow.up.right.square", items: goToItems)
-    }
-    
-    private static func createMultiValueFilterItems(
-        for track: Track,
-        filterType: LibraryFilterType
-    ) -> [ContextMenuItem] {
-        let value = filterType.getValue(from: track)
-        let parsedValues = ArtistParser.parse(
-            value,
-            unknownPlaceholder: filterType.unknownPlaceholder,
-            role: filterType.artistRole
-        )
-        
-        if parsedValues.count > 1 {
-            var subItems: [ContextMenuItem] = []
-            for parsedValue in parsedValues {
-                subItems.append(.button(title: parsedValue) {
-                    postGoToNotification(filterType: filterType, filterValue: parsedValue)
+        ]
+        let playlists = playlistManager.playlists.filter { $0.type == .regular }
+        if !playlists.isEmpty {
+            items.append(.divider)
+            for playlist in playlists {
+                items.append(.button(title: PlaylistDisplay.name(for: playlist)) {
+                    Task {
+                        await playlistManager.addTracksToPlaylist(tracks: tracks, playlistID: playlist.id)
+                    }
                 })
             }
-            return [
-                .menu(title: filterType.pluralDisplayName, items: subItems)
-            ]
-        } else {
-            let displayValue = parsedValues.first ?? filterType.unknownPlaceholder
-            return [
-                // swiftlint:disable:next localized_context_menu_title - dynamic filter category and value
-                .button(title: "\(filterType.pluralDisplayName): \(filterType.localizedDisplay(displayValue))") {
-                    postGoToNotification(filterType: filterType, filterValue: displayValue)
-                }
-            ]
         }
-    }
-    
-    private static func createSingleValueFilterItem(
-        for track: Track,
-        filterType: LibraryFilterType
-    ) -> ContextMenuItem {
-        let value = filterType.getValue(from: track)
-        let displayValue = value.isEmpty ? filterType.unknownPlaceholder : value
-
-        // swiftlint:disable:next localized_context_menu_title - dynamic filter category and value
-        return .button(title: "\(filterType.pluralDisplayName): \(filterType.localizedDisplay(displayValue))") {
-            postGoToNotification(
-                filterType: filterType,
-                filterValue: displayValue,
-                albumId: filterType == .albums ? track.albumId : nil
-            )
-        }
+        return .menu(title: String(localized: "Add to Playlist"), items: items)
     }
 
     /// Opens the track's album page; titles aren't unique, so the album id goes along.
@@ -284,128 +185,7 @@ enum TrackContextMenu {
         userInfo["albumId"] = albumId
         NotificationCenter.default.post(name: .goToLibraryFilter, object: nil, userInfo: userInfo)
     }
-    
-    static func createPlaylistItems(
-        for track: Track,
-        playlistManager: PlaylistManager
-    ) -> [ContextMenuItem] {
-        var items: [ContextMenuItem] = []
-        
-        // Cache playlists to avoid repeated access
-        let playlists = playlistManager.playlists.filter { $0.type == .regular }
-        
-        // Create playlist items more efficiently
-        var playlistItems: [ContextMenuItem] = []
-        
-        // Create new playlist item
-        playlistItems.append(.button(title: String(localized: "New Playlist...")) {
-            playlistManager.showCreatePlaylistModal(with: [track])
-        })
-        
-        // Add to existing playlists - optimize the containment check
-        if !playlists.isEmpty {
-            playlistItems.append(.divider)
-            
-            // Pre-compute track ID for efficiency
-            let trackId = track.trackId
-            
-            for playlist in playlists {
-                let isInPlaylist = trackId != nil && playlistManager.playlistContainsTrack(track, in: playlist)
-                let playlistName = PlaylistDisplay.name(for: playlist)
-                let title = isInPlaylist ? "✓ \(playlistName)" : playlistName
-                
-                playlistItems.append(.button(title: title) {
-                    playlistManager.updateTrackInPlaylist(
-                        track: track,
-                        playlist: playlist,
-                        add: !isInPlaylist
-                    )
-                })
-            }
-        }
-        
-        items.append(.menu(title: String(localized: "Add to Playlist"), icon: "text.badge.plus", items: playlistItems))
-        
-        items.append(
-            .button(
-                title: track.isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites"),
-                icon: track.isFavorite ? Icons.starFill : Icons.star
-            ) { playlistManager.toggleFavorite(for: track) }
-        )
-        
-        return items
-    }
-    
-    private static func createBulkPlaylistItems(
-        for tracks: [Track],
-        playlistManager: PlaylistManager,
-        currentContext: MenuContext
-    ) -> [ContextMenuItem] {
-        var items: [ContextMenuItem] = []
-        
-        let playlists = playlistManager.playlists.filter { $0.type == .regular }
-        var playlistItems: [ContextMenuItem] = []
-        
-        playlistItems.append(.button(title: String(localized: "New Playlist...")) {
-            playlistManager.showCreatePlaylistModal(with: tracks)
-        })
-        
-        if !playlists.isEmpty {
-            playlistItems.append(.divider)
-            
-            for playlist in playlists {
-                playlistItems.append(.button(title: PlaylistDisplay.name(for: playlist)) {
-                    Task {
-                        await playlistManager.addTracksToPlaylist(tracks: tracks, playlistID: playlist.id)
-                    }
-                })
-            }
-        }
-        
-        items.append(.menu(title: String(localized: "Add to Playlist"), icon: "text.badge.plus", items: playlistItems))
-        
-        let allFavorited = tracks.allSatisfy { $0.isFavorite }
-        let title = allFavorited ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")
-        items.append(.button(title: title, icon: Icons.star) {
-            playlistManager.toggleFavorite(for: tracks, setTo: !allFavorited)
-        })
-        
-        if case .playlist(let playlist) = currentContext, playlist.type == .regular {
-            items.append(.button(title: String(localized: "Remove from Playlist"), icon: Icons.trash, role: .destructive) {
-                Task {
-                    await playlistManager.removeTracksFromPlaylist(tracks: tracks, playlistID: playlist.id)
-                }
-            })
-        }
-        
-        return items
-    }
 
-    private static func createContextSpecificItems(
-        for track: Track,
-        playlistManager: PlaylistManager,
-        currentContext: MenuContext
-    ) -> [ContextMenuItem] {
-        var items: [ContextMenuItem] = []
-        
-        switch currentContext {
-        case .playlist(let playlist):
-            if playlist.type == .regular {
-                items.append(.button(title: String(localized: "Remove from Playlist"), icon: Icons.trash, role: .destructive) {
-                    playlistManager.removeTrackFromPlaylist(
-                        track: track,
-                        playlistID: playlist.id
-                    )
-                })
-            }
-            
-        case .library:
-            break
-        }
-        
-        return items
-    }
-    
     enum MenuContext {
         case library
         case playlist(Playlist)
