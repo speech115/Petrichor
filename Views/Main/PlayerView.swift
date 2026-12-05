@@ -9,6 +9,7 @@ import SwiftUI
 struct PlayerView: View {
     @EnvironmentObject var playbackManager: PlaybackManager
     @EnvironmentObject var playlistManager: PlaylistManager
+    @EnvironmentObject var libraryManager: LibraryManager
     @Binding var rightSidebarContent: RightSidebarContent
 
     /// The volume slider is open in place of the panel buttons.
@@ -92,15 +93,19 @@ struct PlayerView: View {
             }
 
             Button {
-                playbackManager.togglePlayPause()
+                if hasCurrentTrack {
+                    playbackManager.togglePlayPause()
+                } else {
+                    playLibrary()
+                }
             } label: {
                 PlayPauseIcon(isPlaying: playbackManager.isPlaying, size: 22, color: .primary)
                     .frame(width: 36, height: 36)
                     .contentShape(Rectangle())
-                    .opacity(hasCurrentTrack ? 1 : Self.disabledOpacity)
+                    .opacity(canPlay ? 1 : Self.disabledOpacity)
             }
             .buttonStyle(ControlButtonStyle())
-            .disabled(!hasCurrentTrack)
+            .disabled(!canPlay)
             .accessibilityLabel(playbackManager.isPlaying ? String(localized: "Pause Playback") : String(localized: "Play"))
             .help(playbackManager.isPlaying ? String(localized: "Pause Playback") : String(localized: "Play"))
             .id("playPause")
@@ -302,6 +307,20 @@ struct PlayerView: View {
 
     private static let disabledOpacity: Double = 0.3
     private static let panelButtonSide: CGFloat = 36
+
+    /// As in the Music app, Play with nothing loaded starts the library.
+    private var canPlay: Bool {
+        hasCurrentTrack || libraryManager.totalTrackCount > 0
+    }
+
+    private func playLibrary() {
+        let tracks = libraryManager.getAllTracks().sorted {
+            $0.title.localizedStandardCompare($1.title) == .orderedAscending
+        }
+        guard let first = tracks.first else { return }
+        playlistManager.playTrack(first, fromTracks: tracks)
+        playlistManager.currentQueueSource = .library
+    }
 
     private var hasCurrentTrack: Bool {
         playbackManager.currentTrack != nil
