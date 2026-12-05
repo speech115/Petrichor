@@ -255,8 +255,9 @@ final class FavoriteCellView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        // 20 pt from the star's center to the artwork, as in the Music app.
-        button.frame = NSRect(x: bounds.maxX - 12, y: bounds.minY, width: 12, height: bounds.height)
+        // 20 pt from the star's center to the artwork and a 28 pt wide hit
+        // area, as in the Music app.
+        button.frame = NSRect(x: bounds.maxX - 31, y: bounds.minY, width: 28, height: bounds.height)
     }
 
     @objc
@@ -305,7 +306,7 @@ final class MoreCellView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        button.frame = NSRect(x: 4, y: bounds.minY, width: 24, height: bounds.height)
+        button.frame = NSRect(x: 3.5, y: bounds.minY, width: 24, height: bounds.height)
     }
 
     @objc
@@ -339,7 +340,7 @@ final class TrackRowView: NSTableRowView {
         if let tableView = superview as? NSTableView {
             let moreColumn = tableView.column(withIdentifier: NSUserInterfaceItemIdentifier("more"))
             if moreColumn >= 0, let cell = view(atColumn: moreColumn) as? NSView {
-                return min(bounds.width, cell.frame.minX + 28)
+                return min(bounds.width, cell.frame.minX + 36)
             }
         }
         return bounds.width - 28
