@@ -451,7 +451,11 @@ struct TrackTable: NSViewRepresentable {
             switch item {
             case let .button(title, _, _, action):
                 let menuItem = ClosureMenuItem(title: title, action: action)
-                menuItem.image = item.icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+                if let icon = item.icon {
+                    // macOS hides menu images by default; the Music app shows its few.
+                    menuItem.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+                    menuItem.preferredImageVisibility = .visible
+                }
                 return menuItem
             case let .menu(title, _, items):
                 let menuItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
