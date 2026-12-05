@@ -313,6 +313,8 @@ extension Notification.Name {
     static let focusSearchField = Notification.Name("FocusSearchField")
 
     static let toggleImmersivePlayer = Notification.Name("ToggleImmersivePlayer")
+    /// Opens or closes a main-window side panel; the object is its `RightSidebarContent`.
+    static let toggleSidePanel = Notification.Name("ToggleSidePanel")
 }
 
 // MARK: - Icon Helpers

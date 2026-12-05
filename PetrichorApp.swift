@@ -156,6 +156,7 @@ extension PetrichorApp {
             Menu {
                 newPlaylistMenuItem()
                 newPlaylistFromSelectionMenuItem()
+                newSmartPlaylistMenuItem()
             } label: {
                 Label("New", systemImage: "plus.square")
             }
@@ -229,6 +230,15 @@ extension PetrichorApp {
         .keyboardShortcut("n", modifiers: [.command, .shift])
     }
 
+    private func newSmartPlaylistMenuItem() -> some View {
+        Button {
+            appCoordinator?.playlistManager.showCreateSmartPlaylistModal()
+        } label: {
+            Label("Smart Playlist", systemImage: Icons.musicNoteList)
+        }
+        .keyboardShortcut("n", modifiers: [.command, .option])
+    }
+
     // MARK: - Library Menu Items
 
     private func addFolderMenuItem() -> some View {
@@ -247,7 +257,6 @@ extension PetrichorApp {
         } label: {
             Label("Refresh Library Folders", systemImage: Icons.arrowClockwise)
         }
-        .keyboardShortcut("r", modifiers: [.command, .shift])
     }
 
     // MARK: - Playlists Menu Items
@@ -272,28 +281,68 @@ extension PetrichorApp {
 
     @CommandsBuilder
     private func playbackMenuCommands() -> some Commands {
-        CommandMenu("Playback") {
+        // The Music app's Controls menu, shortcuts included.
+        CommandMenu("Controls") {
             playPauseMenuItem()
-            favoriteMenuItem()
+            stopMenuItem()
+            nextMenuItem()
+            previousMenuItem()
+            seekForwardMenuItem()
+            seekBackwardMenuItem()
 
             Divider()
 
-            shuffleMenuItem()
-            repeatMenuItem()
-
-            Divider()
-
-            navigationMenuItems()
+            goToCurrentSongMenuItem()
 
             Divider()
 
             volumeMenuItems()
+
+            Divider()
+
+            shuffleMenu()
+            repeatMenu()
         }
+
+        // The Music app's Song menu, acting on the song that is playing.
+        CommandMenu("Song") {
+            songInfoMenuItem()
+
+            Divider()
+
+            Button("Show Album in Library") {
+                currentTrack.map(TrackContextMenu.goToAlbum(of:))
+            }
+            .disabled(currentTrack == nil)
+
+            Button("Show Artist in Library") {
+                currentTrack.map(TrackContextMenu.goToArtist(of:))
+            }
+            .disabled(currentTrack == nil)
+
+            Divider()
+
+            favoriteMenuItem()
+
+            Divider()
+
+            Button("Reveal in Finder") {
+                if let track = currentTrack {
+                    NSWorkspace.shared.selectFile(track.url.path, inFileViewerRootedAtPath: "")
+                }
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(currentTrack == nil)
+        }
+    }
+
+    private var currentTrack: Track? {
+        appCoordinator?.playbackManager.currentTrack
     }
 
     private func playPauseMenuItem() -> some View {
         Button {
-            if appCoordinator?.playbackManager.currentTrack != nil {
+            if currentTrack != nil {
                 appCoordinator?.playbackManager.togglePlayPause()
             }
         } label: {
@@ -305,62 +354,95 @@ extension PetrichorApp {
             )
         }
         .keyboardShortcut(" ", modifiers: [])
-        .disabled(appCoordinator?.playbackManager.currentTrack == nil)
+        .disabled(currentTrack == nil)
+    }
+
+    private func stopMenuItem() -> some View {
+        Button("Stop") {
+            appCoordinator?.playbackManager.stop()
+        }
+        .keyboardShortcut(".", modifiers: .command)
+        .disabled(currentTrack == nil)
+    }
+
+    private func goToCurrentSongMenuItem() -> some View {
+        Button("Go to Current Song") {
+            currentTrack.map(TrackContextMenu.goToAlbum(of:))
+        }
+        .keyboardShortcut("l", modifiers: .command)
+        .disabled(currentTrack == nil)
+    }
+
+    private func songInfoMenuItem() -> some View {
+        Button("Get Info") {
+            if let track = currentTrack {
+                NotificationCenter.default.post(name: .showTrackInfo, object: nil, userInfo: ["track": track])
+            }
+        }
+        .keyboardShortcut("i", modifiers: .command)
+        .disabled(currentTrack == nil)
     }
 
     private func favoriteMenuItem() -> some View {
         Button {
-            if let track = appCoordinator?.playbackManager.currentTrack {
+            if let track = currentTrack {
                 appCoordinator?.playlistManager.toggleFavorite(for: track)
                 menuUpdateTrigger = UUID()
             }
         } label: {
-            let isFavorite = appCoordinator?.playbackManager.currentTrack?.isFavorite == true
+            let isFavorite = currentTrack?.isFavorite == true
 
             Label(
                 isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites"),
                 systemImage: isFavorite ? Icons.starFill : Icons.star
             )
         }
-        .keyboardShortcut("f", modifiers: [.command, .shift])
-        .disabled(appCoordinator?.playbackManager.currentTrack == nil)
+        .disabled(currentTrack == nil)
         .id(menuUpdateTrigger)
     }
 
-    private func shuffleMenuItem() -> some View {
-        Toggle(isOn: Binding(
-            get: { appCoordinator?.playlistManager.isShuffleEnabled ?? false },
-            set: { _ in
-                appCoordinator?.playlistManager.toggleShuffle()
-                menuUpdateTrigger = UUID()
+    private func shuffleMenu() -> some View {
+        Menu("Shuffling") {
+            ForEach([true, false], id: \.self) { isOn in
+                Toggle(isOn: Binding(
+                    get: { appCoordinator?.playlistManager.isShuffleEnabled == isOn },
+                    set: { _ in
+                        guard let playlistManager = appCoordinator?.playlistManager,
+                              playlistManager.isShuffleEnabled != isOn else { return }
+                        playlistManager.toggleShuffle()
+                        menuUpdateTrigger = UUID()
+                    }
+                )) {
+                    if isOn { Text("Turn On") } else { Text("Turn Off") }
+                }
             }
-        )) {
-            Label("Shuffle Mode", systemImage: Icons.shuffleFill)
         }
-        .keyboardShortcut("s", modifiers: .command)
         .id(menuUpdateTrigger)
     }
 
-    private func repeatMenuItem() -> some View {
-        Button {
-            appCoordinator?.playlistManager.toggleRepeatMode()
-            menuUpdateTrigger = UUID()
-        } label: {
-            Label(
-                repeatModeLabel,
-                systemImage: Icons.repeatFill
-            )
+    private func repeatMenu() -> some View {
+        Menu("Repeat") {
+            ForEach([RepeatMode.off, .all, .one], id: \.self) { mode in
+                Toggle(isOn: Binding(
+                    get: { appCoordinator?.playlistManager.repeatMode == mode },
+                    set: { _ in
+                        guard let playlistManager = appCoordinator?.playlistManager else { return }
+                        // The manager only cycles off → all → one.
+                        for _ in 0..<3 where playlistManager.repeatMode != mode {
+                            playlistManager.toggleRepeatMode()
+                        }
+                        menuUpdateTrigger = UUID()
+                    }
+                )) {
+                    switch mode {
+                    case .off: Text("Repeat Mode Off")
+                    case .all: Text("Repeat Mode All")
+                    case .one: Text("Repeat Mode One")
+                    }
+                }
+            }
         }
-        .keyboardShortcut("r", modifiers: .command)
         .id(menuUpdateTrigger)
-    }
-
-    @ViewBuilder
-    private func navigationMenuItems() -> some View {
-        nextMenuItem()
-        previousMenuItem()
-        seekForwardMenuItem()
-        seekBackwardMenuItem()
     }
 
     private func nextMenuItem() -> some View {
@@ -432,7 +514,15 @@ extension PetrichorApp {
     @ViewBuilder
     private func volumeMenuItems() -> some View {
         volumeUpMenuItem()
+        Button("Set Volume to Maximum") {
+            appCoordinator?.playbackManager.setVolume(1.0)
+        }
+        .keyboardShortcut(.upArrow, modifiers: [.command, .shift])
         volumeDownMenuItem()
+        Button("Set Volume to Minimum") {
+            appCoordinator?.playbackManager.setVolume(0.0)
+        }
+        .keyboardShortcut(.downArrow, modifiers: [.command, .shift])
     }
 
     private func volumeUpMenuItem() -> some View {
@@ -495,7 +585,8 @@ extension PetrichorApp {
                     systemImage: Icons.immersive
                 )
             }
-            .keyboardShortcut("f", modifiers: [.command, .option])
+            // The Music app's full-screen player, Now Playing, sits on ⇧⌘F.
+            .keyboardShortcut("f", modifiers: [.command, .shift])
             .disabled(appCoordinator?.playbackManager.currentTrack == nil)
 
             Divider()
@@ -508,6 +599,14 @@ extension PetrichorApp {
     private func viewMenuCommands() -> some Commands {
         CommandGroup(after: .toolbar) {
             focusSearchMenuItem()
+            Button("Show Playing Next") {
+                NotificationCenter.default.post(name: .toggleSidePanel, object: RightSidebarContent.queue)
+            }
+            .keyboardShortcut("u", modifiers: [.command, .option])
+            Button("Show Song Lyrics") {
+                NotificationCenter.default.post(name: .toggleSidePanel, object: RightSidebarContent.lyrics)
+            }
+            .keyboardShortcut("u", modifiers: [.command, .control])
             miniPlayerOnTopToggle()
         }
     }
@@ -527,7 +626,7 @@ extension PetrichorApp {
                 systemImage: Icons.magnifyingGlass
             )
         }
-        .keyboardShortcut("f", modifiers: .command)
+        .keyboardShortcut("f", modifiers: [.command, .option])
     }
 
     // MARK: - Help Menu Commands
