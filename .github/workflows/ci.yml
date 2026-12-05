@@ -15,6 +15,9 @@ on:
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
+  # Nightly benchmark on main (only the perf job runs, see `changes`).
+  schedule:
+    - cron: '0 2 * * *'
 
 # Cancel superseded runs on the same ref. PRs cancel-in-progress (push a new
 # commit, the old run dies); main/tag runs are left to finish so release checks
@@ -57,6 +60,7 @@ jobs:
       code: ${{ steps.diff.outputs.code }}
       macos: ${{ steps.diff.outputs.macos }}
       ios: ${{ steps.diff.outputs.ios }}
+      perf: ${{ steps.diff.outputs.perf }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -72,12 +76,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
+          # The benchmark never gates a PR: on the same iOS code testLaunch
+          # ranged 2.7-6.9 s across hosted runners. It runs on main as a signal.
           everything() {
             echo "$1: building both platforms"
             printf 'code=true\nmacos=true\nios=true\n' >> "$GITHUB_OUTPUT"
+            if [ "$EVENT" = "pull_request" ]; then echo "perf=false"; else echo "perf=true"; fi >> "$GITHUB_OUTPUT"
             exit 0
           }
           case "$EVENT" in
+            schedule)
+              echo "Nightly run: benchmark only"
+              printf 'code=true\nmacos=false\nios=false\nperf=true\n' >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
             pull_request) BASE=HEAD^1 ;;
             # Not github.event.before: concurrency cancels queued main runs and
             # a run can fail, so the previous tip may never have been checked.
@@ -95,6 +107,11 @@ jobs:
           echo "Diffing $BASE..HEAD"
           python3 .github/scripts/affected-targets.py "$BASE" HEAD > "$RUNNER_TEMP/flags" \
             || everything "classification failed"
+          if [ "$EVENT" = "push" ] && grep -qx 'ios=true' "$RUNNER_TEMP/flags"; then
+            echo "perf=true" >> "$RUNNER_TEMP/flags"
+          else
+            echo "perf=false" >> "$RUNNER_TEMP/flags"
+          fi
           cat "$RUNNER_TEMP/flags" >> "$GITHUB_OUTPUT"
           cat "$RUNNER_TEMP/flags"
 
@@ -424,6 +441,10 @@ jobs:
   # measure; perf-gate.py compares the medians with .github/perf-budget.json,
   # whose bounds leave room for the noise of a shared hosted runner, so the
   # gate catches regressions of the "2x slower" kind, not a few percent.
+  # A signal, not a merge gate: it runs on pushes to main that touch an iOS
+  # target, nightly and on manual runs, never on PRs. On identical iOS code
+  # testLaunch ranged 2.7-6.9 s across hosted runners and a quarter of runs
+  # hit UI-query timeouts, so a red benchmark marks the job, not the run.
   perf:
     name: Benchmark (iOS)
     runs-on: macos-26
@@ -431,8 +452,9 @@ jobs:
     env:
       XCODE_VERSION: '26.6'
     timeout-minutes: 60
+    continue-on-error: true
     needs: [changes]
-    if: needs.changes.outputs.ios == 'true'
+    if: needs.changes.outputs.perf == 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -779,7 +801,8 @@ jobs:
   # Single required status for branch protection. Each macOS-runner job must
   # succeed when `changes` says its platform is affected and must skip when
   # not, so a broken filter cannot pass silently in either direction. Release
-  # is skipped only for manual dispatches.
+  # is skipped only for manual dispatches. The benchmark is reported, not
+  # required.
   ci-summary:
     name: CI Summary
     runs-on: ubuntu-latest
@@ -798,6 +821,7 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           MACOS: ${{ needs.changes.outputs.macos }}
           IOS: ${{ needs.changes.outputs.ios }}
+          PERF: ${{ needs.changes.outputs.perf }}
           LINT_RESULT: ${{ needs.lint.result }}
           ACTIONLINT_RESULT: ${{ needs.actionlint.result }}
           BUILD_RESULT: ${{ needs.build-analyze.result }}
