@@ -767,8 +767,8 @@ private final class TrackTitleCellView: NSTableCellView {
     private let placeholder = NSImageView()
     private let dimmer = NSView()
     private let playButton = NSButton()
-    /// The Music app's "now playing" mark over the cover: animated bars.
-    private let equalizer = NSImageView()
+    /// The Music app's "now playing" mark over the cover: bouncing bars.
+    private let equalizer = NowPlayingBarsView()
     private let label = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private var rowSize: TableRowSize = .expanded
@@ -803,9 +803,6 @@ private final class TrackTitleCellView: NSTableCellView {
         subtitleLabel.font = .systemFont(ofSize: 13)
         subtitleLabel.textColor = .secondaryLabelColor
 
-        equalizer.image = .symbol("waveform", size: 20)
-        equalizer.contentTintColor = .white
-
         [artwork, placeholder, dimmer, equalizer, playButton, label, subtitleLabel].forEach(addSubview)
         textField = label
     }
@@ -836,16 +833,13 @@ private final class TrackTitleCellView: NSTableCellView {
         let expanded = rowSize == .expanded
         let showsButton = isCurrent || isSelected
         artwork.isHidden = !expanded
-        dimmer.isHidden = !(expanded && showsButton)
         playButton.isHidden = !showsButton
         // The playing row shows the bars; the button over them still pauses.
         let showsEqualizer = expanded && isCurrent && isPlaying
         equalizer.isHidden = !showsEqualizer
-        if showsEqualizer {
-            equalizer.addSymbolEffect(.variableColor.iterative, options: .repeating)
-        } else {
-            equalizer.removeAllSymbolEffects()
-        }
+        equalizer.isAnimating = showsEqualizer
+        // The Music app leaves the playing row's cover undimmed under its bars.
+        dimmer.isHidden = !(expanded && showsButton) || showsEqualizer
         let symbol = isCurrent && isPlaying ? Icons.pauseFill : Icons.playFill
         playButton.image = showsEqualizer ? nil : .symbol(symbol, size: expanded ? 20 : 14)
         playButton.contentTintColor = expanded ? .white : .labelColor
