@@ -178,9 +178,10 @@ struct EntityDetailView: View {
     // MARK: - Header
 
     /// Matches Apple Music's album & artist header: title vertically centered
-    /// beside the 240 pt cover, controls aligned to its bottom edge.
+    /// beside the cover, controls aligned to its bottom edge. An album page
+    /// uses the playlist page's insets, as in the Music app.
     private var entityHeader: some View {
-        EntityHeader {
+        PlaylistHeader(insets: headerInsets) {
             HStack(alignment: .bottom, spacing: 32) {
                 entityArtwork
 
@@ -200,6 +201,12 @@ struct EntityDetailView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var headerInsets: EdgeInsets {
+        entity is AlbumEntity
+            ? DetailPageStyle.coverHeaderInsets
+            : EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20)
     }
 
     private var displayedArtworkData: Data? {
