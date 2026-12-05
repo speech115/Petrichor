@@ -59,7 +59,7 @@ struct LibrarySidebarView: View {
                     } else if !oldValue.isEmpty && newValue.isEmpty {
                         // Exiting search mode - select first available item if current selection is "All"
                         if let currentSelection = selectedFilterItem, currentSelection.isAllItem {
-                            if !filteredItems.isEmpty {
+                            if autoSelectsFirstItem, !filteredItems.isEmpty {
                                 selectedFilterItem = filteredItems.first
                                 if let filterItem = selectedFilterItem {
                                     selectedSidebarItem = LibrarySidebarItem(filterItem: filterItem)
@@ -156,6 +156,12 @@ struct LibrarySidebarView: View {
 
     // MARK: - Helper Methods
 
+    /// The Music app opens Artists on "Select an Artist" rather than on the
+    /// first artist; the other browsers still open on their first item.
+    private var autoSelectsFirstItem: Bool {
+        selectedFilterType != .artists
+    }
+
     private func initializeSelection() {
         // When not in search mode and no selection exists, select the first item if available
         if selectedFilterItem == nil {
@@ -163,7 +169,7 @@ struct LibrarySidebarView: View {
                 // In search mode, we can still use the "All" item
                 let allItem = LibraryFilterItem.allItem(for: selectedFilterType, totalCount: libraryManager.searchResults.count)
                 selectedFilterItem = allItem
-            } else if !filteredItems.isEmpty {
+            } else if autoSelectsFirstItem, !filteredItems.isEmpty {
                 // Not in search mode, select the first available item
                 selectedFilterItem = filteredItems.first
             }
@@ -223,7 +229,7 @@ struct LibrarySidebarView: View {
             let allItem = LibraryFilterItem.allItem(for: newType, totalCount: totalCount)
             selectedFilterItem = allItem
             selectedSidebarItem = LibrarySidebarItem(allItemFor: newType, count: totalCount)
-        } else if !filteredItems.isEmpty {
+        } else if autoSelectsFirstItem, !filteredItems.isEmpty {
             // Not in search mode, select the first available item
             selectedFilterItem = filteredItems.first
             if let filterItem = selectedFilterItem {
