@@ -82,21 +82,6 @@ struct PlaylistHeader<Content: View>: View {
     }
 }
 
-struct EntityHeader<Content: View>: View {
-    let content: () -> Content
-
-    init(@ViewBuilder content: @escaping () -> Content) {
-        self.content = content
-    }
-
-    var body: some View {
-        content()
-            .padding(.horizontal, 20)
-            .padding(.vertical, 20)
-            .frame(maxWidth: .infinity)
-    }
-}
-
 // MARK: - Common Header Text Styles
 
 struct HeaderTitleStyle: ViewModifier {

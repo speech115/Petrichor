@@ -5,20 +5,12 @@ struct PlaylistDetailView: View {
 
     @EnvironmentObject var playlistManager: PlaylistManager
     @State private var selectedTrackID: String?
-    @State private var gradientColors: [Color] = []
-    @State private var gradientRevision: UInt64 = 0
     @State private var artworkData: Data?
     /// The toolbar's "Find in Playlist" text.
     @State private var searchText = ""
 
-    @AppStorage("useArtworkColors")
-    private var useArtworkColors = true
-
     @AppStorage("trackTableRowSize")
     private var trackTableRowSize: TableRowSize = .expanded
-
-    @Environment(\.colorScheme)
-    var colorScheme
 
     @State private var playlistSortOrder = [TrackSortField.dateAdded.getComparator(ascending: true)]
 
@@ -52,14 +44,12 @@ struct PlaylistDetailView: View {
                     }
                 }
             }
-            .artworkWash(gradientColors)
             .toolbar { playlistToolbar }
             .task(id: playlistArtworkTaskID) {
                 let fresh = await playlist.warmArtworkCacheIfNeeded()
                 // nil with empty tracks means "not loaded yet", not "no artwork"
                 if fresh == nil && playlist.tracks.isEmpty { return }
                 artworkData = fresh
-                updateGradientColors()
             }
             .onChange(of: playlistID) {
                 // Fired when this view is reused for a different playlist.
@@ -79,12 +69,6 @@ struct PlaylistDetailView: View {
                 }
                 loadPlaylistTracksIfNeeded()
                 loadSortPreference()
-            }
-            .onChange(of: colorScheme) {
-                updateGradientColors()
-            }
-            .onChange(of: useArtworkColors) {
-                updateGradientColors()
             }
         } else {
             playlistNotFoundView
@@ -379,34 +363,6 @@ struct PlaylistDetailView: View {
     /// the reused view never flashes the previous playlist's artwork.
     private func seedArtworkFromCache() {
         artworkData = playlist?.artworkData
-        updateGradientColors()
-    }
-
-    private func updateGradientColors() {
-        gradientRevision &+= 1
-        let revision = gradientRevision
-        guard useArtworkColors,
-              let playlist = playlist,
-              let artworkData = artworkData else {
-            gradientColors = []
-            return
-        }
-        let playlistID = playlist.id
-        let isDark = colorScheme == .dark
-        Task { @MainActor in
-            let resolved = await ImageUtils.cachedBackgroundGradientColors(
-                id: playlistID.uuidString,
-                imageData: artworkData,
-                isDark: isDark
-            )
-            guard !Task.isCancelled,
-                  gradientRevision == revision,
-                  self.playlist?.id == playlistID,
-                  useArtworkColors,
-                  self.artworkData == artworkData,
-                  (colorScheme == .dark) == isDark else { return }
-            gradientColors = resolved
-        }
     }
 
     private var playlistArtworkTaskID: String {
