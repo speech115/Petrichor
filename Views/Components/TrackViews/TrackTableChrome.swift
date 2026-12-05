@@ -276,7 +276,7 @@ final class MoreCellView: NSTableCellView {
         button.imagePosition = .imageOnly
         button.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
-        button.contentTintColor = .labelColor
+        button.contentTintColor = .secondaryLabelColor
         button.target = self
         button.action = #selector(tapped)
         button.setAccessibilityLabel(String(localized: "More"))
@@ -290,6 +290,17 @@ final class MoreCellView: NSTableCellView {
 
     func configure(action: @escaping (NSView) -> Void) {
         self.action = action
+    }
+
+    /// Dim at rest and full strength while the pointer is over its row, as
+    /// the Music app's "…".
+    var isRowHovered = false {
+        didSet { button.contentTintColor = isRowHovered ? .labelColor : .secondaryLabelColor }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        isRowHovered = false
     }
 
     override func layout() {
@@ -336,6 +347,38 @@ final class TrackRowView: NSTableRowView {
 
     override var isSelected: Bool {
         didSet { needsDisplay = true }
+    }
+
+    private var isHovered = false {
+        didSet {
+            guard oldValue != isHovered, let tableView = superview as? NSTableView else { return }
+            let moreColumn = tableView.column(withIdentifier: NSUserInterfaceItemIdentifier("more"))
+            guard moreColumn >= 0 else { return }
+            (view(atColumn: moreColumn) as? MoreCellView)?.isRowHovered = isHovered
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self
+        ))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        isHovered = false
     }
 
     /// AppKit's override point for the grid's horizontal line: the same line

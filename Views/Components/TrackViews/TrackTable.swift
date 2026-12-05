@@ -767,6 +767,8 @@ private final class TrackTitleCellView: NSTableCellView {
     private let placeholder = NSImageView()
     private let dimmer = NSView()
     private let playButton = NSButton()
+    /// The Music app's "now playing" mark over the cover: animated bars.
+    private let equalizer = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private var rowSize: TableRowSize = .expanded
@@ -801,7 +803,10 @@ private final class TrackTitleCellView: NSTableCellView {
         subtitleLabel.font = .systemFont(ofSize: 13)
         subtitleLabel.textColor = .secondaryLabelColor
 
-        [artwork, placeholder, dimmer, playButton, label, subtitleLabel].forEach(addSubview)
+        equalizer.image = .symbol("waveform", size: 20)
+        equalizer.contentTintColor = .white
+
+        [artwork, placeholder, dimmer, equalizer, playButton, label, subtitleLabel].forEach(addSubview)
         textField = label
     }
 
@@ -824,7 +829,7 @@ private final class TrackTitleCellView: NSTableCellView {
         self.rowSize = rowSize
         self.action = action
         label.stringValue = track.title
-        label.font = .systemFont(ofSize: 13, weight: isCurrent ? .semibold : .regular)
+        label.font = .systemFont(ofSize: 13)
         subtitleLabel.stringValue = subtitle ?? ""
         subtitleLabel.isHidden = subtitle == nil
 
@@ -833,8 +838,16 @@ private final class TrackTitleCellView: NSTableCellView {
         artwork.isHidden = !expanded
         dimmer.isHidden = !(expanded && showsButton)
         playButton.isHidden = !showsButton
+        // The playing row shows the bars; the button over them still pauses.
+        let showsEqualizer = expanded && isCurrent && isPlaying
+        equalizer.isHidden = !showsEqualizer
+        if showsEqualizer {
+            equalizer.addSymbolEffect(.variableColor.iterative, options: .repeating)
+        } else {
+            equalizer.removeAllSymbolEffects()
+        }
         let symbol = isCurrent && isPlaying ? Icons.pauseFill : Icons.playFill
-        playButton.image = .symbol(symbol, size: expanded ? 20 : 14)
+        playButton.image = showsEqualizer ? nil : .symbol(symbol, size: expanded ? 20 : 14)
         playButton.contentTintColor = expanded ? .white : .labelColor
 
         if expanded {
@@ -889,6 +902,7 @@ private final class TrackTitleCellView: NSTableCellView {
             artwork.frame = box
             dimmer.frame = box
             placeholder.frame = box
+            equalizer.frame = box
             playButton.frame = box
         } else {
             playButton.frame = NSRect(x: x, y: midY - 10, width: 20, height: 20)
