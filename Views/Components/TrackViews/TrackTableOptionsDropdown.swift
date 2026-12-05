@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Sort Field Enum
+// MARK: - Sort Field Enum (ci-exp: замер времени CI)
 //
 // The base `TrackSortField` declaration lives in `Models/Enums/TrackSortField.swift`
 // (shared with iOS via `PlaylistSortManager`). Everything below is the
