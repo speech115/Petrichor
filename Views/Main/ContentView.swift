@@ -228,6 +228,10 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .exportPlaylists)) { _ in
             showingExportPlaylistSheet = true
         }
+        .onReceive(NotificationCenter.default.publisher(for: .toggleSidePanel)) { notification in
+            guard let panel = notification.object as? RightSidebarContent else { return }
+            rightSidebarContent = rightSidebarContent == panel ? .none : panel
+        }
         .onReceive(NotificationCenter.default.publisher(for: .toggleImmersivePlayer)) { _ in
             guard playbackManager.currentTrack != nil || isImmersiveActive else { return }
             if isImmersiveActive {
@@ -603,7 +607,7 @@ extension View {
     ) -> some View {
         self
             .onReceive(NotificationCenter.default.publisher(for: .focusSearchField)) { _ in
-                // Search is a sidebar section, as in the Music app: ⌘F opens it
+                // Search is a sidebar section, as in the Music app: ⌥⌘F opens it
                 // and puts the cursor in its field.
                 selectedTab.wrappedValue = .search
                 shouldFocusSearch.wrappedValue = false
