@@ -130,6 +130,10 @@ def targets_of(path, project):
         prefix = group_path.rstrip("/") + "/"
         if not path.startswith(prefix):
             continue
+        if not members:
+            # A group no target lists (Configuration/) is read through build
+            # settings (Info.plist, entitlements), not membership.
+            return None
         relative = path[len(prefix):]
         return {target for target, excluded in members.items()
                 if not any(relative == e or relative.startswith(e.rstrip("/") + "/") for e in excluded)}

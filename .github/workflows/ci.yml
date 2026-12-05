@@ -42,13 +42,17 @@ jobs:
   # jobs, a docs-only PR skips all of them, and a project, schemes or CI change
   # builds both. A PR is diffed against its merge ref's first parent (current
   # main), not the event's base.sha, which goes stale once main moves. A push
-  # to main is diffed against the previous tip; tags, manual runs and a failed
-  # classification build everything. ci-summary checks every skip against
+  # to main is diffed against the last main commit whose push run went green;
+  # tags, manual runs and a failed classification build everything. ci-summary checks every skip against
   # these flags.
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # actions: read finds the last green push run on main (the push base).
+    permissions:
+      contents: read
+      actions: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
       macos: ${{ steps.diff.outputs.macos }}
@@ -65,7 +69,8 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           everything() {
             echo "$1: building both platforms"
@@ -74,13 +79,20 @@ jobs:
           }
           case "$EVENT" in
             pull_request) BASE=HEAD^1 ;;
+            # Not github.event.before: concurrency cancels queued main runs and
+            # a run can fail, so the previous tip may never have been checked.
+            # Diff against the newest main commit whose push run went green.
             push)
               [ "$REF" = "refs/heads/main" ] || everything "push to $REF"
-              BASE=$BEFORE
+              BASE=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
+                -q '.workflow_runs[0].head_sha // empty') || everything "no run history"
+              [ -n "$BASE" ] || everything "no green push run on main"
               ;;
             *) everything "$EVENT run" ;;
           esac
           git cat-file -e "$BASE^{commit}" 2>/dev/null || everything "base $BASE not in history"
+          git merge-base --is-ancestor "$BASE" HEAD || everything "base $BASE is not an ancestor"
+          echo "Diffing $BASE..HEAD"
           python3 .github/scripts/affected-targets.py "$BASE" HEAD > "$RUNNER_TEMP/flags" \
             || everything "classification failed"
           cat "$RUNNER_TEMP/flags" >> "$GITHUB_OUTPUT"
