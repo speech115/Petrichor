@@ -25,7 +25,7 @@ struct AlbumsGridPage: View {
     }
 
     /// The Music app's grid: 224 pt covers 20 pt apart, rows 296 pt apart,
-    /// 30 pt from the sidebar.
+    /// the first cover 35 pt from the sidebar.
     private static let coverSize: CGFloat = 224
     private static let columns = [
         GridItem(.adaptive(minimum: coverSize, maximum: coverSize), spacing: 20, alignment: .top)
@@ -50,7 +50,7 @@ struct AlbumsGridPage: View {
     var body: some View {
         let albums = albums
         ScrollView {
-            LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 32) {
+            LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 33) {
                 ForEach(albums) { album in
                     EntityTile(
                         entity: album,
@@ -60,8 +60,8 @@ struct AlbumsGridPage: View {
                     ) { onOpen(album) }
                 }
             }
-            .padding(.horizontal, 30)
-            .padding(.top, 20)
+            .padding(.horizontal, 35)
+            .padding(.top, 30)
             .padding(.bottom, PlayerView.reservedHeight)
         }
         .overlay {
@@ -80,15 +80,15 @@ struct AlbumsGridPage: View {
             .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .automatic) {
                 Menu {
-                    Picker("Sort By", selection: $sort) {
+                    Picker("Sort by", selection: $sort) {
                         ForEach(Sort.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    Label("Sort By", systemImage: "line.3.horizontal.decrease")
+                    Label("Sort by", systemImage: "line.3.horizontal.decrease")
                 }
                 .menuIndicator(.hidden)
-                .help("Sort By")
+                .help("Sort by")
             }
             ToolbarSpacer(.fixed)
             ToolbarItem(placement: .automatic) {
