@@ -137,6 +137,10 @@ struct LibraryView: View {
                     topSafeArea: geometry.safeAreaInsets.top
                 )
                 .ignoresSafeArea(.container, edges: .top)
+            } else if isAwaitingArtist {
+                Text("Select an Artist")
+                    .font(.system(size: 20, weight: .bold))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 0) {
                     libraryPageHeader
@@ -234,6 +238,12 @@ struct LibraryView: View {
         let startTrack = shuffle ? (tracks.randomElement() ?? tracks[0]) : tracks[0]
         playlistManager.playTrack(startTrack, fromTracks: tracks)
         playlistManager.currentQueueSource = .library
+    }
+
+    /// Artists opens with nothing picked, as in the Music app.
+    private var isAwaitingArtist: Bool {
+        selectedFilterType == .artists && selectedFilterItem == nil
+            && libraryManager.globalSearchText.isEmpty
     }
 
     // MARK: - Tracks List Header
