@@ -158,9 +158,9 @@ struct LibraryView: View {
                     text: $searchText,
                     placeholder: String(localized: "Find in Library"),
                     fontSize: 13,
-                    controlSize: .regular
+                    controlSize: .large
                 )
-                .frame(width: 240)
+                .frame(width: 327)
             }
         }
     }

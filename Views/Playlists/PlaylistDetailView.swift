@@ -246,9 +246,9 @@ struct PlaylistDetailView: View {
                 text: $searchText,
                 placeholder: String(localized: "Find in Playlist"),
                 fontSize: 13,
-                controlSize: .regular
+                controlSize: .large
             )
-            .frame(width: 240)
+            .frame(width: 327)
         }
     }
 

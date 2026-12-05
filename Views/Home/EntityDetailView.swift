@@ -126,9 +126,9 @@ struct EntityDetailView: View {
                 text: $searchText,
                 placeholder: searchPlaceholder,
                 fontSize: 13,
-                controlSize: .regular
+                controlSize: .large
             )
-            .frame(width: 240)
+            .frame(width: 327)
         }
     }
 
