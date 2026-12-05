@@ -37,11 +37,13 @@ struct MainSidebarView: View {
                 sectionRow(.discover)
             }
 
-            Section("Library") {
+            Section {
                 ForEach(Self.libraryRows, id: \.self) { filterType in
                     SidebarRowLabel(item: LibrarySidebarRowItem(filterType: filterType))
                         .tag(Selection.library(filterType))
                 }
+            } header: {
+                SidebarSectionHeader(text: Text("Library"))
             }
 
             Section {
@@ -54,8 +56,10 @@ struct MainSidebarView: View {
             ForEach(PlaylistSource.allCases, id: \.title) { source in
                 let playlists = source.members(of: displayed)
                 if !playlists.isEmpty {
-                    Section(source.title) {
+                    Section {
                         playlistRows(playlists, movable: false)
+                    } header: {
+                        SidebarSectionHeader(text: Text(verbatim: source.title))
                     }
                 }
             }
@@ -168,7 +172,7 @@ struct MainSidebarView: View {
 
     private var playlistsHeader: some View {
         HStack {
-            Text("Playlists")
+            SidebarSectionHeader(text: Text("Playlists"))
             Spacer()
             Menu {
                 Button("New Playlist") {
@@ -305,6 +309,16 @@ private struct LibrarySidebarRowItem: SidebarItem {
         case .genres: return "guitars"
         case .decades, .years: return "calendar"
         }
+    }
+}
+
+/// A section title, a step brighter than the list's own header style, as
+/// the Music app's sidebar draws them.
+private struct SidebarSectionHeader: View {
+    let text: Text
+
+    var body: some View {
+        text.foregroundStyle(.secondary)
     }
 }
 

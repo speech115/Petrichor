@@ -267,11 +267,11 @@ struct ContentView: View {
             // sidebar, automatic toolbar boundaries and native resize behavior.
             NavigationSplitView {
                 leftSidebar
-                    .frame(minWidth: 205)
+                    .frame(minWidth: 200)
                     .toolbar(removing: .sidebarToggle)
                     .navigationSplitViewColumnWidth(
-                        min: 205,
-                        ideal: 225,
+                        min: 200,
+                        ideal: 200,
                         max: 320
                     )
             } detail: {
