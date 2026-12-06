@@ -545,6 +545,14 @@ jobs:
         run: |
           set -o pipefail
           xcrun simctl bootstatus "$SIM_UDID" -b
+          # Pre-install and warm-launch once outside XCUITest's 60s launch timer:
+          # seeds idempotent fixtures, runs initial SQLite migration, and warms
+          # Metal shaders on the 3-core software-rendered simulator so UI tests
+          # never time out launching org.Petrichor.ios.
+          xcrun simctl install "$SIM_UDID" "$RUNNER_TEMP/products/Debug-iphonesimulator/Petrichor.app"
+          xcrun simctl launch "$SIM_UDID" org.Petrichor.ios --uitest-seed-fixtures || true
+          sleep 8
+          xcrun simctl terminate "$SIM_UDID" org.Petrichor.ios || true
           XCTESTRUN=$(find "$RUNNER_TEMP/products" -maxdepth 1 -name '*.xctestrun' | head -n 1)
           [ -n "$XCTESTRUN" ] || { echo "::error::No .xctestrun found in products"; exit 1; }
           ONLY_ARGS=()
