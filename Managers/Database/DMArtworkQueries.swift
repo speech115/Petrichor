@@ -37,60 +37,120 @@ extension DatabaseManager {
     ///   covers needed — albums are scanned in track order until that many
     ///   thumbnails are assigned (not a hard `prefix(limit)` of tracks);
     func populateAlbumArtworkThumbnailsForTracks(_ tracks: inout [Track], limit: Int? = nil) {
-        let albumIds: [Int64]
-        if let limit {
-            // Headroom past `limit` so albums missing thumbnails do not leave
-            // the mosaic empty when early tracks lack art.
-            var seen = Set<Int64>()
-            var candidates: [Int64] = []
-            let headroom = max(limit * 4, limit)
-            for track in tracks {
-                guard candidates.count < headroom else { break }
-                guard let albumId = track.albumId, seen.insert(albumId).inserted else { continue }
-                candidates.append(albumId)
-            }
-            albumIds = candidates
-        } else {
-            albumIds = tracks.compactMap(\.albumId).removingDuplicates()
-        }
-        guard !albumIds.isEmpty else { return }
+        guard !tracks.isEmpty else { return }
+
+        let (albumIds, fallbackTrackIds) = collectThumbnailCandidateIDs(from: tracks, limit: limit)
 
         do {
             try dbQueue.read { db in
-                let request = Album
-                    .select(Album.Columns.id, Album.Columns.artworkThumbnail)
-                    .filter(albumIds.contains(Album.Columns.id))
-
-                let rows = try Row.fetchAll(db, request)
-
-                let thumbnailMap: [Int64: Data] = rows.reduce(into: [:]) { dict, row in
-                    if let id: Int64 = row["id"],
-                       let thumbnail: Data = row["artwork_thumbnail"] {
-                        dict[id] = thumbnail
-                    }
-                }
-
-                if let limit {
-                    var filled = 0
-                    for i in tracks.indices {
-                        guard filled < limit else { break }
-                        if let albumId = tracks[i].albumId,
-                           let thumbnail = thumbnailMap[albumId] {
-                            tracks[i].albumArtworkThumbnail = thumbnail
-                            filled += 1
-                        }
-                    }
-                } else {
-                    for i in tracks.indices {
-                        if let albumId = tracks[i].albumId,
-                           let thumbnail = thumbnailMap[albumId] {
-                            tracks[i].albumArtworkThumbnail = thumbnail
-                        }
-                    }
-                }
+                let thumbnailMap = try fetchAlbumThumbnails(for: albumIds, in: db)
+                let missingIds = trackIDsNeedingArtworkFallback(
+                    in: tracks,
+                    candidates: fallbackTrackIds,
+                    albumThumbnails: thumbnailMap
+                )
+                let trackArtworkMap = try fetchTrackArtworkData(for: missingIds, in: db)
+                assignThumbnails(
+                    to: &tracks,
+                    albumThumbnails: thumbnailMap,
+                    trackArtwork: trackArtworkMap,
+                    limit: limit
+                )
             }
         } catch {
             Logger.error("Failed to populate album artwork thumbnails: \(error)")
+        }
+    }
+
+    private func collectThumbnailCandidateIDs(
+        from tracks: [Track],
+        limit: Int?
+    ) -> (albumIds: [Int64], trackIds: [Int64]) {
+        guard let limit else {
+            return (
+                tracks.compactMap(\.albumId).removingDuplicates(),
+                tracks.compactMap(\.trackId).removingDuplicates()
+            )
+        }
+        var seenAlbums = Set<Int64>()
+        var candidateAlbums: [Int64] = []
+        var candidateTracks: [Int64] = []
+        let headroom = max(limit * 4, limit)
+        for track in tracks {
+            if let albumId = track.albumId, candidateAlbums.count < headroom, seenAlbums.insert(albumId).inserted {
+                candidateAlbums.append(albumId)
+            }
+            if candidateTracks.count < headroom, let trackId = track.trackId {
+                candidateTracks.append(trackId)
+            }
+            if candidateAlbums.count >= headroom && candidateTracks.count >= headroom { break }
+        }
+        return (candidateAlbums, candidateTracks)
+    }
+
+    private func fetchAlbumThumbnails(for albumIds: [Int64], in db: Database) throws -> [Int64: Data] {
+        guard !albumIds.isEmpty else { return [:] }
+        let request = Album
+            .select(Album.Columns.id, Album.Columns.artworkThumbnail)
+            .filter(albumIds.contains(Album.Columns.id))
+        var map: [Int64: Data] = [:]
+        for row in try Row.fetchAll(db, request) {
+            if let id: Int64 = row["id"], let thumbnail: Data = row["artwork_thumbnail"] {
+                map[id] = thumbnail
+            }
+        }
+        return map
+    }
+
+    private func trackIDsNeedingArtworkFallback(
+        in tracks: [Track],
+        candidates: [Int64],
+        albumThumbnails: [Int64: Data]
+    ) -> [Int64] {
+        let candidateSet = Set(candidates)
+        var seen = Set<Int64>()
+        var missing: [Int64] = []
+        for track in tracks {
+            guard let trackId = track.trackId, candidateSet.contains(trackId) else { continue }
+            if let albumId = track.albumId, albumThumbnails[albumId] != nil { continue }
+            if seen.insert(trackId).inserted {
+                missing.append(trackId)
+            }
+        }
+        return missing
+    }
+
+    private func fetchTrackArtworkData(for trackIds: [Int64], in db: Database) throws -> [Int64: Data] {
+        guard !trackIds.isEmpty else { return [:] }
+        let request = FullTrack
+            .select(FullTrack.Columns.trackId, FullTrack.Columns.trackArtworkData)
+            .filter(trackIds.contains(FullTrack.Columns.trackId))
+            .filter(FullTrack.Columns.trackArtworkData != nil)
+        var map: [Int64: Data] = [:]
+        for row in try Row.fetchAll(db, request) {
+            if let id: Int64 = row["id"], let artwork: Data = row["track_artwork_data"] {
+                map[id] = artwork
+            }
+        }
+        return map
+    }
+
+    private func assignThumbnails(
+        to tracks: inout [Track],
+        albumThumbnails: [Int64: Data],
+        trackArtwork: [Int64: Data],
+        limit: Int?
+    ) {
+        var filled = 0
+        for i in tracks.indices {
+            if let limit, filled >= limit { break }
+            if let albumId = tracks[i].albumId, let thumbnail = albumThumbnails[albumId] {
+                tracks[i].albumArtworkThumbnail = thumbnail
+                filled += 1
+            } else if let trackId = tracks[i].trackId, let artwork = trackArtwork[trackId] {
+                tracks[i].albumArtworkThumbnail = artwork
+                filled += 1
+            }
         }
     }
     

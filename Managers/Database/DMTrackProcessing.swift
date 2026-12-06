@@ -50,6 +50,7 @@ extension DatabaseManager {
         artworkPaths: [URL: URL] = [:],
         hardRefresh: Bool = false,
         existingTracksByPath: [String: Track] = [:],
+        albumIdsMissingArtwork: Set<Int64> = [],
         scanState: ScanState? = nil,
         folderName: String? = nil,
         totalFilesInFolder: Int? = nil,
@@ -82,6 +83,7 @@ extension DatabaseManager {
                             lazyArtwork: lazyArtwork,
                             hardRefresh: hardRefresh,
                             existingTracksByPath: existingTracksByPath,
+                            albumIdsMissingArtwork: albumIdsMissingArtwork,
                             artworkCache: artworkCache
                         )
                     }
@@ -195,6 +197,7 @@ extension DatabaseManager {
         lazyArtwork: LazyArtworkLoader? = nil,
         hardRefresh: Bool = false,
         existingTracksByPath: [String: Track] = [:],
+        albumIdsMissingArtwork: Set<Int64> = [],
         artworkCache: ArtworkCompressionCache? = nil
     ) async -> (URL, TrackProcessResult) {
         // Get artwork for this file's directory (eager from artworkMap, or lazy from deferred paths)
@@ -261,6 +264,22 @@ extension DatabaseManager {
                     }
                 }
                 
+                // Repair albums left without artwork (e.g. created during a
+                // background normalization pass) without rewriting files that
+                // genuinely have no embedded cover.
+                if let albumId = existingTrack.albumId, albumIdsMissingArtwork.contains(albumId) {
+                    let metadata = await MetadataEngine.extractMetadata(
+                        from: fileURL,
+                        externalArtwork: externalArtwork,
+                        artworkCache: artworkCache
+                    )
+                    if let artworkData = metadata.artworkData, !artworkData.isEmpty {
+                        var updatedTrack = existingFullTrack
+                        _ = updateTrackIfNeeded(&updatedTrack, with: metadata, at: fileURL)
+                        return (fileURL, .update(updatedTrack, metadata))
+                    }
+                }
+
                 // File not modified, skip
                 return (fileURL, .skipped)
             }
@@ -452,19 +471,11 @@ extension DatabaseManager {
                     .select(Track.lightweightSelection)
                     .fetchAll(db)
                 
-                // Group tracks by duplicate key
-                var duplicateGroups: [String: [Track]] = [:]
-                
-                for track in allTracks {
-                    let key = track.duplicateKey
-                    if duplicateGroups[key] == nil {
-                        duplicateGroups[key] = []
-                    }
-                    duplicateGroups[key]?.append(track)
-                }
-                
+                // Group tracks by canonical NFC song key and duration cluster
+                let duplicateGroups = TrackDeduplication.duplicateGroups(from: allTracks)
+
                 // Process each group that has duplicates
-                for (_, tracks) in duplicateGroups where tracks.count > 1 {
+                for tracks in duplicateGroups {
                     // Fetch full tracks for quality scoring
                     let fullTracks = try tracks.compactMap { track -> FullTrack? in
                         guard let trackId = track.trackId else { return nil }

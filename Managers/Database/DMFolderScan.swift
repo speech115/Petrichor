@@ -338,8 +338,8 @@ extension DatabaseManager {
             Logger.info("Found artwork in \(artworkCount) directories within \(folder.name)")
         }
 
-        // Pre-fetch existing tracks for this folder to avoid per-file DB lookups
-        let existingTracksByPath: [String: Track] = try await dbQueue.read { db in
+        // Pre-fetch existing tracks and artwork-less albums for this folder
+        let (existingTracksByPath, albumIdsMissingArtwork): ([String: Track], Set<Int64>) = try await dbQueue.read { db in
             let tracks = try Track
                 .filter(Track.Columns.folderId == folderId)
                 .fetchAll(db)
@@ -356,7 +356,13 @@ extension DatabaseManager {
                 }
                 tracksByPath[path] = track
             }
-            return tracksByPath
+            let missingArtworkAlbumIds = Set(
+                try Int64.fetchAll(
+                    db,
+                    sql: "SELECT id FROM albums WHERE artwork_data IS NULL OR artwork_thumbnail IS NULL"
+                )
+            )
+            return (tracksByPath, missingArtworkAlbumIds)
         }
 
         // Tracks whose file is gone from disk are not removed: the row
@@ -377,6 +383,7 @@ extension DatabaseManager {
             folderName: folder.name,
             hardRefresh: hardRefresh,
             existingTracksByPath: existingTracksByPath,
+            albumIdsMissingArtwork: albumIdsMissingArtwork,
             scanState: scanState,
             globalScanState: globalScanState
         )
@@ -535,6 +542,7 @@ extension DatabaseManager {
         folderName: String,
         hardRefresh: Bool = false,
         existingTracksByPath: [String: Track],
+        albumIdsMissingArtwork: Set<Int64> = [],
         scanState: ScanState,
         globalScanState: GlobalScanState? = nil
     ) async throws {
@@ -552,6 +560,7 @@ extension DatabaseManager {
                     artworkPaths: artworkPaths,
                     hardRefresh: hardRefresh,
                     existingTracksByPath: existingTracksByPath,
+                    albumIdsMissingArtwork: albumIdsMissingArtwork,
                     scanState: scanState,
                     folderName: folderName,
                     totalFilesInFolder: totalFiles,

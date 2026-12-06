@@ -64,7 +64,7 @@ enum LibrarySearch {
         var result: [Track] = []
         var indicesByKey: [String: [Int]] = [:]
         for track in tracks {
-            let key = songKey(track)
+            let key = TrackDeduplication.canonicalKey(for: track)
             let match = indicesByKey[key, default: []].first {
                 abs(result[$0].duration - track.duration) <= 3
             }
@@ -79,18 +79,5 @@ enum LibrarySearch {
             }
         }
         return result
-    }
-
-    private static func songKey(_ track: Track) -> String {
-        let artists = track.artist
-            .split { $0 == "," || $0 == ";" || $0 == "&" }
-            .map(alphanumerics)
-            .sorted()
-            .joined(separator: "+")
-        return alphanumerics(track.title) + "|" + artists
-    }
-
-    private static func alphanumerics(_ text: some StringProtocol) -> String {
-        String(text.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains).map(Character.init))
     }
 }

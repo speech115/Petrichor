@@ -23,17 +23,31 @@ func makeTestDatabasePool(in directory: URL) throws -> DatabasePool {
 final class TestMetadataReader: MetadataReader, @unchecked Sendable {
     static let shared = TestMetadataReader()
 
+    private struct MetadataOverride {
+        let artist: String?
+        let title: String?
+        let album: String?
+        let artworkData: Data?
+    }
+
     private let lock = NSLock()
-    private var overrides: [String: (artist: String?, title: String?, album: String?)] = [:]
+    private var overrides: [String: MetadataOverride] = [:]
 
     func setOverride(
         for url: URL,
         artist: String? = nil,
         title: String? = nil,
-        album: String? = nil
+        album: String? = nil,
+        artworkData: Data? = nil
     ) {
         lock.lock()
-        overrides[url.path] = (artist, title, album)
+        let canonicalPath = url.resolvingSymlinksInPath().path
+        overrides[canonicalPath] = MetadataOverride(
+            artist: artist,
+            title: title,
+            album: album,
+            artworkData: artworkData
+        )
         lock.unlock()
     }
 
@@ -85,12 +99,14 @@ final class TestMetadataReader: MetadataReader, @unchecked Sendable {
         var metadata = TrackMetadata(url: url)
         let base = url.deletingPathExtension().lastPathComponent
 
-        let override = lock.withLock { overrides[url.path] }
+        let canonicalPath = url.resolvingSymlinksInPath().path
+        let override = lock.withLock { overrides[canonicalPath] }
 
         if let override {
             metadata.artist = override.artist
             metadata.title = override.title
             metadata.album = override.album
+            metadata.artworkData = override.artworkData
         } else {
             let parts = base.components(separatedBy: " - ")
             if parts.count >= 2 {
