@@ -46,7 +46,7 @@ struct HomeTabView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 22) {
                     // Always first, as Apple Music pins Favorite Songs at the top.
                     if !isEmpty {
                         pinnedSection
