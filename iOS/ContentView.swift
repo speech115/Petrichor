@@ -23,7 +23,7 @@ private enum IOSSection: Hashable {
 }
 
 struct ContentView: View {
-    @EnvironmentObject var libraryManager: LibraryManager
+    let libraryManager: LibraryManager
     let playlistManager: PlaylistManager
     let playbackManager: PlaybackManager
     @ObservedObject private var playbackAvailability: PlaybackAvailabilityObservation
@@ -41,7 +41,12 @@ struct ContentView: View {
     @Namespace private var settingsZoomNamespace
     @Namespace private var nowPlayingZoomNamespace
 
-    init(playlistManager: PlaylistManager, playbackManager: PlaybackManager) {
+    init(
+        libraryManager: LibraryManager,
+        playlistManager: PlaylistManager,
+        playbackManager: PlaybackManager
+    ) {
+        self.libraryManager = libraryManager
         self.playlistManager = playlistManager
         self.playbackManager = playbackManager
         playbackAvailability = playbackManager.availabilityObservation
@@ -51,7 +56,8 @@ struct ContentView: View {
         mainInterface
         .toastHost(isActive: !showingNowPlaying)
         .background {
-            LibraryPreparation(playlistManager: playlistManager, playlistCatalog: playlistManager.catalogObservation)
+            LibraryPreparation(playlistManager: playlistManager, playlistMetadata: playlistManager.metadataObservation)
+            MergeSheetHost(libraryManager: libraryManager)
         }
         .environment(\.settingsZoomNamespace, settingsZoomNamespace)
         .sheet(isPresented: $showingSettings) {
@@ -79,12 +85,6 @@ struct ContentView: View {
         // asked for the player (tap or swipe); NowPlayingScreen ends it.
         .onChange(of: showingNowPlaying) { _, isShowing in
             if isShowing { PerfSignposts.beginOpenNowPlaying() }
-        }
-        .sheet(item: $libraryManager.pendingMergeRequest) { request in
-            NavigationStack {
-                MergeEntitySheet(request: request)
-                    .environmentObject(libraryManager)
-            }
         }
         .trackActionSheets(isActive: !showingNowPlaying, playlistManager: playlistManager)
         .fileImporter(
@@ -205,6 +205,9 @@ struct ContentView: View {
                 if tab == .search, selectedTab == .search {
                     searchFocusRequest += 1
                 }
+                if tab != selectedTab {
+                    PerfSignposts.beginSwitchTab()
+                }
                 selectedTab = tab
             }
         )
@@ -214,6 +217,8 @@ struct ContentView: View {
 
     private var homeTab: some View {
         HomeTabView(
+            playlistManager: playlistManager,
+            playbackManager: playbackManager,
             path: $homePath,
             showingSettings: $showingSettings
         )
@@ -222,7 +227,11 @@ struct ContentView: View {
     // MARK: - Discover Tab
 
     private var discoverTab: some View {
-        DiscoverTabView(showingSettings: $showingSettings)
+        DiscoverTabView(
+            playlistManager: playlistManager,
+            playbackManager: playbackManager,
+            showingSettings: $showingSettings
+        )
     }
 
     // MARK: - Playlists Tab
@@ -240,6 +249,8 @@ struct ContentView: View {
 
     private var searchTab: some View {
         SearchView(
+            playlistManager: playlistManager,
+            playbackManager: playbackManager,
             showingSettings: $showingSettings,
             focusRequest: searchFocusRequest
         )
@@ -278,7 +289,7 @@ struct ContentView: View {
 private struct LibraryPreparation: View {
     @EnvironmentObject var libraryManager: LibraryManager
     let playlistManager: PlaylistManager
-    @ObservedObject var playlistCatalog: PlaylistCatalogObservation
+    @ObservedObject var playlistMetadata: PlaylistMetadataObservation
     @ObservedObject private var screenCache = LibraryScreenCache.shared
 
     var body: some View {
@@ -297,14 +308,35 @@ private struct LibraryPreparation: View {
                 if let favorites = playlistManager.playlists.first(where: { $0.name == DefaultPlaylists.favorites }) {
                     await LibraryScreenCache.shared.preparePlaylist(favorites, library: libraryManager, manager: playlistManager)
                 }
+                await screenCache.warmTopPlaylists(
+                    playlistMetadata.playlists,
+                    library: libraryManager,
+                    manager: playlistManager
+                )
                 await LibraryScreenCache.shared.prepareLibrary(libraryManager)
             }
             .task(id: LibraryScreenCache.playlistPreviewIdentity(
-                playlistCatalog.playlists,
+                playlistMetadata.playlists,
                 revision: libraryManager.libraryRevision,
                 trackRevision: screenCache.trackRevision
             )) {
-                await screenCache.preparePlaylistPreviews(playlistCatalog.playlists, library: libraryManager)
+                await screenCache.preparePlaylistPreviews(playlistMetadata.playlists, library: libraryManager)
+            }
+    }
+}
+
+/// Hosts the rare merge sheet so observing `LibraryManager` stays outside
+/// `ContentView` and never rebuilds the four tabs on scan/entity publications.
+private struct MergeSheetHost: View {
+    @ObservedObject var libraryManager: LibraryManager
+
+    var body: some View {
+        Color.clear
+            .sheet(item: $libraryManager.pendingMergeRequest) { request in
+                NavigationStack {
+                    MergeEntitySheet(request: request)
+                        .environmentObject(libraryManager)
+                }
             }
     }
 }

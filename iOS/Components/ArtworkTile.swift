@@ -77,15 +77,15 @@ struct ArtworkTile: View {
 
     @State private var decodedImage: UIImage?
     @State private var decodedImageKey: String?
-    @State private var loadedData: Data?
-    @State private var loadedDataKey: String?
 
     private var sizedCacheKey: String? {
         versionedCacheKey(maxPixelSize: maxPixelSize)
     }
 
+    /// O(1) sampled fingerprint over length + head/middle/tail bytes instead of
+    /// hashing the entire JPEG buffer synchronously on the main actor.
     nonisolated static func dataCacheKey(_ data: Data) -> String {
-        "artwork-data-\(data.hashValue)"
+        ArtworkCacheKey.data(data)
     }
 
     private func versionedCacheKey(maxPixelSize: CGFloat) -> String? {
@@ -126,22 +126,16 @@ struct ArtworkTile: View {
 
     var body: some View {
         let currentKey = sizedCacheKey
-        let resolvedData = data ?? (loadedDataKey == currentKey ? loadedData : nil)
+        let taskKey = currentKey ?? data.map { "\(Self.dataCacheKey($0))@\(Int(maxPixelSize.rounded(.up)))" }
 
         Group {
             if let currentKey, let cached = RowArtworkCache.shared.image(forKey: currentKey) {
                 artworkImage(cached)
-            } else if let resolvedData {
-                decodeView(data: resolvedData, cacheKey: currentKey)
-            } else if let loader {
-                placeholder.task(id: sizedCacheKey) {
-                    // Visible rows can start several reads at once. Utility
-                    // priority keeps those reads from stealing interaction and
-                    // animation time from the main thread.
-                    let fetched = await Task.detached(priority: .utility) { loader() }.value
-                    guard !Task.isCancelled else { return }
-                    loadedData = fetched
-                    loadedDataKey = currentKey
+            } else if decodedImageKey == taskKey, let decodedImage {
+                artworkImage(decodedImage)
+            } else if data != nil || loader != nil {
+                placeholder.task(id: taskKey) {
+                    await loadAndDecode(cacheKey: currentKey, taskKey: taskKey)
                 }
             } else {
                 placeholder
@@ -149,43 +143,29 @@ struct ArtworkTile: View {
         }
         // Reuse protection: when the row is re-bound to different artwork,
         // the state below resets to the placeholder instead of flashing the
-        // previous track's image. Rows without a cacheKey (rare) key on the
-        // data hash.
-        .id(currentKey ?? data.map { "\($0.hashValue)@\(Int(maxPixelSize))" })
+        // previous track's image.
+        .id(taskKey)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         // Covers sit next to (or above) text that already names the content;
         // VoiceOver / the AX audit skip the tile entirely.
         .accessibilityRepresentation { EmptyView() }
     }
 
-    /// The decoded image cross-fades over the placeholder it replaces. Only on
-    /// this branch: a cache hit is drawn on the first frame by the caller above
-    /// and never changes state, so a scrolled-back row shows its cover outright
-    /// instead of blinking. The fade belongs to the decode, not to the tile.
-    private func decodeView(data: Data, cacheKey: String?) -> some View {
-        Group {
-            if decodedImageKey == cacheKey, let decodedImage {
-                artworkImage(decodedImage)
-                    .transition(.opacity)
-            } else {
-                placeholder
-                    .transition(.opacity)
-                    .task(id: cacheKey) {
-                        await decode(data, cacheKey: cacheKey)
-                    }
-            }
-        }
-    }
-
-    private func decode(_ data: Data, cacheKey: String?) async {
+    /// Single off-main hop: fetches raw bytes (when needed) and decodes via
+    /// ImageIO on one GCD utility worker, avoiding an intermediate `@State`
+    /// hop through raw `Data`.
+    private func loadAndDecode(cacheKey: String?, taskKey: String?) async {
         guard !Task.isCancelled else { return }
+        let inputData = data
+        let inputLoader = loader
         let maxPixelSize = maxPixelSize
         // ImageIO's software HEVC decoder waits for its own dispatch work.
         // Blocking every cooperative executor thread here prevents that work
         // from running. GCD can provide the extra workers the codec needs.
         let image: UIImage? = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: Self.downsample(data, maxPixelSize: maxPixelSize))
+                let raw = inputData ?? inputLoader?()
+                continuation.resume(returning: raw.flatMap { Self.downsample($0, maxPixelSize: maxPixelSize) })
             }
         }
         guard !Task.isCancelled, let image else { return }
@@ -199,7 +179,7 @@ struct ArtworkTile: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             decodedImage = image
-            decodedImageKey = cacheKey
+            decodedImageKey = taskKey
         }
     }
 

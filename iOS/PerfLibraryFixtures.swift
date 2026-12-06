@@ -24,6 +24,12 @@ enum PerfLibraryFixture {
     static let tracksPerAlbum = 15
     static let playlistSize = 1200
     static let playlistName = "Perf Big"
+    static let extraPlaylistCount = 8
+    static let extraPlaylistSize = 200
+
+    static func extraPlaylistName(_ index: Int) -> String {
+        String(format: "Perf Mix %02d", index)
+    }
 
     /// Unique per track, so a UI test can find one row by its label.
     static func title(_ index: Int) -> String {
@@ -39,7 +45,11 @@ func seedPerfLibraryIfNeeded() throws {
     let m3uURL = playlistsDirectory
         .appendingPathComponent(PerfLibraryFixture.playlistName)
         .appendingPathExtension("m3u")
-    guard !fileManager.fileExists(atPath: m3uURL.path) else { return }
+    let lastExtraURL = playlistsDirectory
+        .appendingPathComponent(PerfLibraryFixture.extraPlaylistName(PerfLibraryFixture.extraPlaylistCount))
+        .appendingPathExtension("m3u")
+    guard !fileManager.fileExists(atPath: m3uURL.path)
+            || !fileManager.fileExists(atPath: lastExtraURL.path) else { return }
 
     let libraryDirectory = root
         .appendingPathComponent("Music", isDirectory: true)
@@ -47,7 +57,7 @@ func seedPerfLibraryIfNeeded() throws {
     try fileManager.createDirectory(at: libraryDirectory, withIntermediateDirectories: true)
     try fileManager.createDirectory(at: playlistsDirectory, withIntermediateDirectories: true)
 
-    var m3uLines = ["#EXTM3U"]
+    var allTrackEntries: [(extinf: String, relativePath: String)] = []
     var trackIndex = 0
     for albumIndex in 1...PerfLibraryFixture.albumCount {
         let album = String(format: "Perf Album %03d", albumIndex)
@@ -75,15 +85,38 @@ func seedPerfLibraryIfNeeded() throws {
                 )
                 try fileManager.moveItem(at: generated, to: destination)
             }
-            if trackIndex <= PerfLibraryFixture.playlistSize {
-                m3uLines.append("#EXTINF:1,\(artist) - \(title)")
-                // Entries resolve against the M3U's own folder.
-                m3uLines.append("../Music/Perf Library/\(album)/\(fileName)")
-            }
+            allTrackEntries.append((
+                extinf: "#EXTINF:1,\(artist) - \(title)",
+                relativePath: "../Music/Perf Library/\(album)/\(fileName)"
+            ))
         }
     }
 
-    try (m3uLines.joined(separator: "\n") + "\n").write(to: m3uURL, atomically: true, encoding: .utf8)
+    if !fileManager.fileExists(atPath: m3uURL.path) {
+        var m3uLines = ["#EXTM3U"]
+        for entry in allTrackEntries.prefix(PerfLibraryFixture.playlistSize) {
+            m3uLines.append(entry.extinf)
+            m3uLines.append(entry.relativePath)
+        }
+        try (m3uLines.joined(separator: "\n") + "\n").write(to: m3uURL, atomically: true, encoding: .utf8)
+    }
+
+    // Additional realistic playlists (reusing the same 1500 MP3s) so PlaylistsTabView
+    // and multi-playlist navigation exercise a realistic catalog size.
+    for mixIndex in 1...PerfLibraryFixture.extraPlaylistCount {
+        let mixURL = playlistsDirectory
+            .appendingPathComponent(PerfLibraryFixture.extraPlaylistName(mixIndex))
+            .appendingPathExtension("m3u")
+        guard !fileManager.fileExists(atPath: mixURL.path) else { continue }
+        let start = ((mixIndex - 1) * 150) % allTrackEntries.count
+        var lines = ["#EXTM3U"]
+        for offset in 0..<PerfLibraryFixture.extraPlaylistSize {
+            let entry = allTrackEntries[(start + offset) % allTrackEntries.count]
+            lines.append(entry.extinf)
+            lines.append(entry.relativePath)
+        }
+        try (lines.joined(separator: "\n") + "\n").write(to: mixURL, atomically: true, encoding: .utf8)
+    }
 }
 
 /// A 600 px cover in one hue per album: real JPEG bytes, so the scan's

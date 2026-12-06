@@ -9,6 +9,38 @@
 import AVFoundation
 import Combine
 import Foundation
+import Observation
+
+/// Fine-grained `@Observable` projection for track rows (title weight + playing
+/// indicator). Replaces per-row `@ObservedObject var playbackManager` so visible
+/// list cells add zero Combine subscriptions and ignore volume/artwork/progress
+/// publications.
+@Observable
+@MainActor
+final class PlaybackRowObservation {
+    private(set) var currentTrackID: Int64?
+    private(set) var currentTrackPath: String?
+    private(set) var isPlaying: Bool = false
+
+    func update(track: Track?) {
+        let newID = track?.trackId
+        let newPath = track?.url.path
+        if currentTrackID != newID { currentTrackID = newID }
+        if currentTrackPath != newPath { currentTrackPath = newPath }
+    }
+
+    func update(isPlaying: Bool) {
+        if self.isPlaying != isPlaying { self.isPlaying = isPlaying }
+    }
+
+    func isCurrent(_ track: Track) -> Bool {
+        if let trackID = track.trackId, let currentTrackID {
+            return currentTrackID == trackID
+        }
+        guard let currentTrackPath else { return false }
+        return currentTrackPath == track.url.path
+    }
+}
 
 @MainActor
 final class PlaybackAvailabilityObservation: ObservableObject {
@@ -63,6 +95,7 @@ class PlaybackManager: NSObject, ObservableObject {
 
     @Published var currentTrack: Track? {
         didSet {
+            rowObservation.update(track: currentTrack)
             var hold = nowPlayingArtwork
             hold.trackChanged(to: currentTrack?.id, artwork: currentTrack?.artworkData)
             if hold != nowPlayingArtwork { nowPlayingArtwork = hold }
@@ -74,6 +107,7 @@ class PlaybackManager: NSObject, ObservableObject {
     @Published private(set) var nowPlayingArtwork = NowPlayingArtworkHold()
     @Published var isPlaying: Bool = false {
         didSet {
+            rowObservation.update(isPlaying: isPlaying)
             NotificationCenter.default.post(
                 name: NSNotification.Name("PlaybackStateChanged"), object: nil)
         }
@@ -88,6 +122,7 @@ class PlaybackManager: NSObject, ObservableObject {
         }
     }
     @Published var restoredUITrack: Track?
+    let rowObservation = PlaybackRowObservation()
     lazy var availabilityObservation = PlaybackAvailabilityObservation(manager: self)
     lazy var presentationObservation = PlaybackPresentationObservation(manager: self)
 

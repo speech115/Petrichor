@@ -72,6 +72,7 @@ struct PetrichorApp: App {
                 Logger.error("Failed to seed the benchmark library: \(error)")
             }
         }
+        PerfFrameMonitor.startIfEnabled()
         #endif
 
         // Settings shows this toggle on by default; without the registered
@@ -110,6 +111,7 @@ struct PetrichorApp: App {
         Group {
             if isInterfacePrepared {
                 ContentView(
+                    libraryManager: appCoordinator.libraryManager,
                     playlistManager: appCoordinator.playlistManager,
                     playbackManager: appCoordinator.playbackManager
                 )

@@ -13,14 +13,19 @@ import SwiftUI
 
 struct ArtworkPlayingIndicator: View {
     let track: Track
-    @ObservedObject var playbackManager: PlaybackManager
+    let nowPlaying: PlaybackRowObservation
+
+    init(track: Track, playbackManager: PlaybackManager) {
+        self.track = track
+        nowPlaying = playbackManager.rowObservation
+    }
 
     var body: some View {
-        if playbackManager.isCurrent(track) {
+        if nowPlaying.isCurrent(track) {
             // A light dim, so white dots read on a pale cover too.
             ZStack {
                 Color.black.opacity(0.25)
-                PlayingDots(animating: playbackManager.isPlaying)
+                PlayingDots(animating: nowPlaying.isPlaying)
             }
             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
