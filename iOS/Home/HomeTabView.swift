@@ -353,10 +353,9 @@ struct HomeTabView: View {
                         } else {
                             ZStack {
                                 Circle().fill(Color.secondary.opacity(0.14))
-                                Text(artist.name.artistInitials)
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundStyle(Color.primary)
-                                    .accessibilityHidden(true)
+                                Image(systemName: "person.fill")
+                                    .font(.system(size: 30))
+                                    .foregroundStyle(Color.secondaryText)
                             }
                         }
                     }
