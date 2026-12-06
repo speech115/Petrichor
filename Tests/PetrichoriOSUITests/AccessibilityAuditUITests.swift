@@ -77,13 +77,15 @@ final class AccessibilityAuditUITests: XCTestCase {
             ? min(tabBar.frame.minY, miniPlayer.frame.minY)
             : tabBar.frame.minY
 
+        let scrollEdgeBlurMargin: CGFloat = 40
+
         try app.auditRetryingTimeouts { issue in
             // ScrollView content peeking behind the translucent Liquid Glass
-            // bottom chrome (tab bar / mini-player accessory) trips the
-            // screenshot contrast pass because of the system blur; every
-            // unobstructed element above the bar still gets full contrast checks.
+            // bottom chrome (or its ~40pt scroll-edge blur above the floating
+            // tab bar) trips the screenshot contrast pass because of the system
+            // blur; every unobstructed element above it still gets full checks.
             if issue.auditType == .contrast, let frame = issue.element?.frame {
-                return frame.maxY > bottomChromeMinY
+                return frame.maxY > bottomChromeMinY - scrollEdgeBlurMargin
             }
             return false
         }

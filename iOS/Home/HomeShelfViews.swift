@@ -43,7 +43,7 @@ struct HomeTopPicksShelf: View {
     @Environment(\.dynamicTypeSize)
     private var dynamicTypeSize
 
-    private static let cardWidth: CGFloat = 210
+    private static let cardWidth: CGFloat = 196
     private static let cornerRadius: CGFloat = 14
     private var lineLimit: Int? { dynamicTypeSize.isAccessibilitySize ? nil : 1 }
 
