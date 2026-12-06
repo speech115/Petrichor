@@ -218,46 +218,22 @@ jobs:
       - name: Ensure xcbeautify
         run: command -v xcbeautify >/dev/null || brew install xcbeautify
 
-      - name: Resolve dependencies
-        run: |
-          xcodebuild -resolvePackageDependencies \
-            -project "$PROJECT" \
-            -scheme "$SCHEME" \
-            -clonedSourcePackagesDirPath "$SPM_DIR"
-
-      # No `clean`, so the DerivedData cache actually serves incremental builds.
-      - name: Build & Analyze
+      # Single xcodebuild invocation: analyze and run the platform-neutral unit
+      # tests in one pass so package-graph resolution and build checks run once.
+      - name: Build, Analyze & Test (macOS)
         run: |
           set -o pipefail
-          xcodebuild build analyze \
+          xcodebuild analyze test \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
             -configuration Debug \
             -destination 'platform=macOS' \
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -derivedDataPath "$DD_DIR" \
-            -resultBundlePath "$RUNNER_TEMP/Debug.xcresult" \
+            -resultBundlePath "$RUNNER_TEMP/macOS.xcresult" \
+            -showBuildTimingSummary \
             ONLY_ACTIVE_ARCH=YES \
-            CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            | xcbeautify --renderer github-actions
-
-      # Platform-neutral unit tests (parser, database, queries) on the Mac target:
-      # PetrichorTests shares Tests/PetrichoriOSTests minus the iOS seam tests.
-      # Same DerivedData as the build above, so only the test bundle compiles.
-      - name: Unit tests (macOS)
-        run: |
-          set -o pipefail
-          xcodebuild test \
-            -project "$PROJECT" \
-            -scheme "$SCHEME" \
-            -configuration Debug \
-            -destination 'platform=macOS' \
-            -clonedSourcePackagesDirPath "$SPM_DIR" \
-            -derivedDataPath "$DD_DIR" \
-            -resultBundlePath "$RUNNER_TEMP/macOS-tests.xcresult" \
-            ONLY_ACTIVE_ARCH=YES \
+            ENABLE_DEBUG_DYLIB=NO \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
@@ -268,23 +244,23 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: debug-xcresult
-          path: |
-            ${{ runner.temp }}/Debug.xcresult
-            ${{ runner.temp }}/macOS-tests.xcresult
+          path: ${{ runner.temp }}/macOS.xcresult
           retention-days: 5
           if-no-files-found: ignore
 
-  # The iOS target ships from the same branch as macOS, so its build and seam
-  # tests run on every change that reaches an iOS target.
-  ios-test:
-    name: iOS Build & Test
+  # Build-once, test-many for iOS: compile the simulator bundles and .xctestrun
+  # without booting a simulator or downloading simulator runtimes, gate on zero
+  # compiler warnings immediately, save DerivedData on every green compile even
+  # when tests fail later, then fan unit and UI shards out in parallel.
+  ios-build:
+    name: iOS Build & Warnings
     runs-on: macos-26
     # iOS jobs stay on Xcode 26.6: on the xcode-27 image the accessibility audit
     # flags the mini player as clipped and XCTest records no launch or navigation
     # metrics, while both pass locally on Xcode 27.2. Revisit on the next image.
     env:
       XCODE_VERSION: '26.6'
-    timeout-minutes: 45
+    timeout-minutes: 30
     needs: [changes]
     if: needs.changes.outputs.ios == 'true'
     steps:
@@ -311,14 +287,105 @@ jobs:
           } >> "$GITHUB_ENV"
           DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
 
-      # The macos-26 image can ship Xcode without iOS simulator runtimes (runner-images
-      # disk-space policy); when the destination device is missing, download the platform
-      # on demand. `xcrun simctl list` first wakes CoreSimulator so downloadPlatform can
-      # connect. No-op when the image already carries the runtime.
+      - name: Cache SwiftPM
+        uses: actions/cache@v6
+        with:
+          path: .spm
+          key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
+      - name: Cache DerivedData
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Developer/Xcode/DerivedData
+          key: ${{ runner.os }}-dd-mt-ios-arm64-${{ hashFiles('**/*.swift', '**/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-dd-mt-ios-arm64-
+
+      - name: Create Secrets placeholder
+        run: |
+          {
+            echo "// CI placeholder - online features disabled"
+            echo "LASTFM_API_KEY = "
+          } > Configuration/Secrets.xcconfig
+          # Fixed mtime: a fresh one each run would look like a config change.
+          touch -t 202001010000 Configuration/Secrets.xcconfig
+
+      - name: Ensure xcbeautify
+        run: command -v xcbeautify >/dev/null || brew install xcbeautify
+
+      # Generic simulator destination skips simulator boot and avoids the 3-min
+      # destination stall; ARCHS=arm64 keeps generic from compiling x86_64 too.
+      - name: Build iOS for testing
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project "$PROJECT" \
+            -scheme "$IOS_SCHEME" \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -clonedSourcePackagesDirPath "$SPM_DIR" \
+            -derivedDataPath "$DD_DIR" \
+            -showBuildTimingSummary \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            ENABLE_DEBUG_DYLIB=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee "$RUNNER_TEMP/ios-build-raw.log" \
+            | xcbeautify --renderer github-actions
+
+      # PetrichoriOS builds with SWIFT_STRICT_CONCURRENCY=complete (project.pbxproj) -
+      # this target must compile clean. Only appintentsmetadataprocessor's info line
+      # (no AppIntents.framework dependency on iOS) stays allowlisted here.
+      - name: Gate on zero compiler warnings
+        run: |
+          ALL_WARNINGS=$(grep -c 'warning:' "$RUNNER_TEMP/ios-build-raw.log" || true)
+          REAL_WARNINGS=$(grep 'warning:' "$RUNNER_TEMP/ios-build-raw.log" \
+            | grep -v -i 'Metadata extraction skipped[.,] No AppIntents\.framework dependency found' \
+            || true)
+          if [ -n "$REAL_WARNINGS" ]; then
+            echo "::error::iOS build produced compiler warnings under strict concurrency:"
+            echo "$REAL_WARNINGS"
+            exit 1
+          fi
+          echo "Zero compiler warnings ($ALL_WARNINGS 'warning:' line(s) in the raw log, all allowlisted)."
+
+      - name: Package test products
+        run: |
+          tar -C "$DD_DIR/Build/Products" -cf - . \
+            | gzip -1 > "$RUNNER_TEMP/ios-test-products.tar.gz"
+          ls -lh "$RUNNER_TEMP/ios-test-products.tar.gz"
+
+      - name: Upload test products
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}/ios-test-products.tar.gz
+          retention-days: 1
+          compression-level: 0
+
+  ios-unit-tests:
+    name: iOS Unit Tests
+    runs-on: macos-26
+    env:
+      XCODE_VERSION: '26.6'
+    timeout-minutes: 25
+    needs: [changes, ios-build]
+    if: needs.changes.outputs.ios == 'true'
+    steps:
+      - name: Select Xcode
+        run: |
+          XCODE="/Applications/Xcode_${XCODE_VERSION}.app"
+          sudo xcode-select -s "$XCODE"
+          DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
+
       - name: Download iOS simulator runtime
         run: |
           xcrun simctl list > /dev/null
-          if xcrun simctl list devices available | grep -q "iPhone 17 Pro Max"; then
+          if grep -q "iPhone 17 Pro Max" < <(xcrun simctl list devices available); then
             echo "Simulator runtime present, nothing to download"
             exit 0
           fi
@@ -333,51 +400,11 @@ jobs:
               echo "downloadPlatform failed after 3 attempts"
             fi
           done
-          xcrun simctl list devices available | grep -q "iPhone 17 Pro Max" || {
+          grep -q "iPhone 17 Pro Max" < <(xcrun simctl list devices available) || {
             echo "::error::iPhone 17 Pro Max simulator not available after platform download"
             exit 1
           }
 
-      - name: Cache SwiftPM
-        uses: actions/cache@v6
-        with:
-          path: .spm
-          key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
-          restore-keys: |
-            ${{ runner.os }}-spm-
-
-      - name: Cache DerivedData
-        uses: actions/cache@v6
-        with:
-          path: ~/Library/Developer/Xcode/DerivedData
-          key: ${{ runner.os }}-dd-mt-ios-${{ hashFiles('**/*.swift', '**/Package.resolved') }}
-          restore-keys: |
-            ${{ runner.os }}-dd-mt-ios-
-
-      - name: Create Secrets placeholder
-        run: |
-          {
-            echo "// CI placeholder - online features disabled"
-            echo "LASTFM_API_KEY = "
-          } > Configuration/Secrets.xcconfig
-          # Fixed mtime: a fresh one each run would look like a config change.
-          touch -t 202001010000 Configuration/Secrets.xcconfig
-
-      - name: Ensure xcbeautify
-        run: command -v xcbeautify >/dev/null || brew install xcbeautify
-
-      - name: Resolve dependencies
-        run: |
-          xcodebuild -resolvePackageDependencies \
-            -project "$PROJECT" \
-            -scheme "$IOS_SCHEME" \
-            -clonedSourcePackagesDirPath "$SPM_DIR"
-
-      # Boot before the build so the simulator's first-boot work overlaps it instead
-      # of the UI tests: on a just-booted device the accessibility audits hit their
-      # internal timeout (Code=-56), and the one-time "Ready for Apple Intelligence"
-      # banner covers the Home title and fails its contrast audit. Booted after the
-      # cache restores: booting first slowed the SwiftPM download to ~3 MB/s.
       - name: Boot iOS simulator
         run: |
           NAME="iPhone 17 Pro Max"
@@ -385,7 +412,6 @@ jobs:
           import json, re, sys
           name = sys.argv[1]
           devices = json.load(sys.stdin)["devices"]
-          # Plain runtimes only: device-specific ones (iOS-27-1-iPhone19 for the Duo) carry no version-only suffix.
           plain = re.compile(r"\.iOS-(\d+(?:-\d+)*)$")
           ios = sorted((k for k in devices if plain.search(k)), key=lambda k: [int(x) for x in plain.search(k).group(1).split("-")])
           hits = [d["udid"] for k in reversed(ios) for d in devices[k] if d["name"] == name]
@@ -393,58 +419,149 @@ jobs:
           ' "$NAME")
           [ -n "$UDID" ] || { echo "::error::No simulator named $NAME"; exit 1; }
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID" || xcrun simctl bootstatus "$UDID"
+          xcrun simctl boot "$UDID" || true
 
-      # No test retry: the audits' Code=-56 (a capacity timeout of this 3-core VM,
-      # not a finding) is retried inside AccessibilityAuditUITests, so any other
-      # failure, flaky or not, fails the job on its first run.
-      - name: Build and test iOS
+      - name: Download test products
+        uses: actions/download-artifact@v8
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}
+
+      - name: Extract test products
+        run: |
+          mkdir -p "$RUNNER_TEMP/products"
+          tar -xzf "$RUNNER_TEMP/ios-test-products.tar.gz" -C "$RUNNER_TEMP/products"
+
+      - name: Ensure xcbeautify
+        run: command -v xcbeautify >/dev/null || brew install xcbeautify
+
+      - name: Run iOS unit tests
         run: |
           set -o pipefail
-          xcodebuild test \
-            -project "$PROJECT" \
-            -scheme "$IOS_SCHEME" \
-            -configuration Debug \
-            -destination "id=$SIM_UDID" \
-            -clonedSourcePackagesDirPath "$SPM_DIR" \
-            -derivedDataPath "$DD_DIR" \
-            -resultBundlePath "$RUNNER_TEMP/iOS.xcresult" \
-            CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            | tee "$RUNNER_TEMP/ios-test-raw.log" \
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          XCTESTRUN=$(find "$RUNNER_TEMP/products" -maxdepth 1 -name '*.xctestrun' | head -n 1)
+          [ -n "$XCTESTRUN" ] || { echo "::error::No .xctestrun found in products"; exit 1; }
+          xcodebuild test-without-building \
+            -xctestrun "$XCTESTRUN" \
+            -destination "platform=iOS Simulator,arch=arm64,id=$SIM_UDID" \
+            -only-testing:PetrichoriOSTests \
+            -resultBundlePath "$RUNNER_TEMP/iOS-unit.xcresult" \
             | xcbeautify --renderer github-actions
-
-      # PetrichoriOS builds with SWIFT_STRICT_CONCURRENCY=complete (project.pbxproj) -
-      # this target must compile clean. One `warning:` substring in the raw log is
-      # not compiler warnings and stay allowlisted here:
-      #   - appintentsmetadataprocessor's info line: Automation left the iOS target in
-      #     task 03, so there is no AppIntents.framework dependency to extract
-      #     metadata from - expected, not a defect.
-      #   - the same line in Xcode 27's wording ("skipped, no ...").
-      #   - `<unknown>:0: warning: -[PetrichoriOSUITests...]`: runtime issues the
-      #     simulator logs during UI tests (Xcode 27), not compiler output.
-      # Any other `warning:` line fails the build.
-      - name: Gate on zero compiler warnings
-        run: |
-          ALL_WARNINGS=$(grep -c 'warning:' "$RUNNER_TEMP/ios-test-raw.log" || true)
-          REAL_WARNINGS=$(grep 'warning:' "$RUNNER_TEMP/ios-test-raw.log" \
-            | grep -v -i 'Metadata extraction skipped[.,] No AppIntents\.framework dependency found' \
-            | grep -v '^<unknown>:0: warning: -\[PetrichoriOSUITests\.' \
-            || true)
-          if [ -n "$REAL_WARNINGS" ]; then
-            echo "::error::iOS build produced compiler warnings under strict concurrency:"
-            echo "$REAL_WARNINGS"
-            exit 1
-          fi
-          echo "Zero compiler warnings ($ALL_WARNINGS 'warning:' line(s) in the raw log, all allowlisted)."
 
       - name: Upload xcresult on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: ios-xcresult
-          path: ${{ runner.temp }}/iOS.xcresult
+          name: ios-unit-xcresult
+          path: ${{ runner.temp }}/iOS-unit.xcresult
+          retention-days: 5
+          if-no-files-found: ignore
+
+  ios-ui-tests:
+    name: iOS UI Tests (${{ matrix.shard }})
+    runs-on: macos-26
+    env:
+      XCODE_VERSION: '26.6'
+    timeout-minutes: 25
+    needs: [changes, ios-build]
+    if: needs.changes.outputs.ios == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: a11y
+            tests: PetrichoriOSUITests/AccessibilityAuditUITests
+          - shard: player
+            tests: PetrichoriOSUITests/NowPlayingScrubberUITests PetrichoriOSUITests/PlaybackSmokeUITests PetrichoriOSUITests/PerformanceUITests
+    steps:
+      - name: Select Xcode
+        run: |
+          XCODE="/Applications/Xcode_${XCODE_VERSION}.app"
+          sudo xcode-select -s "$XCODE"
+          DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
+
+      - name: Download iOS simulator runtime
+        run: |
+          xcrun simctl list > /dev/null
+          if grep -q "iPhone 17 Pro Max" < <(xcrun simctl list devices available); then
+            echo "Simulator runtime present, nothing to download"
+            exit 0
+          fi
+          n=0
+          until [ "$n" -ge 3 ]; do
+            sudo xcodebuild -downloadPlatform iOS && break
+            n=$((n+1))
+            if [ "$n" -lt 3 ]; then
+              echo "downloadPlatform failed, retry $n of 2 remaining"
+              sleep 20
+            else
+              echo "downloadPlatform failed after 3 attempts"
+            fi
+          done
+          grep -q "iPhone 17 Pro Max" < <(xcrun simctl list devices available) || {
+            echo "::error::iPhone 17 Pro Max simulator not available after platform download"
+            exit 1
+          }
+
+      - name: Boot iOS simulator
+        run: |
+          NAME="iPhone 17 Pro Max"
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          name = sys.argv[1]
+          devices = json.load(sys.stdin)["devices"]
+          plain = re.compile(r"\.iOS-(\d+(?:-\d+)*)$")
+          ios = sorted((k for k in devices if plain.search(k)), key=lambda k: [int(x) for x in plain.search(k).group(1).split("-")])
+          hits = [d["udid"] for k in reversed(ios) for d in devices[k] if d["name"] == name]
+          print(hits[0] if hits else "")
+          ' "$NAME")
+          [ -n "$UDID" ] || { echo "::error::No simulator named $NAME"; exit 1; }
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+
+      - name: Download test products
+        uses: actions/download-artifact@v8
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}
+
+      - name: Extract test products
+        run: |
+          mkdir -p "$RUNNER_TEMP/products"
+          tar -xzf "$RUNNER_TEMP/ios-test-products.tar.gz" -C "$RUNNER_TEMP/products"
+
+      - name: Ensure xcbeautify
+        run: command -v xcbeautify >/dev/null || brew install xcbeautify
+
+      # No test retry: the audits' Code=-56 (a capacity timeout of this 3-core VM,
+      # not a finding) is retried inside AccessibilityAuditUITests, so any other
+      # failure, flaky or not, fails the job on its first run.
+      - name: Run iOS UI tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          TESTS: ${{ matrix.tests }}
+        run: |
+          set -o pipefail
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          XCTESTRUN=$(find "$RUNNER_TEMP/products" -maxdepth 1 -name '*.xctestrun' | head -n 1)
+          [ -n "$XCTESTRUN" ] || { echo "::error::No .xctestrun found in products"; exit 1; }
+          ONLY_ARGS=()
+          for target in $TESTS; do
+            ONLY_ARGS+=("-only-testing:$target")
+          done
+          xcodebuild test-without-building \
+            -xctestrun "$XCTESTRUN" \
+            -destination "platform=iOS Simulator,arch=arm64,id=$SIM_UDID" \
+            "${ONLY_ARGS[@]}" \
+            -resultBundlePath "$RUNNER_TEMP/iOS-ui-$SHARD.xcresult" \
+            | xcbeautify --renderer github-actions
+
+      - name: Upload xcresult on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-ui-${{ matrix.shard }}-xcresult
+          path: ${{ runner.temp }}/iOS-ui-${{ matrix.shard }}.xcresult
           retention-days: 5
           if-no-files-found: ignore
 
@@ -499,7 +616,7 @@ jobs:
       - name: Download iOS simulator runtime
         run: |
           xcrun simctl list > /dev/null
-          if xcrun simctl list devices available | grep -q "iPhone 17 Pro Max"; then
+          if grep -q "iPhone 17 Pro Max" < <(xcrun simctl list devices available); then
             echo "Simulator runtime present, nothing to download"
             exit 0
           fi
@@ -514,7 +631,7 @@ jobs:
               echo "downloadPlatform failed after 3 attempts"
             fi
           done
-          xcrun simctl list devices available | grep -q "iPhone 17 Pro Max" || {
+          grep -q "iPhone 17 Pro Max" < <(xcrun simctl list devices available) || {
             echo "::error::iPhone 17 Pro Max simulator not available after platform download"
             exit 1
           }
@@ -656,7 +773,7 @@ jobs:
       - name: Download iOS simulator runtime
         run: |
           xcrun simctl list > /dev/null
-          if xcrun simctl list devices available | grep -q "iPhone 17 Pro Max"; then
+          if grep -q "iPhone 17 Pro Max" < <(xcrun simctl list devices available); then
             echo "Simulator runtime present, nothing to download"
             exit 0
           fi
@@ -671,7 +788,7 @@ jobs:
               echo "downloadPlatform failed after 3 attempts"
             fi
           done
-          xcrun simctl list devices available | grep -q "iPhone 17 Pro Max" || {
+          grep -q "iPhone 17 Pro Max" < <(xcrun simctl list devices available) || {
             echo "::error::iPhone 17 Pro Max simulator not available after platform download"
             exit 1
           }
@@ -787,13 +904,6 @@ jobs:
       - name: Ensure xcbeautify
         run: command -v xcbeautify >/dev/null || brew install xcbeautify
 
-      - name: Resolve dependencies
-        run: |
-          xcodebuild -resolvePackageDependencies \
-            -project "$PROJECT" \
-            -scheme "$SCHEME" \
-            -clonedSourcePackagesDirPath "$SPM_DIR"
-
       # Universal (both archs) to mirror what actually ships; ad-hoc signed.
       - name: Build (Release)
         run: |
@@ -805,6 +915,7 @@ jobs:
             -destination 'platform=macOS' \
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -derivedDataPath "$DD_DIR" \
+            -showBuildTimingSummary \
             ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
@@ -820,7 +931,7 @@ jobs:
     name: CI Summary
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, lint, actionlint, invariants, build-analyze, ios-test, perf, release-build]
+    needs: [changes, lint, actionlint, invariants, build-analyze, ios-build, ios-unit-tests, ios-ui-tests, perf, release-build]
     if: always()
     steps:
       - name: Checkout
@@ -839,7 +950,9 @@ jobs:
           ACTIONLINT_RESULT: ${{ needs.actionlint.result }}
           INVARIANTS_RESULT: ${{ needs.invariants.result }}
           BUILD_RESULT: ${{ needs.build-analyze.result }}
-          IOS_RESULT: ${{ needs.ios-test.result }}
+          IOS_BUILD_RESULT: ${{ needs.ios-build.result }}
+          IOS_UNIT_RESULT: ${{ needs.ios-unit-tests.result }}
+          IOS_UI_RESULT: ${{ needs.ios-ui-tests.result }}
           PERF_RESULT: ${{ needs.perf.result }}
           RELEASE_RESULT: ${{ needs.release-build.result }}
         run: bash .github/scripts/ci-summary.sh

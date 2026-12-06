@@ -26,7 +26,7 @@ expect() {
 
 echo "changes=$CHANGES_RESULT macos=$MACOS ios=$IOS perf=$PERF"
 echo "lint=$LINT_RESULT actionlint=$ACTIONLINT_RESULT invariants=$INVARIANTS_RESULT"
-echo "build-analyze=$BUILD_RESULT release-build=$RELEASE_RESULT ios-test=$IOS_RESULT perf=$PERF_RESULT"
+echo "build-analyze=$BUILD_RESULT release-build=$RELEASE_RESULT ios-build=$IOS_BUILD_RESULT ios-unit=$IOS_UNIT_RESULT ios-ui=$IOS_UI_RESULT perf=$PERF_RESULT"
 
 [ "$CHANGES_RESULT" = "success" ] || fail "Detect changes: $CHANGES_RESULT"
 [ "$LINT_RESULT" = "success" ] || fail "SwiftLint: $LINT_RESULT"
@@ -43,7 +43,9 @@ if [ "$EVENT" = "workflow_dispatch" ]; then
 else
   expect "Release Build Check" "$RELEASE_RESULT" "$MACOS"
 fi
-expect "iOS Build & Test" "$IOS_RESULT" "$IOS"
+expect "iOS Build & Warnings" "$IOS_BUILD_RESULT" "$IOS"
+expect "iOS Unit Tests" "$IOS_UNIT_RESULT" "$IOS"
+expect "iOS UI Tests" "$IOS_UI_RESULT" "$IOS"
 if [ "$PERF" = "true" ]; then
   [ "$PERF_RESULT" = "success" ] || echo "::warning::Benchmark (iOS): $PERF_RESULT (a signal, not a gate; see its job summary)"
 else
