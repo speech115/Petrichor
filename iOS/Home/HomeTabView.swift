@@ -368,7 +368,8 @@ struct HomeTabView: View {
                                 Circle().fill(Color.secondary.opacity(0.14))
                                 Text(artist.name.artistInitials)
                                     .font(.title3.weight(.semibold))
-                                    .foregroundStyle(Color.secondaryText)
+                                    .foregroundStyle(Color.primary)
+                                    .accessibilityHidden(true)
                             }
                         }
                     }
