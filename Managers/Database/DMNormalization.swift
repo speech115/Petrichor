@@ -378,9 +378,11 @@ extension DatabaseManager {
     ) throws {
         guard let artworkData = artworkData, !artworkData.isEmpty else { return }
 
-        // A new scan only fills missing artwork; a changed file replaces it.
+        // A new scan fills missing artwork or missing thumbnails; a changed file replaces artwork.
         guard let album = try Album.fetchOne(db, key: albumId),
-              album.artworkData == nil || (replacingExisting && album.artworkData != artworkData) else { return }
+              album.artworkData == nil
+                || album.artworkThumbnail == nil
+                || (replacingExisting && album.artworkData != artworkData) else { return }
         album.artworkData = artworkData
         album.artworkThumbnail = ImageUtils.makeThumbnail(from: artworkData, source: "album: \(album.title)")
         try album.update(db)

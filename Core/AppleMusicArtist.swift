@@ -12,9 +12,21 @@ import Foundation
 /// The `image_source` / `bio_source` value of what came from Apple Music.
 enum ArtistInfoSource {
     static let appleMusic = "applemusic"
+    static let deezer = "deezer"
     /// When Apple Music became the source. A row stamped earlier was filled
     /// from the old sources and is due for an Apple Music attempt.
     static let appleMusicSince = Date(timeIntervalSince1970: 1_795_780_800) // 2026-11-27 12:00 UTC
+    /// When Deezer portrait fallback and multi-homonym Apple Music lookup
+    /// arrived. Rows still lacking any photo (`image_source IS NULL`) and
+    /// stamped earlier become due once so existing libraries backfill them.
+    static let deezerSince = Date(timeIntervalSince1970: 1_796_569_200) // 2026-12-06 15:00 UTC
+
+    /// HTTP statuses that mean the remote service throttled or failed
+    /// temporarily (iTunes Search returns 403 as well as 429 on rate limits),
+    /// rather than answering "not found".
+    static func isTransientHTTPStatus(_ status: Int) -> Bool {
+        status == 403 || status == 429 || status >= 500
+    }
 
     /// Whether a fetch run may start. Runs are spaced by `interval`, but the
     /// first one after Apple Music arrived starts at once instead of waiting

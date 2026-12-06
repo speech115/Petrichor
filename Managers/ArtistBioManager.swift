@@ -58,6 +58,12 @@ actor ArtistBioManager {
         static let pageDelay: TimeInterval = 1.0
     }
 
+    private enum Deezer {
+        static let searchURL = "https://api.deezer.com/search/artist"
+        static let artistURL = "https://api.deezer.com/artist"
+        static let rateLimitDelay: TimeInterval = 0.3
+    }
+
     private enum LastFM {
         static let apiBaseURL = "https://ws.audioscrobbler.com/2.0/"
         static let rateLimitDelay: TimeInterval = 0.25
@@ -83,6 +89,7 @@ actor ArtistBioManager {
     private var lastLastFMRequest: Date?
     private var lastITunesRequest: Date?
     private var lastAppleMusicPageRequest: Date?
+    private var lastDeezerRequest: Date?
     /// Requests that failed at the transport level (offline, DNS, timeout),
     /// as opposed to answering "nothing found". Drives the offline breaker.
     private var networkErrors = 0
@@ -133,7 +140,9 @@ actor ArtistBioManager {
         // must leave a run that started recently alone, not cut it short and
         // then refuse to start another.
         let lastStart = UserDefaults.standard.object(forKey: UserDefaultsKeys.lastFetchStart) as? Date
-        guard ArtistInfoSource.isRunDue(lastStart: lastStart, now: Date(), interval: Self.minimumRunInterval) else {
+        let now = Date()
+        let dueAfterDeezer = lastStart.map { $0 < ArtistInfoSource.deezerSince } ?? true
+        guard dueAfterDeezer || ArtistInfoSource.isRunDue(lastStart: lastStart, now: now, interval: Self.minimumRunInterval) else {
             Logger.info("Artist info fetch ran recently, skipping")
             return
         }
@@ -175,17 +184,18 @@ actor ArtistBioManager {
                 // Failures are tracked per field, so a bio that arrived doesn't turn an
                 // image request that failed in transit into a month-long miss.
                 var errorsBefore = await self.networkErrors
-                let apple = await self.fetchAppleMusicInfo(name: artist.name) {
+                let libraryAlbums: @Sendable () -> [String] = {
                     databaseManager.getAlbumTitles(artistId: artist.id)
                 }
+                let apple = await self.fetchAppleMusicInfo(name: artist.name, libraryAlbums: libraryAlbums)
                 let appleFailed = await self.networkErrors != errorsBefore
 
-                // The old sources only fill a gap: an artist that already has a
-                // photo or bio from them keeps it when Apple Music has none.
+                // The fallback sources only fill a gap: an artist that already
+                // has a photo or bio from them keeps it when Apple Music has none.
                 errorsBefore = await self.networkErrors
                 var imageResult = artist.wantsImage ? apple?.image : nil
                 if artist.wantsImage, imageResult == nil, !artist.hasImage {
-                    imageResult = await self.fetchArtistImage(name: artist.name)
+                    imageResult = await self.fetchArtistImage(name: artist.name, libraryAlbums: libraryAlbums)
                 }
                 let imageErrorsAfter = await self.networkErrors
                 let imageFailed = appleFailed || imageErrorsAfter != errorsBefore
@@ -245,22 +255,105 @@ actor ArtistBioManager {
         }
     }
 
-    /// Search MusicBrainz/Wikidata and TMDB for all available artist images (used by image picker sheet)
+    /// Search Deezer, MusicBrainz/Wikidata and TMDB for all available artist images (used by image picker sheet)
     func searchAllImages(for artistName: String) async -> [ImageResult] {
+        async let deezerResults = searchDeezerImages(name: artistName)
         async let mbResults = searchMusicBrainzImages(name: artistName)
         async let tmdbResults = searchTMDBImages(name: artistName)
-        return await mbResults + tmdbResults
+        return await deezerResults + mbResults + tmdbResults
     }
 
     // MARK: - Private: Image Fetch
 
-    private func fetchArtistImage(name: String) async -> ImageResult? {
-        // Try MusicBrainz/Wikidata first (CC0, no cache restrictions)
+    private func fetchArtistImage(name: String, libraryAlbums: @Sendable () -> [String]) async -> ImageResult? {
+        // Try Deezer portrait first (high-res, album-disambiguated, rejects album cover fallbacks)
+        if let result = await fetchDeezerImage(name: name, libraryAlbums: libraryAlbums) {
+            return result
+        }
+        // Try MusicBrainz/Wikidata next (CC0, no cache restrictions)
         if let result = await searchMusicBrainzImages(name: name, limit: 1).first {
             return result
         }
         // Fall back to TMDB
         return await searchTMDBImages(name: name, limit: 1).first
+    }
+
+    // MARK: - Deezer
+
+    private func fetchDeezerImage(name: String, libraryAlbums: @Sendable () -> [String]) async -> ImageResult? {
+        guard var components = URLComponents(string: Deezer.searchURL) else { return nil }
+        components.queryItems = [
+            URLQueryItem(name: "q", value: name),
+            URLQueryItem(name: "limit", value: "10")
+        ]
+        guard let url = components.url,
+              let data = await deezerData(url) else { return nil }
+
+        let candidates = DeezerArtist.candidates(fromSearch: data)
+        let named = DeezerArtist.sameName(as: name, in: candidates)
+        guard !named.isEmpty else { return nil }
+
+        var albumCache: [Int: [DeezerArtist.Album]] = [:]
+        for candidate in named {
+            guard let albums = await deezerAlbums(artistId: candidate.id) else { continue }
+            albumCache[candidate.id] = albums
+        }
+
+        guard let picked = DeezerArtist.pick(
+            name: name,
+            candidates: candidates,
+            catalogAlbums: { albumCache[$0.id] },
+            libraryAlbums: named.count > 1 ? libraryAlbums() : []
+        ), let pictureURL = picked.pictureURL,
+              let imageData = await downloadImageData(from: pictureURL.absoluteString) else {
+            return nil
+        }
+        return ImageResult(imageData: imageData, imageUrl: pictureURL.absoluteString, source: ArtistInfoSource.deezer)
+    }
+
+    private func searchDeezerImages(name: String, limit: Int = 6) async -> [ImageResult] {
+        guard var components = URLComponents(string: Deezer.searchURL) else { return [] }
+        components.queryItems = [
+            URLQueryItem(name: "q", value: name),
+            URLQueryItem(name: "limit", value: String(limit))
+        ]
+        guard let url = components.url,
+              let data = await deezerData(url) else { return [] }
+
+        var images: [ImageResult] = []
+        for candidate in DeezerArtist.candidates(fromSearch: data).prefix(limit) {
+            guard let pictureURL = candidate.pictureURL,
+                  let imageData = await downloadImageData(from: pictureURL.absoluteString) else { continue }
+            let label = "\(ArtistInfoSource.deezer) – \(candidate.name)"
+            images.append(ImageResult(imageData: imageData, imageUrl: pictureURL.absoluteString, source: label))
+        }
+        return images
+    }
+
+    private func deezerAlbums(artistId: Int) async -> [DeezerArtist.Album]? {
+        guard let url = URL(string: "\(Deezer.artistURL)/\(artistId)/albums?limit=100"),
+              let data = await deezerData(url) else { return nil }
+        return DeezerArtist.albums(fromResponse: data)
+    }
+
+    private func deezerData(_ url: URL) async -> Data? {
+        lastDeezerRequest = await waitForRateLimit(lastRequest: lastDeezerRequest, delay: Deezer.rateLimitDelay)
+        var request = URLRequest(url: url)
+        request.setValue(AppInfo.userAgent, forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await fetch(request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            if DeezerArtist.isQuotaError(data) {
+                networkErrors += 1
+                return nil
+            }
+            return data
+        } catch {
+            if isCancellation(error) { return nil }
+            if error is URLError { networkErrors += 1 }
+            Logger.error("Deezer error for '\(url.absoluteString)': \(error.localizedDescription)")
+            return nil
+        }
     }
 
     // MARK: - Apple Music
@@ -269,24 +362,34 @@ actor ArtistBioManager {
     /// artist that is surely this one. The bio is taken from the first
     /// storefront that has one; the photo is the same in all of them.
     private func fetchAppleMusicInfo(name: String, libraryAlbums: @Sendable () -> [String]) async -> AppleMusicInfo? {
-        guard var components = URLComponents(string: AppleMusic.searchURL) else { return nil }
-        components.queryItems = [
-            URLQueryItem(name: "term", value: name),
-            URLQueryItem(name: "entity", value: "musicArtist"),
-            URLQueryItem(name: "limit", value: "10"),
-            URLQueryItem(name: "country", value: AppleMusic.storefronts[0])
-        ]
-        guard let searchURL = components.url,
-              let searchData = await appleMusicData(searchURL, isSearch: true) else { return nil }
+        var candidates: [AppleMusicArtist.Candidate] = []
+        var searchStorefront = AppleMusic.storefronts[0]
+        for storefront in AppleMusic.storefronts {
+            guard var components = URLComponents(string: AppleMusic.searchURL) else { return nil }
+            components.queryItems = [
+                URLQueryItem(name: "term", value: name),
+                URLQueryItem(name: "entity", value: "musicArtist"),
+                URLQueryItem(name: "limit", value: "10"),
+                URLQueryItem(name: "country", value: storefront)
+            ]
+            guard let searchURL = components.url,
+                  let searchData = await appleMusicData(searchURL, isSearch: true) else { continue }
+            let found = AppleMusicArtist.candidates(fromSearch: searchData)
+            if !AppleMusicArtist.sameName(as: name, in: found).isEmpty {
+                candidates = found
+                searchStorefront = storefront
+                break
+            }
+        }
+        guard !candidates.isEmpty else { return nil }
 
-        let candidates = AppleMusicArtist.candidates(fromSearch: searchData)
-        // Albums are looked up only to tell same-named artists apart, for at
-        // most three of them; with more, the pick stays undecided.
+        // Look up albums for every same-named candidate (bounded by limit=10) so
+        // artists with 4+ homonyms (e.g. SALUKI, 104) aren't rejected as undecided.
         let named = AppleMusicArtist.sameName(as: name, in: candidates)
         var lookups: [Int: [String]] = [:]
         if named.count > 1 {
-            for candidate in named.prefix(3) {
-                lookups[candidate.id] = await catalogAlbums(artistId: candidate.id)
+            for candidate in named {
+                lookups[candidate.id] = await catalogAlbums(artistId: candidate.id, storefront: searchStorefront)
             }
         }
         guard let artist = AppleMusicArtist.pick(
@@ -315,13 +418,13 @@ actor ArtistBioManager {
         return AppleMusicInfo(image: image, bio: bio)
     }
 
-    private func catalogAlbums(artistId: Int) async -> [String] {
+    private func catalogAlbums(artistId: Int, storefront: String = AppleMusic.storefronts[0]) async -> [String] {
         guard var components = URLComponents(string: AppleMusic.lookupURL) else { return [] }
         components.queryItems = [
             URLQueryItem(name: "id", value: String(artistId)),
             URLQueryItem(name: "entity", value: "album"),
             URLQueryItem(name: "limit", value: "200"),
-            URLQueryItem(name: "country", value: AppleMusic.storefronts[0])
+            URLQueryItem(name: "country", value: storefront)
         ]
         guard let url = components.url, let data = await appleMusicData(url, isSearch: true) else { return [] }
         return AppleMusicArtist.albumTitles(fromLookup: data)
@@ -652,7 +755,8 @@ actor ArtistBioManager {
     /// the offline breaker instead of stamping the artist as a miss.
     private func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let (data, response) = try await AppInfo.urlSession.data(for: request)
-        if let status = (response as? HTTPURLResponse)?.statusCode, status == 429 || status >= 500 {
+        if let status = (response as? HTTPURLResponse)?.statusCode,
+           ArtistInfoSource.isTransientHTTPStatus(status) {
             networkErrors += 1
         }
         return (data, response)

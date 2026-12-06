@@ -26,6 +26,19 @@ final class JSONLPlaybackJournal: PlaybackJournal {
         record(.favorite(path: relativePath, value: value, at: date))
     }
 
+    func discoverHeard(relativePath: String, at date: Date) {
+        record(.discoverHeard(path: relativePath, at: date))
+    }
+
+    func discoverShown(relativePaths: [String], at date: Date) {
+        let events = relativePaths
+            .filter { !$0.isEmpty }
+            .map { PlaybackJournalEvent.discoverShown(path: $0, at: date) }
+        guard !events.isEmpty else { return }
+        pending.append(contentsOf: events)
+        Task { await flush() }
+    }
+
     private func record(_ event: PlaybackJournalEvent) {
         guard !event.path.isEmpty else { return }
         pending.append(event)

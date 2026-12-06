@@ -6,75 +6,83 @@ extension LibraryManager {
     private static let discoverLastUpdatedKey = "discoverLastUpdated"
     private static let discoverUpdateIntervalKey = "discoverUpdateInterval"
     private static let discoverTrackCountKey = "discoverTrackCount"
-    /// Every track drawn since the pool last ran out; a draw never repeats one.
-    private static let discoverShownTrackIdsKey = "discoverShownTrackIds"
-    /// Tracks that started playing anywhere. A skip counts: the user has met it.
-    private static let discoverHeardTrackIdsKey = "discoverHeardTrackIds"
-    
+
     private var discoverUpdateInterval: DiscoverUpdateInterval {
-        let rawValue = userDefaults.string(forKey: Self.discoverUpdateIntervalKey) ?? DiscoverUpdateInterval.weekly.rawValue
-        return DiscoverUpdateInterval(rawValue: rawValue) ?? .weekly
+        let rawValue = userDefaults.string(forKey: Self.discoverUpdateIntervalKey) ?? DiscoverUpdateInterval.daily.rawValue
+        return DiscoverUpdateInterval(rawValue: rawValue) ?? .daily
     }
-    
+
     private var discoverTrackCount: Int {
         let count = userDefaults.integer(forKey: Self.discoverTrackCountKey)
         return count > 0 ? count : 50
     }
-    
+
     var discoverLastUpdated: Date? {
         userDefaults.object(forKey: Self.discoverLastUpdatedKey) as? Date
     }
-    
+
     // MARK: - Methods
-    
+
     func loadDiscoverTracks(populateArtwork: Bool = true) async {
         if let pending = discoverLoadTask {
             await pending.value
             return
         }
         let storedIDs = userDefaults.array(forKey: Self.discoverTrackIdsKey) as? [Int64]
+        let lastUpdated = discoverLastUpdated
         let savedIDs = shouldRefreshDiscover() || storedIDs?.isEmpty != false ? nil : storedIDs
         let count = discoverTrackCount
-        // A new draw skips the rotation it replaces, even after the history restarts.
         let previousIDs = storedIDs ?? []
-        let heardIDs = trackIDs(forKey: Self.discoverHeardTrackIdsKey)
-        let shownIDs = trackIDs(forKey: Self.discoverShownTrackIdsKey)
         let database = databaseManager
+        let now = Date()
+
         let task = Task { @MainActor in
-            let (tracks, history) = await Task.detached(priority: .userInitiated) {
+            let (tracks, drewFresh) = await Task.detached(priority: .userInitiated) {
                 var rows: [Track]
-                var history = shownIDs
+                var drewFresh = false
                 if let savedIDs {
-                    rows = database.getTracks(byIds: savedIDs)
-                    if populateArtwork { database.populateAlbumArtworkForTracks(&rows) }
-                } else {
-                    let met = heardIDs.union(previousIDs)
-                    rows = database.getDiscoverTracks(
-                        limit: count,
-                        excluding: Array(met.union(shownIDs)),
+                    rows = database.getActiveDiscoverTracks(
+                        byIds: savedIDs,
+                        drawnAt: lastUpdated,
                         populateArtwork: populateArtwork
                     )
-                    if rows.count < count {
-                        // Every track has been shown once; the history starts over.
-                        history = []
-                        rows = database.getDiscoverTracks(limit: count, excluding: Array(met), populateArtwork: populateArtwork)
+                    if rows.isEmpty {
+                        rows = database.getDiscoverTracks(
+                            limit: count,
+                            excluding: previousIDs,
+                            populateArtwork: populateArtwork,
+                            now: now
+                        )
+                        drewFresh = true
                     }
-                    history.formUnion(rows.compactMap(\.trackId))
+                } else {
+                    rows = database.getDiscoverTracks(
+                        limit: count,
+                        excluding: previousIDs,
+                        populateArtwork: populateArtwork,
+                        now: now
+                    )
+                    drewFresh = true
+                }
+                if drewFresh {
+                    let drawnIds = rows.compactMap(\.trackId)
+                    database.recordDiscoverShown(trackIds: drawnIds, at: now)
                 }
                 if !populateArtwork {
                     database.populateAlbumArtworkThumbnailsForTracks(&rows, limit: 4)
                 }
-                return (rows, history)
+                return (rows, drewFresh)
             }.value
             guard !Task.isCancelled else { return }
-            if savedIDs == nil, !tracks.isEmpty {
-                userDefaults.set(Array(history), forKey: Self.discoverShownTrackIdsKey)
+            if drewFresh, !tracks.isEmpty {
                 userDefaults.set(tracks.compactMap(\.trackId), forKey: Self.discoverTrackIdsKey)
-                userDefaults.set(Date(), forKey: Self.discoverLastUpdatedKey)
+                userDefaults.set(now, forKey: Self.discoverLastUpdatedKey)
+                let relativePaths = tracks.map { LibraryPathStore.storedPath(for: $0.url) }
+                AppCoordinator.shared?.playbackJournal.discoverShown(relativePaths: relativePaths, at: now)
             }
             discoverTracks = tracks
             discoverLoadTask = nil
-            Logger.info("Discover tracks loaded")
+            Logger.info("Discover tracks loaded (\(tracks.count), fresh=\(drewFresh))")
         }
         discoverLoadTask = task
         await task.value
@@ -88,24 +96,23 @@ extension LibraryManager {
         await loadDiscoverTracks(populateArtwork: populateArtwork)
     }
 
-    /// Keeps a started track out of later draws; the current rotation stays as drawn.
+    /// Keeps a started track (including skips) out of later draws on both Mac and iPhone.
     func markHeardForDiscover(_ track: Track) {
-        guard let trackId = track.trackId else { return }
-        var heard = trackIDs(forKey: Self.discoverHeardTrackIdsKey)
-        guard heard.insert(trackId).inserted else { return }
-        userDefaults.set(Array(heard), forKey: Self.discoverHeardTrackIdsKey)
-    }
-
-    private func trackIDs(forKey key: String) -> Set<Int64> {
-        Set(userDefaults.array(forKey: key) as? [Int64] ?? [])
+        guard let trackId = track.trackId, discoverHeardSessionIds.insert(trackId).inserted else { return }
+        let now = Date()
+        let database = databaseManager
+        let relativePath = LibraryPathStore.storedPath(for: track.url)
+        AppCoordinator.shared?.playbackJournal.discoverHeard(relativePath: relativePath, at: now)
+        Task.detached(priority: .utility) {
+            database.recordDiscoverHeard(trackId: trackId, at: now)
+        }
     }
 
     /// Check if discover list needs refresh
     private func shouldRefreshDiscover() -> Bool {
         guard let lastUpdated = userDefaults.object(forKey: Self.discoverLastUpdatedKey) as? Date else {
-            return true // Never updated
+            return true
         }
-        
         let timeElapsed = Date().timeIntervalSince(lastUpdated)
         return timeElapsed >= discoverUpdateInterval.timeInterval
     }

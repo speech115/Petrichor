@@ -395,6 +395,11 @@ extension DatabaseManager {
                             try self.processTrackAlbum(&track, in: db)
                             try FullTrack.filter(FullTrack.Columns.trackId == trackId)
                                 .updateAll(db, FullTrack.Columns.albumId.set(to: track.albumId))
+                            if let albumId = track.albumId,
+                               let artworkData = track.trackArtworkData,
+                               !artworkData.isEmpty {
+                                try self.updateAlbumArtwork(albumId, artworkData: artworkData, in: db)
+                            }
                         }
                     }
                     try self.saveProgress(offset: offset, in: db)

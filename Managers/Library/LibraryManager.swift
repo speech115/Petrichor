@@ -30,6 +30,7 @@ class LibraryManager: ObservableObject {
     @Published var searchResults: [Track] = []
     @Published var discoverTracks: [Track] = []
     var discoverLoadTask: Task<Void, Never>?
+    var discoverHeardSessionIds: Set<Int64> = []
     var searchTask: Task<Void, Never>?
     @Published var pendingMergeRequest: MergeRequest?
     @Published internal var cachedArtistEntities: [ArtistEntity] = []

@@ -303,6 +303,17 @@ enum DatabaseMigrator {
             Logger.info("v19_renormalize_artist_names: \(folded) duplicate artists folded")
         }
 
+        migrator.registerMigration("v20_discover_exposure") { db in
+            // Separate table keeps Discover exposure timestamps off `tracks`,
+            // avoiding artwork BLOB overflow walks and FTS trigger writes.
+            try db.create(table: "discover_exposure", ifNotExists: true) { t in
+                t.column("track_id", .integer).primaryKey().references("tracks", onDelete: .cascade)
+                t.column("last_shown_at", .datetime)
+                t.column("heard_at", .datetime)
+            }
+            Logger.info("v20_discover_exposure: created discover_exposure table")
+        }
+
         // MARK: - Future Migrations
         // Add new migrations here as: migrator.registerMigration("v20_description") { db in ... }
         // A column added to albums, artists or tracks lands after their artwork

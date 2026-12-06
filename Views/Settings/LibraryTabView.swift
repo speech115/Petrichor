@@ -8,7 +8,7 @@ struct LibraryTabView: View {
     var dismiss
 
     @AppStorage("discoverUpdateInterval")
-    private var discoverUpdateInterval: DiscoverUpdateInterval = .weekly
+    private var discoverUpdateInterval: DiscoverUpdateInterval = .daily
 
     @AppStorage("discoverTrackCount")
     private var discoverTrackCount: Int = 50
