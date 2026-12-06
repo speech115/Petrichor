@@ -26,6 +26,9 @@ struct SettingsScreen: View {
     @AppStorage("hideDuplicateTracks")
     private var hideDuplicateTracks = true
 
+    @AppStorage("discoverUpdateInterval")
+    private var discoverUpdateInterval: DiscoverUpdateInterval = .daily
+
     @AppStorage("colorMode")
     private var colorMode: ColorMode = .auto
 
@@ -113,6 +116,12 @@ struct SettingsScreen: View {
                 .onChange(of: hideDuplicateTracks) { _, _ in
                     libraryManager.reloadForDuplicateVisibilityChange()
                 }
+
+            Picker(String(localized: "Refresh Discover tracks"), selection: $discoverUpdateInterval) {
+                ForEach(DiscoverUpdateInterval.allCases, id: \.self) { interval in
+                    Text(interval.displayName).tag(interval)
+                }
+            }
 
             Toggle(String(localized: "Fetch lyrics from the internet"), isOn: $onlineLyricsEnabled)
 

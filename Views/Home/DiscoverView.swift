@@ -62,6 +62,11 @@ struct DiscoverView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .toolbar { discoverToolbar }
         .onAppear {
+            NotificationCenter.default.post(
+                name: .trackTableSortChanged,
+                object: nil,
+                userInfo: ["isCustomSort": true]
+            )
             if libraryManager.discoverTracks.isEmpty {
                 Task { await libraryManager.loadDiscoverTracks() }
             }

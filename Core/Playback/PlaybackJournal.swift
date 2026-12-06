@@ -9,11 +9,13 @@
 
 import Foundation
 
-/// Records listen and favorite mutations for the other device.
+/// Records listen, favorite, and Discover exposure mutations for the other device.
 @MainActor
 protocol PlaybackJournal: AnyObject {
     func trackPlayed(relativePath: String, at date: Date)
     func favoriteChanged(relativePath: String, value: Bool, at date: Date)
+    func discoverHeard(relativePath: String, at date: Date)
+    func discoverShown(relativePaths: [String], at date: Date)
     func flush() async
 }
 
@@ -41,17 +43,25 @@ enum PlaybackJournalFiles {
 enum PlaybackJournalEvent: Equatable, Sendable {
     case played(path: String, at: Date)
     case favorite(path: String, value: Bool, at: Date)
+    case discoverHeard(path: String, at: Date)
+    case discoverShown(path: String, at: Date)
 
     var path: String {
         switch self {
-        case .played(let path, _), .favorite(let path, _, _):
+        case .played(let path, _),
+             .favorite(let path, _, _),
+             .discoverHeard(let path, _),
+             .discoverShown(let path, _):
             path
         }
     }
 
     var timestamp: Date {
         switch self {
-        case .played(_, let at), .favorite(_, _, let at):
+        case .played(_, let at),
+             .favorite(_, _, let at),
+             .discoverHeard(_, let at),
+             .discoverShown(_, let at):
             at
         }
     }
@@ -102,6 +112,10 @@ enum PlaybackJournalCodec {
             dto = LineDTO(ts: at.formatted(timestampStyle), type: "played", path: path, value: nil)
         case .favorite(let path, let value, let at):
             dto = LineDTO(ts: at.formatted(timestampStyle), type: "favorite", path: path, value: value)
+        case .discoverHeard(let path, let at):
+            dto = LineDTO(ts: at.formatted(timestampStyle), type: "discover_heard", path: path, value: nil)
+        case .discoverShown(let path, let at):
+            dto = LineDTO(ts: at.formatted(timestampStyle), type: "discover_shown", path: path, value: nil)
         }
         let data = try encoder.encode(dto)
         guard let line = String(data: data, encoding: .utf8) else {
@@ -134,6 +148,10 @@ enum PlaybackJournalCodec {
         case "favorite":
             guard let value = dto.value else { throw CodecError.malformed(trimmed) }
             return .favorite(path: dto.path, value: value, at: timestamp)
+        case "discover_heard":
+            return .discoverHeard(path: dto.path, at: timestamp)
+        case "discover_shown":
+            return .discoverShown(path: dto.path, at: timestamp)
         default:
             throw CodecError.malformed(trimmed)
         }
@@ -177,6 +195,8 @@ struct PlaybackJournalTrackState: Equatable, Sendable {
     var lastPlayedDate: Date?
     /// When this device last set or cleared the favorite, from its own journal.
     var localFavoriteChange: Date?
+    var discoverHeardAt: Date?
+    var discoverLastShownAt: Date?
 }
 
 struct PlaybackJournalApplyResult: Equatable, Sendable {
@@ -239,6 +259,18 @@ enum PlaybackJournalApply {
                 if let local = tracks[index].localFavoriteChange, local > at { break }
                 tracks[index].isFavorite = value
                 tracks[index].dateFavorited = value ? at : nil
+            case .discoverHeard(_, let at):
+                if let existing = tracks[index].discoverHeardAt {
+                    tracks[index].discoverHeardAt = max(existing, at)
+                } else {
+                    tracks[index].discoverHeardAt = at
+                }
+            case .discoverShown(_, let at):
+                if let existing = tracks[index].discoverLastShownAt {
+                    tracks[index].discoverLastShownAt = max(existing, at)
+                } else {
+                    tracks[index].discoverLastShownAt = at
+                }
             }
 
             applied += 1
