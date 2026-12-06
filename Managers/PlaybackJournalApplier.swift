@@ -38,7 +38,12 @@ enum PlaybackJournalApplier {
 
             let rows = try Row.fetchAll(
                 db,
-                sql: "SELECT id, path, play_count, is_favorite, date_favorited, last_played_date FROM tracks"
+                sql: """
+                    SELECT t.id, t.path, t.play_count, t.is_favorite, t.date_favorited, t.last_played_date,
+                           e.heard_at, e.last_shown_at
+                    FROM tracks t
+                    LEFT JOIN discover_exposure e ON e.track_id = t.id
+                    """
             )
             let ids: [Int64] = rows.map { $0["id"] }
             let before = rows.map { row in
@@ -48,7 +53,9 @@ enum PlaybackJournalApplier {
                     isFavorite: row["is_favorite"],
                     dateFavorited: row["date_favorited"],
                     lastPlayedDate: row["last_played_date"],
-                    localFavoriteChange: localFavoriteChanges[row["path"] as String]
+                    localFavoriteChange: localFavoriteChanges[row["path"] as String],
+                    discoverHeardAt: row["heard_at"],
+                    discoverLastShownAt: row["last_shown_at"]
                 )
             }
 
@@ -57,14 +64,42 @@ enum PlaybackJournalApplier {
 
             for index in states.indices where states[index] != before[index] {
                 let state = states[index]
-                try Track
-                    .filter(Track.Columns.trackId == ids[index])
-                    .updateAll(db, [
-                        Track.Columns.playCount.set(to: state.playCount),
-                        Track.Columns.isFavorite.set(to: state.isFavorite),
-                        Track.Columns.dateFavorited.set(to: state.dateFavorited),
-                        Track.Columns.lastPlayedDate.set(to: state.lastPlayedDate),
-                    ])
+                let prior = before[index]
+                let trackChanged = state.playCount != prior.playCount
+                    || state.isFavorite != prior.isFavorite
+                    || state.dateFavorited != prior.dateFavorited
+                    || state.lastPlayedDate != prior.lastPlayedDate
+                if trackChanged {
+                    try Track
+                        .filter(Track.Columns.trackId == ids[index])
+                        .updateAll(db, [
+                            Track.Columns.playCount.set(to: state.playCount),
+                            Track.Columns.isFavorite.set(to: state.isFavorite),
+                            Track.Columns.dateFavorited.set(to: state.dateFavorited),
+                            Track.Columns.lastPlayedDate.set(to: state.lastPlayedDate),
+                        ])
+                }
+                if state.discoverHeardAt != prior.discoverHeardAt
+                    || state.discoverLastShownAt != prior.discoverLastShownAt {
+                    try db.execute(
+                        sql: """
+                            INSERT INTO discover_exposure (track_id, last_shown_at, heard_at)
+                            VALUES (?, ?, ?)
+                            ON CONFLICT(track_id) DO UPDATE SET
+                                last_shown_at = CASE
+                                    WHEN excluded.last_shown_at IS NULL THEN discover_exposure.last_shown_at
+                                    WHEN discover_exposure.last_shown_at IS NULL THEN excluded.last_shown_at
+                                    ELSE MAX(discover_exposure.last_shown_at, excluded.last_shown_at)
+                                END,
+                                heard_at = CASE
+                                    WHEN excluded.heard_at IS NULL THEN discover_exposure.heard_at
+                                    WHEN discover_exposure.heard_at IS NULL THEN excluded.heard_at
+                                    ELSE MAX(discover_exposure.heard_at, excluded.heard_at)
+                                END
+                            """,
+                        arguments: [ids[index], state.discoverLastShownAt, state.discoverHeardAt]
+                    )
+                }
             }
 
             if let newCursor = result.cursor {
