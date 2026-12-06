@@ -96,6 +96,105 @@ extension LibraryManager {
         }
     }
 
+    /// Computes offline Home shelves (Heavy Rotation, Recently Added, Rediscover,
+    /// and Favorite Artists) in one lightweight pass over the library database.
+    nonisolated func homeFeedAlbumsAndArtists(
+        excludingFromHeavy: Set<Int64>,
+        trackCountsByAlbumID: [Int64: Int],
+        now: Date = Date()
+    ) -> (heavyRotation: [AlbumEntity], recentlyAdded: [AlbumEntity], rediscover: [AlbumEntity], artists: [ArtistEntity]) {
+        let allTracks = getAllTracks()
+        guard !allTracks.isEmpty else {
+            return ([], [], [], [])
+        }
+
+        let signals = allTracks.map { track in
+            HomeTrackSignal(
+                albumId: track.albumId,
+                artistName: track.artist,
+                playCount: track.playCount,
+                lastPlayedDate: track.lastPlayedDate,
+                dateAdded: track.dateAdded,
+                isFavorite: track.isFavorite
+            )
+        }
+
+        let heavyIDs = HomeFeedBuilder.heavyRotationAlbumIDs(
+            from: signals,
+            excluding: excludingFromHeavy,
+            limit: 10
+        )
+        let addedIDs = HomeFeedBuilder.recentlyAddedAlbumIDs(
+            from: signals,
+            limit: 10
+        )
+        let rediscoverIDs = HomeFeedBuilder.rediscoverAlbumIDs(
+            from: signals,
+            now: now,
+            staleDays: 14,
+            excluding: excludingFromHeavy,
+            limit: 8
+        )
+        let topArtists = HomeFeedBuilder.topArtistNames(
+            from: signals,
+            unknownPlaceholder: LibraryFilterType.artists.unknownPlaceholder,
+            limit: 10
+        )
+
+        let neededAlbumIDs = Set(heavyIDs + addedIDs + rediscoverIDs)
+        var representativeByAlbum: [Int64: Track] = [:]
+        var countsByAlbum: [Int64: Int] = [:]
+        for track in allTracks {
+            guard let albumId = track.albumId else { continue }
+            countsByAlbum[albumId, default: 0] += 1
+            if neededAlbumIDs.contains(albumId), representativeByAlbum[albumId] == nil {
+                representativeByAlbum[albumId] = track
+            }
+        }
+
+        var sampleTracks = Array(representativeByAlbum.values)
+        databaseManager.populateAlbumArtworkThumbnailsForTracks(&sampleTracks)
+        let enrichedByAlbum = Dictionary(uniqueKeysWithValues: sampleTracks.compactMap { track in
+            track.albumId.map { ($0, track) }
+        })
+
+        func makeAlbums(_ ids: [Int64]) -> [AlbumEntity] {
+            ids.compactMap { albumId in
+                guard let sample = enrichedByAlbum[albumId] else { return nil }
+                return AlbumEntity(
+                    name: sample.album,
+                    trackCount: trackCountsByAlbumID[albumId] ?? countsByAlbum[albumId] ?? 1,
+                    artworkData: sample.albumArtworkData,
+                    artworkThumbnail: sample.albumArtworkThumbnail,
+                    albumId: albumId,
+                    year: sample.year,
+                    artistName: sample.albumArtist
+                )
+            }
+        }
+
+        var trackCountsByArtist: [String: Int] = [:]
+        for track in allTracks {
+            trackCountsByArtist[track.artist, default: 0] += 1
+        }
+        let artistEntities = topArtists.map { name in
+            let thumb = databaseManager.getArtistArtworkThumbnail(name: name)
+            return ArtistEntity(
+                name: name,
+                trackCount: trackCountsByArtist[name] ?? 0,
+                artworkData: nil,
+                artworkThumbnail: thumb
+            )
+        }
+
+        return (
+            heavyRotation: makeAlbums(heavyIDs),
+            recentlyAdded: makeAlbums(addedIDs),
+            rediscover: makeAlbums(rediscoverIDs),
+            artists: artistEntities
+        )
+    }
+
     /// `nonisolated`: see `getTracksForArtist` above.
     nonisolated func getPlaylistPreviewTracks(_ playlist: Playlist, limit: Int = 4) -> [Track] {
         databaseManager.getPlaylistPreviewTracks(playlist, limit: limit)

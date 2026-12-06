@@ -48,6 +48,8 @@ struct SearchView: View {
     @State private var isTabVisible = false
     @State private var query = ""
     @State private var foundTracks: [Track] = []
+    @State private var foundArtists: [ArtistEntity] = []
+    @State private var foundAlbums: [AlbumEntity] = []
     @State private var isSearchPresented = false
     @State private var scope = SearchScope.all
     @FocusState private var isSearchFieldFocused: Bool
@@ -68,17 +70,11 @@ struct SearchView: View {
     }
 
     private var artistResults: [ArtistEntity] {
-        guard isSearching else { return [] }
-        return libraryManager.artistEntities.filter {
-            $0.name.localizedCaseInsensitiveContains(trimmedQuery)
-        }
+        isSearching ? foundArtists : []
     }
 
     private var albumResults: [AlbumEntity] {
-        guard isSearching else { return [] }
-        return libraryManager.albumEntities.filter {
-            $0.name.localizedCaseInsensitiveContains(trimmedQuery)
-        }
+        isSearching ? foundAlbums : []
     }
 
     private var hasResults: Bool {
@@ -167,11 +163,30 @@ struct SearchView: View {
                 }
                 .onSubmit(of: .search) { rememberQuery() }
                 // A library reload re-runs the query, so the results follow
-                // rescans and the hide-duplicates setting.
+                // rescans and the hide-duplicates setting. Artists and albums
+                // filter off the main thread once per query instead of inside
+                // SwiftUI body evaluations.
                 .task(id: "\(libraryManager.libraryRevision)-\(query)") {
-                    let results = await libraryManager.search(query: query)
+                    let needle = trimmedQuery
+                    guard needle.count >= 2 else {
+                        foundTracks = []
+                        foundArtists = []
+                        foundAlbums = []
+                        return
+                    }
+                    let artists = libraryManager.artistEntities
+                    let albums = libraryManager.albumEntities
+                    async let tracksTask = libraryManager.search(query: query)
+                    async let entitiesTask: ([ArtistEntity], [AlbumEntity]) = Task.detached(priority: .userInitiated) {
+                        let matchedArtists = artists.filter { $0.name.localizedCaseInsensitiveContains(needle) }
+                        let matchedAlbums = albums.filter { $0.name.localizedCaseInsensitiveContains(needle) }
+                        return (matchedArtists, matchedAlbums)
+                    }.value
+                    let (results, (matchedArtists, matchedAlbums)) = await (tracksTask, entitiesTask)
                     guard !Task.isCancelled else { return }
                     foundTracks = LibrarySearch.collapsingRepeatedSongs(results)
+                    foundArtists = matchedArtists
+                    foundAlbums = matchedAlbums
                     // A query that stood still for a moment and found something
                     // is one worth coming back to; keystrokes on the way there
                     // are not, and `remember` folds them into it.

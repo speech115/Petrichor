@@ -19,8 +19,24 @@ struct PlayerPalette: Equatable {
     /// cover, and the tone the blurred cover sits on.
     let gradient: [Color]
 
-    /// The blurred cover the background is painted with; nil without artwork.
-    var backdrop: UIImage?
+    /// The 3x3 color mesh sampled from the cover; nil without artwork.
+    var backdropMesh: BackdropMesh?
+
+    /// Always 9 colors for `PlayerBackground`'s 3x3 `MeshGradient`: the cover's
+    /// sampled mesh when available, or a fallback mesh from `gradient`.
+    var meshColors: [Color] {
+        if let mesh = backdropMesh, mesh.colors.count == 9 {
+            return mesh.swiftUIColors
+        }
+        let top = gradient.first ?? Color(white: 0.20)
+        let mid = gradient.count > 1 ? gradient[1] : top
+        let bottom = gradient.last ?? Color(white: 0.06)
+        return [
+            top, top, top,
+            mid, mid, mid,
+            bottom, bottom, bottom
+        ]
+    }
 
     /// Primary text and active controls.
     let foreground = Color.white
@@ -51,9 +67,9 @@ struct PlayerPalette: Equatable {
     static func cachedPalette(for track: Track?, useArtworkColors: Bool) -> PlayerPalette? {
         guard useArtworkColors, let track,
               let cached = track.cachedAverageArtworkColor, let average = cached.first,
-              let backdrop = PlayerBackdrop.cached(for: track) else { return nil }
+              let mesh = PlayerBackdrop.cached(for: track) else { return nil }
         var palette = palette(from: average)
-        palette.backdrop = backdrop
+        palette.backdropMesh = mesh
         return palette
     }
 
@@ -65,7 +81,7 @@ struct PlayerPalette: Equatable {
         guard useArtworkColors, let track else { return neutral }
         guard let average = await track.loadAverageArtworkColor().first else { return neutral }
         var palette = palette(from: average)
-        palette.backdrop = await PlayerBackdrop.load(for: track)
+        palette.backdropMesh = await PlayerBackdrop.load(for: track)
         return palette
     }
 

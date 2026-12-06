@@ -1,7 +1,12 @@
 //
 // HomeTabView (iOS)
 //
-// Favorites and recently played albums.
+// Apple Music-style Home built purely from the local library:
+// 1. Pinned at the top — Favorite Songs always holds slot 1, alongside up to
+//    five user-pinned playlists, albums, or artists.
+// 2. Top Picks — tall editorial cards (Discover Mix, Heavy Rotation, Rediscover).
+// 3. Recently Played, Heavy Rotation, Recently Added, Rediscover,
+//    Favorite Artists (circular portraits), and Your Playlists.
 //
 
 import SwiftUI
@@ -10,27 +15,79 @@ struct HomeTabView: View {
     @EnvironmentObject private var libraryManager: LibraryManager
     @EnvironmentObject private var playlistManager: PlaylistManager
     @EnvironmentObject private var playbackManager: PlaybackManager
+    @Environment(\.dynamicTypeSize)
+    private var dynamicTypeSize
 
     @Binding var path: [LibraryDestination]
     @Binding var showingSettings: Bool
 
+    @ObservedObject private var screenCache = LibraryScreenCache.shared
+    @State private var pinStore = HomePinStore.shared
+
     @State private var showingAddMusic = false
     @State private var recentAlbums = LibraryScreenCache.shared.recentAlbums ?? []
+    @State private var homeFeed = LibraryScreenCache.shared.homeFeed
     @State private var loadTask: Task<Void, Never>?
     @Namespace private var zoomNamespace
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    // First, as Music's Library opens on Favorite Songs.
+                VStack(alignment: .leading, spacing: 22) {
+                    // Always first, as Apple Music pins Favorite Songs at the top.
                     if !isEmpty {
-                        favoritesButton
+                        pinnedSection
                     }
+
+                    if !topPicks.isEmpty {
+                        HomeTopPicksShelf(
+                            items: topPicks,
+                            zoomNamespace: zoomNamespace
+                        )
+                    }
+
                     if !recentAlbums.isEmpty {
                         RecentAlbumsShelf(
+                            title: String(localized: "Recently Played"),
                             albums: recentAlbums,
                             headerValue: smartPlaylistID(DefaultPlaylists.recentlyPlayed),
+                            zoomNamespace: zoomNamespace
+                        )
+                    }
+
+                    if let heavy = homeFeed?.heavyRotation, !heavy.isEmpty {
+                        RecentAlbumsShelf(
+                            title: String(localized: "Heavy Rotation"),
+                            albums: heavy,
+                            headerValue: smartPlaylistID(DefaultPlaylists.mostPlayed),
+                            zoomNamespace: zoomNamespace
+                        )
+                    }
+
+                    if let recentlyAdded = homeFeed?.recentlyAdded, !recentlyAdded.isEmpty {
+                        RecentAlbumsShelf(
+                            title: String(localized: "Recently Added"),
+                            albums: recentlyAdded,
+                            zoomNamespace: zoomNamespace
+                        )
+                    }
+
+                    if let rediscover = homeFeed?.rediscover, !rediscover.isEmpty {
+                        RecentAlbumsShelf(
+                            title: String(localized: "Rediscover"),
+                            albums: rediscover,
+                            zoomNamespace: zoomNamespace
+                        )
+                    }
+
+                    if let artists = homeFeed?.favoriteArtists, !artists.isEmpty {
+                        HomeArtistsShelf(artists: artists)
+                    }
+
+                    if !homePlaylists.isEmpty {
+                        HomePlaylistsShelf(
+                            playlists: homePlaylists,
+                            previews: screenCache.playlistPreviews,
                             zoomNamespace: zoomNamespace
                         )
                     }
@@ -50,9 +107,6 @@ struct HomeTabView: View {
                     ContentUnavailableView {
                         Label(String(localized: "No Music"), systemImage: Icons.musicNote)
                     } description: {
-                        // System description uses `.secondary` (~3.4:1); the
-                        // shared color clears the WCAG AA bar the Home audit
-                        // enforces.
                         Text(String(localized: "Add music files to the Petrichor folder in the Files app"))
                             .foregroundStyle(Color.secondaryText)
                     } actions: {
@@ -75,28 +129,48 @@ struct HomeTabView: View {
         }
     }
 
-    /// The library has no tracks at all. `libraryManager.tracks` is never
-    /// populated on iOS (only the macOS Home loads it), so the empty state
-    /// keys on the database-backed total instead.
     private var isEmpty: Bool {
         libraryManager.countsLoaded && libraryManager.totalTrackCount == 0
     }
 
-    // MARK: - Library
+    // MARK: - Pinned Section (Favorites always #1)
 
-    /// Music's Favorite Songs tile: the star cover as a square with a soft
-    /// shadow and the name under it, centered. The cover alone is the zoom
-    /// source, so the open grows the tile into the page of the same color.
     @ViewBuilder
-    private var favoritesButton: some View {
+    private var pinnedSection: some View {
+        let userPins = resolvedUserPins
+        if userPins.isEmpty {
+            favoritesSoloTile
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: String(localized: "Pinned"))
+
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 12),
+                        GridItem(.flexible(), spacing: 12),
+                        GridItem(.flexible(), spacing: 12)
+                    ],
+                    alignment: .leading,
+                    spacing: 16
+                ) {
+                    if let favorites = smartPlaylist(DefaultPlaylists.favorites) {
+                        favoritesGridTile(favorites)
+                    }
+                    ForEach(userPins) { item in
+                        userPinnedTile(item)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    /// Music's Favorite Songs tile when nothing else is pinned yet: centered
+    /// square with a soft shadow and name underneath, split into separate
+    /// accessibility links so the contrast audit measures black text on white.
+    @ViewBuilder
+    private var favoritesSoloTile: some View {
         if let favorites = smartPlaylist(DefaultPlaylists.favorites) {
-            // Two links to the same page: the cover, hidden from
-            // accessibility, and the name, which is the tile's one element.
-            // As one combined button the accessibility audit measured the
-            // whole tile and read the red star on its grey square as text
-            // contrast (~3.4:1); the name alone is black on white.
-            // The name's 44 pt hit area grows downwards from its line, so
-            // it never overlaps the cover's grey square.
             VStack(spacing: 8) {
                 NavigationLink(value: LibraryDestination.playlist(favorites.id)) {
                     PlaylistCoverView(cover: .appleFavorites, cornerRadius: Self.favoritesCornerRadius)
@@ -108,7 +182,7 @@ struct HomeTabView: View {
                         )
                         .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
                 }
-                .buttonStyle(FavoritesTilePressStyle())
+                .buttonStyle(HomeTilePressStyle())
                 .accessibilityHidden(true)
 
                 NavigationLink(value: LibraryDestination.playlist(favorites.id)) {
@@ -126,6 +200,258 @@ struct HomeTabView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 16)
+        }
+    }
+
+    private var pinLineLimit: Int? {
+        dynamicTypeSize.isAccessibilitySize ? nil : 2
+    }
+
+    private func favoritesGridTile(_ favorites: Playlist) -> some View {
+        VStack(spacing: 6) {
+            NavigationLink(value: LibraryDestination.playlist(favorites.id)) {
+                PlaylistCoverView(cover: .appleFavorites, cornerRadius: Self.favoritesCornerRadius)
+                    .aspectRatio(1, contentMode: .fit)
+                    .detailZoomSource(
+                        .playlist(favorites.id),
+                        in: zoomNamespace,
+                        cornerRadius: Self.favoritesCornerRadius
+                    )
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+            }
+            .buttonStyle(HomeTilePressStyle())
+            .accessibilityHidden(true)
+
+            NavigationLink(value: LibraryDestination.playlist(favorites.id)) {
+                Text(DefaultPlaylists.displayName(for: favorites))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(pinLineLimit)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .top)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(TrackCountText.songs(favorites.trackCount))
+            .accessibilityIdentifier("home.favorites")
+        }
+    }
+
+    private enum ResolvedPin: Identifiable {
+        case playlist(Playlist)
+        case album(AlbumEntity)
+        case artist(ArtistEntity)
+
+        var id: String { pin.id }
+
+        var pin: HomePin {
+            switch self {
+            case .playlist(let playlist): .playlist(playlist.id)
+            case .album(let album): .album(album.albumId ?? 0)
+            case .artist(let artist): .artist(artist.name)
+            }
+        }
+    }
+
+    private var resolvedUserPins: [ResolvedPin] {
+        let playlistsByID = Dictionary(uniqueKeysWithValues: playlistManager.playlists.map { ($0.id, $0) })
+        let albumsByID = Dictionary(
+            libraryManager.albumEntities.compactMap { album in album.albumId.map { ($0, album) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let artistsByName = Dictionary(uniqueKeysWithValues: libraryManager.artistEntities.map { ($0.name, $0) })
+
+        return pinStore.items.compactMap { pin in
+            switch pin {
+            case .playlist(let id):
+                guard let playlist = playlistsByID[id], playlist.name != DefaultPlaylists.favorites else { return nil }
+                return .playlist(playlist)
+            case .album(let id):
+                guard let album = albumsByID[id] else { return nil }
+                return .album(album)
+            case .artist(let name):
+                guard let artist = artistsByName[name] else { return nil }
+                return .artist(artist)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func userPinnedTile(_ item: ResolvedPin) -> some View {
+        switch item {
+        case .playlist(let playlist):
+            VStack(spacing: 6) {
+                NavigationLink(value: LibraryDestination.playlist(playlist.id)) {
+                    PlaylistArtworkView(
+                        playlist: playlist,
+                        tracks: screenCache.playlistPreviews[playlist.id] ?? playlist.tracks,
+                        cornerRadius: 10,
+                        iconSize: 24
+                    )
+                    .aspectRatio(1, contentMode: .fit)
+                    .detailZoomSource(.playlist(playlist.id), in: zoomNamespace, cornerRadius: 10)
+                    .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
+                }
+                .buttonStyle(HomeTilePressStyle())
+                .accessibilityHidden(true)
+
+                NavigationLink(value: LibraryDestination.playlist(playlist.id)) {
+                    Text(PlaylistDisplay.name(for: playlist))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .top)
+                }
+                .buttonStyle(.plain)
+            }
+            .contextMenu { unpinMenu(item.pin) }
+
+        case .album(let album):
+            VStack(spacing: 6) {
+                NavigationLink(value: LibraryDestination.album(album)) {
+                    ArtworkTile(
+                        data: album.displayArtwork,
+                        cacheKey: album.albumId.map(ArtworkCacheKey.album),
+                        cornerRadius: 10,
+                        iconSize: 24,
+                        maxPixelSize: RecentAlbumsShelf.artworkPixelSize
+                    )
+                    .aspectRatio(1, contentMode: .fit)
+                    .detailZoomSource(.album(album.id), in: zoomNamespace, cornerRadius: 10)
+                    .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
+                }
+                .buttonStyle(HomeTilePressStyle())
+                .accessibilityHidden(true)
+
+                NavigationLink(value: LibraryDestination.album(album)) {
+                    Text(album.displayName)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .top)
+                }
+                .buttonStyle(.plain)
+            }
+            .contextMenu { unpinMenu(item.pin) }
+
+        case .artist(let artist):
+            VStack(spacing: 6) {
+                NavigationLink(value: LibraryDestination.artist(name: artist.name)) {
+                    Group {
+                        if let data = artist.displayArtwork {
+                            ArtworkTile(
+                                data: data,
+                                cacheKey: ArtworkCacheKey.artist(artist.name),
+                                cornerRadius: 60,
+                                iconSize: 24,
+                                maxPixelSize: 240
+                            )
+                            .clipShape(Circle())
+                        } else {
+                            ZStack {
+                                Circle().fill(Color.secondary.opacity(0.14))
+                                Text(artist.name.artistInitials)
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(Color.secondaryText)
+                            }
+                        }
+                    }
+                    .aspectRatio(1, contentMode: .fit)
+                    .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
+                }
+                .buttonStyle(HomeTilePressStyle())
+                .accessibilityHidden(true)
+
+                NavigationLink(value: LibraryDestination.artist(name: artist.name)) {
+                    Text(artist.displayName)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .top)
+                }
+                .buttonStyle(.plain)
+            }
+            .contextMenu { unpinMenu(item.pin) }
+        }
+    }
+
+    private func unpinMenu(_ pin: HomePin) -> some View {
+        Button(role: .destructive) {
+            pinStore.remove(pin)
+        } label: {
+            Label(String(localized: "Unpin from Home"), systemImage: "pin.slash")
+        }
+    }
+
+    // MARK: - Top Picks Editorial Cards
+
+    private var topPicks: [HomeTopPickItem] {
+        var picks: [HomeTopPickItem] = []
+
+        if !libraryManager.discoverTracks.isEmpty {
+            let tracks = libraryManager.discoverTracks
+            picks.append(HomeTopPickItem(
+                id: "pick.discover",
+                eyebrow: String(localized: "Made for You"),
+                title: String(localized: "Discover Mix"),
+                subtitle: TrackCountText.songs(tracks.count),
+                artwork: .mosaic(PlaylistCover.mosaicCovers(from: tracks)),
+                destination: nil,
+                zoomID: nil,
+                onPlay: { playlistManager.playLibrary(tracks) }
+            ))
+        }
+
+        if let topHeavy = homeFeed?.heavyRotation.first ?? recentAlbums.first {
+            picks.append(HomeTopPickItem(
+                id: "pick.heavy.\(topHeavy.id)",
+                eyebrow: String(localized: "Heavy Rotation"),
+                title: topHeavy.displayName,
+                subtitle: topHeavy.artistName ?? TrackCountText.songs(topHeavy.trackCount),
+                artwork: .album(topHeavy),
+                destination: .album(topHeavy),
+                zoomID: .album(topHeavy.id),
+                onPlay: { playAlbum(topHeavy) }
+            ))
+        }
+
+        if let rediscover = homeFeed?.rediscover.first {
+            picks.append(HomeTopPickItem(
+                id: "pick.rediscover.\(rediscover.id)",
+                eyebrow: String(localized: "Rediscover"),
+                title: rediscover.displayName,
+                subtitle: rediscover.artistName ?? TrackCountText.songs(rediscover.trackCount),
+                artwork: .album(rediscover),
+                destination: .album(rediscover),
+                zoomID: .album(rediscover.id),
+                onPlay: { playAlbum(rediscover) }
+            ))
+        }
+
+        return picks
+    }
+
+    private var homePlaylists: [Playlist] {
+        Array(
+            playlistManager.playlists
+                .filter { $0.type == .regular && !PlaylistSource.isHidden($0) && $0.trackCount > 0 }
+                .sorted { $0.dateModified > $1.dateModified }
+                .prefix(12)
+        )
+    }
+
+    private func playAlbum(_ album: AlbumEntity) {
+        let libraryManager = libraryManager
+        Task {
+            let tracks = await Task.detached(priority: .userInitiated) {
+                libraryManager.getTracksForAlbum(album)
+            }.value
+            guard !tracks.isEmpty else { return }
+            playlistManager.playLibrary(tracks)
         }
     }
 
@@ -181,23 +507,23 @@ struct HomeTabView: View {
             playlistManager.loadPlaylists()
         }
 
-        guard let albums = await LibraryScreenCache.shared.prepareRecentAlbums(libraryManager),
-              !Task.isCancelled else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            recentAlbums = albums
+        if let albums = await LibraryScreenCache.shared.prepareRecentAlbums(libraryManager),
+           !Task.isCancelled {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                recentAlbums = albums
+            }
         }
-    }
-}
 
-/// Music's tiles give under the finger: a small press-in, released with a
-/// spring.
-private struct FavoritesTilePressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.95 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: configuration.isPressed)
+        if let feed = await LibraryScreenCache.shared.prepareHomeFeed(libraryManager),
+           !Task.isCancelled {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                homeFeed = feed
+            }
+        }
     }
 }
 

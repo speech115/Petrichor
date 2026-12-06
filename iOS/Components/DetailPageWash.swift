@@ -10,10 +10,63 @@
 import SwiftUI
 
 extension View {
-    /// `base` replaces the system background under the wash, for a page
-    /// that has a color of its own (Favorites).
+    /// `base` replaces the system background under the wash.
     func detailPageWash(_ tint: Color?, base: Color? = nil) -> some View {
         modifier(DetailPageWashModifier(tint: tint, base: base))
+    }
+
+    /// Apple Music's Favorite Songs page surface: light-grey `#ECEEEF` full
+    /// page in Light Mode; in Dark Mode, `#ECEEEF` behind the hero star melting
+    /// smoothly into `#1C1C1E` behind the title, controls, and track list,
+    /// fading out as the star scrolls away.
+    func favoritesPageSurface(scroll: FavoritesHeroScroll) -> some View {
+        modifier(FavoritesPageSurfaceModifier(scroll: scroll))
+    }
+}
+
+private struct FavoritesPageSurfaceModifier: ViewModifier {
+    let scroll: FavoritesHeroScroll
+    @Environment(\.colorScheme)
+    private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .background {
+                if colorScheme == .dark {
+                    ZStack {
+                        Color(red: 0.11, green: 0.11, blue: 0.12)
+                        FavoritesDarkHeroWash(scroll: scroll)
+                    }
+                    .ignoresSafeArea()
+                } else {
+                    Color.appleFavoritesBackground
+                        .ignoresSafeArea()
+                }
+            }
+    }
+}
+
+/// Separate view so reading `scroll.offset` only updates the dark-mode hero
+/// wash and never invalidates the track list on every scroll frame.
+private struct FavoritesDarkHeroWash: View {
+    let scroll: FavoritesHeroScroll
+
+    var body: some View {
+        let fade = max(0, 1 - max(scroll.offset, 0) / 260)
+        LinearGradient(
+            stops: [
+                .init(color: .appleFavoritesBackground, location: 0.00),
+                .init(color: .appleFavoritesBackground, location: 0.24),
+                .init(color: Color(red: 0.56, green: 0.57, blue: 0.58), location: 0.30),
+                .init(color: Color(red: 0.27, green: 0.28, blue: 0.29), location: 0.36),
+                .init(color: Color(red: 0.14, green: 0.14, blue: 0.15), location: 0.45),
+                .init(color: .clear, location: 0.54)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .opacity(fade)
     }
 }
 

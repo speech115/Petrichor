@@ -18,6 +18,7 @@ struct PlayerScrubber: View {
     @ObservedObject private var playbackPresentation: PlaybackPresentationObservation
     @ObservedObject private var playbackProgressState: PlaybackProgressState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var isScrubbing = false
     @State private var scrubTime: Double = 0
@@ -70,6 +71,16 @@ struct PlayerScrubber: View {
             HStack {
                 Text(HelperUtils.formattedDuration(elapsed))
                 Spacer(minLength: 8)
+                if playbackPresentation.currentTrack?.isLossless == true, !dynamicTypeSize.isAccessibilitySize {
+                    Label(String(localized: "Lossless"), systemImage: "waveform")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.12), in: Capsule())
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 8)
+                }
                 Text("-" + HelperUtils.formattedDuration(max(0, duration - elapsed)))
             }
             // A real text style, not a scaled raw size: the audit's Dynamic

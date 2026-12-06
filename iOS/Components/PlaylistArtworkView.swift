@@ -26,7 +26,7 @@ struct PlaylistArtworkView: View {
             } else if let cover = PlaylistCover.of(playlist) {
                 PlaylistCoverView(cover: cover, cornerRadius: cornerRadius)
             } else {
-                ArtworkMosaic(covers: PlaylistCover.mosaicCovers(from: tracks))
+                ArtworkMosaic(covers: PlaylistCover.mosaicCovers(from: tracks), cornerRadius: cornerRadius)
             }
         }
         // The name and count beside/under it read it; the cover is decoration.
