@@ -270,8 +270,8 @@ final class PerformanceUITests: XCTestCase {
         tab.tap()
     }
 
-    private func playlistRow(_ app: XCUIApplication, named name: String = PerformanceUITests.playlistName) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+    private func playlistRow(_ app: XCUIApplication, named name: String? = nil) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name ?? Self.playlistName)).firstMatch
     }
 
     private func firstTrackRow(_ app: XCUIApplication) -> XCUIElement {
