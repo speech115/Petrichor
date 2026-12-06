@@ -17,12 +17,10 @@ struct PlaylistDetailScreen: View {
     let playlistID: UUID
     let playlistManager: PlaylistManager
     let playbackManager: PlaybackManager
-    @ObservedObject var playlistCatalog: PlaylistCatalogObservation
+    @StateObject private var playlistObservation: SinglePlaylistObservation
 
     @EnvironmentObject private var libraryManager: LibraryManager
     @Environment(\.dismiss) private var dismiss
-
-    @ObservedObject private var screenCache = LibraryScreenCache.shared
 
     @State private var showingAddSongs = false
     @State private var missingPaths: Set<String> = []
@@ -40,17 +38,32 @@ struct PlaylistDetailScreen: View {
 
     private static let headerScrollAway: CGFloat = 380
 
+    init(
+        playlistID: UUID,
+        playlistManager: PlaylistManager,
+        playbackManager: PlaybackManager
+    ) {
+        self.playlistID = playlistID
+        self.playlistManager = playlistManager
+        self.playbackManager = playbackManager
+        _playlistObservation = StateObject(
+            wrappedValue: SinglePlaylistObservation(playlistID: playlistID, manager: playlistManager)
+        )
+    }
+
     private var isFinding: Bool {
         !findText.allSatisfy(\.isWhitespace)
     }
 
     private var playlist: Playlist? {
-        playlistCatalog.playlists.first { $0.id == playlistID }
+        playlistObservation.playlist
     }
 
     var body: some View {
         Group {
             if let playlist {
+                let favorites = isFavorites(playlist)
+                let editable = canEditContent(playlist)
                 TrackListScreen(
                     identity: AnyHashable(tracksTaskID(playlist)),
                     load: { await loadTracks(playlist) },
@@ -59,16 +72,16 @@ struct PlaylistDetailScreen: View {
                     usesPlainStyle: true,
                     showEmptyState: false,
                     // Offsets in a found subset are not playlist positions.
-                    onMove: canEditContent(playlist) && !isFinding ? { offsets, destination in
+                    onMove: editable && !isFinding ? { offsets, destination in
                         move(offsets, to: destination, in: playlist)
                     } : nil,
-                    onDelete: canEditContent(playlist) && !isFinding ? { offsets in
+                    onDelete: editable && !isFinding ? { offsets in
                         remove(offsets, from: playlist)
                     } : nil,
                     header: { tracks in
                         VStack(spacing: 16) {
                             // Play and Shuffle stay on the whole playlist.
-                            header(playlist, tracks: isFinding ? playlist.tracks : tracks)
+                            header(playlist, isFavorites: favorites, tracks: isFinding ? playlist.tracks : tracks)
                             if isFinding, tracks.isEmpty {
                                 ContentUnavailableView.search(text: findText)
                             } else if tracks.isEmpty {
@@ -90,17 +103,19 @@ struct PlaylistDetailScreen: View {
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                     },
-                    row: { track, _ in playlistTrackRow(track, playlist: playlist) }
+                    row: { track, _ in playlistTrackRow(track, playlist: playlist, isFavorites: favorites) }
                 )
                 .modifier(PlaylistSurfaceModifier(
-                    isFavorites: isFavorites(playlist),
+                    isFavorites: favorites,
                     tint: headerTint,
                     scroll: heroScroll
                 ))
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top
                 } action: { _, offset in
-                    heroScroll.offset = offset
+                    if favorites {
+                        heroScroll.offset = offset
+                    }
                     let isAway = offset > Self.headerScrollAway
                     if isAway != headerScrolledAway {
                         withAnimation(.snappy) { headerScrolledAway = isAway }
@@ -267,7 +282,7 @@ struct PlaylistDetailScreen: View {
 
     // MARK: - Track List
 
-    private func playlistTrackRow(_ track: Track, playlist: Playlist) -> some View {
+    private func playlistTrackRow(_ track: Track, playlist: Playlist, isFavorites: Bool) -> some View {
         Group {
             if missingPaths.contains(track.url.path) {
                 MissingTrackRow(track: track)
@@ -287,14 +302,14 @@ struct PlaylistDetailScreen: View {
         }
         // Favorites keeps its page color under the songs, as in Music; other
         // playlists keep the system row background over their wash.
-        .listRowBackground(isFavorites(playlist) ? Color.clear : nil)
+        .listRowBackground(isFavorites ? Color.clear : nil)
     }
 
     // MARK: - Header
 
     @ViewBuilder
-    private func header(_ playlist: Playlist, tracks: [Track]) -> some View {
-        if isFavorites(playlist) {
+    private func header(_ playlist: Playlist, isFavorites: Bool, tracks: [Track]) -> some View {
+        if isFavorites {
             FavoritesHeader(
                 title: PlaylistDisplay.name(for: playlist),
                 subtitle: subtitle(playlist),
@@ -326,7 +341,7 @@ struct PlaylistDetailScreen: View {
             artwork: {
                 PlaylistArtworkView(
                     playlist: playlist,
-                    tracks: screenCache.playlistPreviews[playlist.id] ?? tracks,
+                    tracks: LibraryScreenCache.shared.playlistPreviews[playlist.id] ?? tracks,
                     cornerRadius: 12,
                     iconSize: 56
                 )
@@ -344,14 +359,15 @@ struct PlaylistDetailScreen: View {
 
     /// Favorites opens as Music's Favorite Songs page: the star alone, large,
     /// on a page the color of its tile, instead of a framed cover.
+    /// Direct O(1) check — never runs `PlaylistSource` regex/string matching.
     private func isFavorites(_ playlist: Playlist) -> Bool {
-        PlaylistCover.of(playlist) == .appleFavorites
+        playlist.type == .smart && playlist.name == DefaultPlaylists.favorites
     }
 
-    /// "N songs" plus the total duration, mirroring the macOS header.
+    /// "N songs" plus the total duration once tracks are loaded, mirroring the macOS header.
     private func subtitle(_ playlist: Playlist) -> String {
         let count = TrackCountText.songs(playlist.trackCount)
-        if playlist.trackCount > 0 {
+        if playlist.trackCount > 0, !playlist.tracks.isEmpty {
             return "\(count) • \(playlist.formattedTotalDuration)"
         }
         return count
@@ -380,18 +396,29 @@ struct PlaylistDetailScreen: View {
     /// the detached task so the main thread never walks the track list.
     private func refreshMissingFiles() async {
         guard let playlist else {
-            missingPaths = []
+            if !missingPaths.isEmpty { missingPaths = [] }
             return
         }
 
         let tracks = playlist.tracks
+        guard !tracks.isEmpty else {
+            if !missingPaths.isEmpty { missingPaths = [] }
+            return
+        }
 
-        let missing = await Task.detached(priority: .utility) {
+        // Wait past the navigation zoom transition so disk `stat()` calls never
+        // contend with first-frame layout and cell creation.
+        try? await Task.sleep(for: .milliseconds(450))
+        guard !Task.isCancelled else { return }
+
+        let missing = await Task.detached(priority: .background) {
             Set(tracks.map(\.url.path).filter { !FileManager.default.fileExists(atPath: $0) })
         }.value
 
         guard !Task.isCancelled else { return }
-        missingPaths = missing
+        if missingPaths != missing {
+            missingPaths = missing
+        }
     }
 
     // MARK: - Playback

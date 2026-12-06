@@ -111,6 +111,7 @@ struct PetrichorApp: App {
         Group {
             if isInterfacePrepared {
                 ContentView(
+                    libraryManager: appCoordinator.libraryManager,
                     playlistManager: appCoordinator.playlistManager,
                     playbackManager: appCoordinator.playbackManager
                 )

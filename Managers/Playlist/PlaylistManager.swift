@@ -15,17 +15,78 @@ private struct PlaylistMembershipCacheEntry {
     let trackIDs: Set<Int64>
 }
 
-/// Narrow publisher for screens that render the playlist catalog but must not
-/// redraw for queue-index, shuffle, repeat, or modal changes.
+/// Narrow publisher for screens that render the playlist catalog (names, counts,
+/// covers, order) and must not redraw when a playlist's lazy `.tracks` array
+/// hydrates or when queue/shuffle/repeat/modal state changes.
 @MainActor
-final class PlaylistCatalogObservation: ObservableObject {
+final class PlaylistMetadataObservation: ObservableObject {
     @Published private(set) var playlists: [Playlist]
     private var subscription: AnyCancellable?
 
     init(manager: PlaylistManager) {
         playlists = manager.playlists
-        subscription = manager.$playlists.sink { [weak self] playlists in
-            self?.playlists = playlists
+        subscription = manager.$playlists
+            .removeDuplicates(by: Self.sameCatalogMetadata)
+            .sink { [weak self] playlists in
+                self?.playlists = playlists
+            }
+    }
+
+    nonisolated static func sameCatalogMetadata(_ lhs: [Playlist], _ rhs: [Playlist]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for (left, right) in zip(lhs, rhs) {
+            guard left.id == right.id,
+                  left.name == right.name,
+                  left.type == right.type,
+                  left.trackCount == right.trackCount,
+                  left.dateModified == right.dateModified,
+                  left.sortOrder == right.sortOrder,
+                  left.isUserEditable == right.isUserEditable,
+                  left.isContentEditable == right.isContentEditable,
+                  left.coverArtworkData?.count == right.coverArtworkData?.count
+            else { return false }
+        }
+        return true
+    }
+}
+
+/// Narrow publisher for one open playlist detail screen. Ignores lazy track
+/// loads and edits on every other playlist in the catalog.
+@MainActor
+final class SinglePlaylistObservation: ObservableObject {
+    @Published private(set) var playlist: Playlist?
+    private var subscription: AnyCancellable?
+
+    init(playlistID: UUID, manager: PlaylistManager) {
+        playlist = manager.playlists.first { $0.id == playlistID }
+        subscription = manager.$playlists
+            .map { playlists in playlists.first { $0.id == playlistID } }
+            .removeDuplicates(by: Self.samePlaylist)
+            .sink { [weak self] playlist in
+                self?.playlist = playlist
+            }
+    }
+
+    private static func samePlaylist(_ lhs: Playlist?, _ rhs: Playlist?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case let (left?, right?):
+            guard left.id == right.id,
+                  left.name == right.name,
+                  left.type == right.type,
+                  left.dateModified == right.dateModified,
+                  left.trackCount == right.trackCount,
+                  left.tracks.count == right.tracks.count,
+                  left.coverArtworkData?.count == right.coverArtworkData?.count,
+                  left.isUserEditable == right.isUserEditable,
+                  left.isContentEditable == right.isContentEditable
+            else { return false }
+            return left.tracks.elementsEqual(right.tracks) {
+                $0.id == $1.id && $0.isFavorite == $1.isFavorite
+            }
+        default:
+            return false
         }
     }
 }
@@ -126,7 +187,7 @@ class PlaylistManager: ObservableObject {
     @Published var showingRegularPlaylistEditor = false
     @Published var regularPlaylistToEdit: Playlist?
 
-    lazy var catalogObservation = PlaylistCatalogObservation(manager: self)
+    lazy var metadataObservation = PlaylistMetadataObservation(manager: self)
     lazy var createPresentationObservation = PlaylistCreatePresentationObservation(manager: self)
     lazy var transportObservation = PlaylistTransportObservation(manager: self)
     lazy var queueObservation = PlaylistQueueObservation(manager: self)

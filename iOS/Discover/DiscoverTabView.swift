@@ -16,8 +16,8 @@ import SwiftUI
 
 struct DiscoverTabView: View {
     @EnvironmentObject private var libraryManager: LibraryManager
-    @EnvironmentObject private var playbackManager: PlaybackManager
-    @EnvironmentObject private var playlistManager: PlaylistManager
+    let playlistManager: PlaylistManager
+    let playbackManager: PlaybackManager
 
     @Binding var showingSettings: Bool
 

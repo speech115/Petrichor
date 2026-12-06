@@ -136,8 +136,10 @@ final class PerfFrameMonitor {
         if elapsed >= 5.0 {
             let ratio = elapsed > 0 ? hitchDurationMs / elapsed : 0
             if hitchCount > 0 {
+                let worst = String(format: "%.1f", self.worstFrameMs)
+                let hitchRatio = String(format: "%.1f", ratio)
                 Self.logger.notice(
-                    "PerfFrames 5s: frames=\(self.frameCount) hitches=\(self.hitchCount) severe=\(self.severeHitchCount) worst=\(String(format: "%.1f", self.worstFrameMs))ms ratio=\(String(format: "%.1f", ratio))ms/s"
+                    "PerfFrames 5s: frames=\(self.frameCount) hitches=\(self.hitchCount) severe=\(self.severeHitchCount) worst=\(worst)ms ratio=\(hitchRatio)ms/s"
                 )
             }
             windowStart = now

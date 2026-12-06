@@ -34,4 +34,36 @@ enum ArtworkCacheKey {
     static func artist(_ name: String) -> String { "artist-\(name)" }
     static func artistDetail(_ name: String) -> String { "artist-detail-\(name)" }
     static func trackInfo(_ trackId: Int64) -> String { "track-info-\(trackId)" }
+
+    /// O(1) sampled fingerprint over byte count + head/middle/tail bytes instead
+    /// of hashing an entire JPEG buffer synchronously on the main actor.
+    static func data(_ data: Data) -> String {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        let prime: UInt64 = 1_099_511_628_211
+        let count = data.count
+        hash = (hash ^ UInt64(bitPattern: Int64(count))) &* prime
+
+        data.withUnsafeBytes { raw in
+            guard let bytes = raw.bindMemory(to: UInt8.self).baseAddress, count > 0 else { return }
+            let sample = 16
+            if count <= sample * 3 {
+                for index in 0..<count {
+                    hash = (hash ^ UInt64(bytes[index])) &* prime
+                }
+            } else {
+                let mid = (count - sample) / 2
+                let tail = count - sample
+                for offset in 0..<sample {
+                    hash = (hash ^ UInt64(bytes[offset])) &* prime
+                }
+                for offset in 0..<sample {
+                    hash = (hash ^ UInt64(bytes[mid + offset])) &* prime
+                }
+                for offset in 0..<sample {
+                    hash = (hash ^ UInt64(bytes[tail + offset])) &* prime
+                }
+            }
+        }
+        return "artwork-data-\(count)-\(String(hash, radix: 16))"
+    }
 }

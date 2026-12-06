@@ -165,6 +165,23 @@ struct TrackListScreen<Header: View, Row: View>: View {
     }
 
     private func loadRows() async {
+        // When the host already supplies live rows (loaded playlist or Discover),
+        // rendering directly from `initialRows` avoids a second reload + List diff.
+        // Only warm the first screen of row artwork off-main without mutating state.
+        if let initialRows {
+            if isLoading {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    isLoading = false
+                    showsSpinner = false
+                }
+            }
+            onRowsChange?(initialRows)
+            await LibraryScreenCache.prepareArtwork(initialRows, database: libraryManager.databaseManager)
+            return
+        }
+
         isLoading = true
         scheduleSpinner()
 
@@ -172,7 +189,8 @@ struct TrackListScreen<Header: View, Row: View>: View {
         let trackRevision = screenCache.trackRevision
         let requestedIdentity = identity
         let prepared: LibraryScreenCache.Tracks
-        if initialRows == nil, let cached = LibraryScreenCache.shared.trackList(identity, revision: revision) {
+        var needsArtworkPrewarm = false
+        if let cached = LibraryScreenCache.shared.trackList(identity, revision: revision) {
             prepared = cached
         } else {
             let loader = load
@@ -181,25 +199,38 @@ struct TrackListScreen<Header: View, Row: View>: View {
                 let rows = await loader()
                 return LibraryScreenCache.Tracks(rows: rows, sections: sectioner(rows))
             }.value
-            await LibraryScreenCache.prepareArtwork(
-                prepared.sections.flatMap(\.items), database: libraryManager.databaseManager
-            )
+            needsArtworkPrewarm = true
         }
         guard !Task.isCancelled, libraryManager.libraryRevision == revision,
               screenCache.trackRevision == trackRevision else { return }
         spinnerTask?.cancel()
+        LibraryScreenCache.shared.store(prepared, identity: requestedIdentity, revision: revision)
+        // If the host already switched to live `initialRows` while `load()` was
+        // running (e.g., `SinglePlaylistObservation` hydrated tracks), avoid
+        // triggering a duplicate `List` diff by mutating `snapshot`.
         if initialRows == nil {
-            LibraryScreenCache.shared.store(prepared, identity: requestedIdentity, revision: revision)
-        }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            snapshot = prepared
-            snapshotIdentity = requestedIdentity
-            isLoading = false
-            showsSpinner = false
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                snapshot = prepared
+                snapshotIdentity = requestedIdentity
+                isLoading = false
+                showsSpinner = false
+            }
+        } else if isLoading {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                isLoading = false
+                showsSpinner = false
+            }
         }
         onRowsChange?(prepared.rows)
+        if needsArtworkPrewarm {
+            await LibraryScreenCache.prepareArtwork(
+                prepared.sections.flatMap(\.items), database: libraryManager.databaseManager
+            )
+        }
     }
 
     private func scheduleSpinner() {
