@@ -410,10 +410,12 @@ extension DatabaseManager {
                         || updatedAt < retryBefore.databaseValue
                         || updatedAt < appleMusicSince.databaseValue
                 }
-                let needsImage = (
-                    (Artist.Columns.imageSource == nil && (isDue(Artist.Columns.imageUpdatedAt) || Artist.Columns.imageUpdatedAt < deezerSince.databaseValue))
-                    || (![appleMusic, "deleted"].contains(Artist.Columns.imageSource) && isDue(Artist.Columns.imageUpdatedAt))
-                )
+                let missingImageDue = Artist.Columns.imageSource == nil
+                    && (isDue(Artist.Columns.imageUpdatedAt)
+                        || Artist.Columns.imageUpdatedAt < deezerSince.databaseValue)
+                let fallbackUpgradeDue = ![appleMusic, "deleted"].contains(Artist.Columns.imageSource)
+                    && isDue(Artist.Columns.imageUpdatedAt)
+                let needsImage = missingImageDue || fallbackUpgradeDue
                 let needsBio = (Artist.Columns.bioSource == nil || Artist.Columns.bioSource != appleMusic)
                     && isDue(Artist.Columns.bioUpdatedAt)
 

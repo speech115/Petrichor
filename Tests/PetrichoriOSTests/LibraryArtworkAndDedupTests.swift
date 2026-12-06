@@ -214,4 +214,34 @@ struct LibraryArtworkAndDedupTests {
         #expect(firstPass["c1.mp3"] == false)
         #expect(firstPass["c2.mp3"] == false)
     }
+
+    @Test func unparenthesizedFeatPreservesTrailingVersionQualifier() {
+        let studio = TrackDeduplication.canonicalKey(title: "Song feat. Guest", artist: "Artist")
+        let live = TrackDeduplication.canonicalKey(title: "Song feat. Guest (Live)", artist: "Artist")
+        let remix = TrackDeduplication.canonicalKey(title: "Song feat. Guest (Remix)", artist: "Artist")
+
+        #expect(studio != live)
+        #expect(studio != remix)
+        #expect(live != remix)
+    }
+
+    @Test func updateAlbumArtworkRegeneratesMissingThumbnailEvenWhenBytesMatch() async throws {
+        let (manager, directory) = try makeTestDatabaseManager()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let jpeg = try #require(makeTestJPEGData())
+        let albumId: Int64 = try await manager.dbQueue.write { db in
+            let album = Album(title: "Thumb Test")
+            album.artworkData = jpeg
+            album.artworkThumbnail = nil
+            try album.insert(db)
+            let id = try #require(album.id)
+            try manager.updateAlbumArtwork(id, artworkData: jpeg, replacingExisting: true, in: db)
+            return id
+        }
+
+        let repaired = try await manager.dbQueue.read { try Album.fetchOne($0, key: albumId) }
+        #expect(repaired?.artworkData == jpeg)
+        #expect(repaired?.artworkThumbnail != nil)
+    }
 }

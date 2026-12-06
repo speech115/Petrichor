@@ -66,7 +66,7 @@ enum TrackDeduplication {
 
     // MARK: - Normalization
 
-    private static let featClausePattern = #"(?i)[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\b[^\)\]]*[\)\]]|\b(?:feat\.?|ft\.?|featuring)\b.*$"#
+    private static let featClausePattern = #"(?i)[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\b[^\)\]]*[\)\]]|\b(?:feat\.?|ft\.?|featuring)\b[^(\[]*"#
     private static let artistSplitPattern = #"(?i)\s*(?:,|;|&|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|/)\s*"#
 
     private static func normalizeTitle(_ raw: String) -> String {

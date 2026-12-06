@@ -177,11 +177,16 @@ struct DiscoverV3Tests {
         let second = try PlaybackJournalApplier.apply(fileURL: peerFile, databaseManager: manager)
         #expect(second.applied == 0)
 
-        let exposure = try await manager.dbQueue.read { db in
-            try Row.fetchOne(db, sql: "SELECT last_shown_at, heard_at FROM discover_exposure WHERE track_id = ?", arguments: [trackId])
+        let exposure: (Date?, Date?) = try await manager.dbQueue.read { db in
+            let row = try Row.fetchOne(
+                db,
+                sql: "SELECT last_shown_at, heard_at FROM discover_exposure WHERE track_id = ?",
+                arguments: [trackId]
+            )
+            return (row?["last_shown_at"] as Date?, row?["heard_at"] as Date?)
         }
-        #expect(exposure?["last_shown_at"] as Date? == tShown)
-        #expect(exposure?["heard_at"] as Date? == tHeard)
+        #expect(exposure.0 == tShown)
+        #expect(exposure.1 == tHeard)
     }
 
     @Test func activeDiscoverRotationEvictsPeerHeardAndFavoritedTracksWhileKeepingOrder() async throws {
@@ -209,5 +214,24 @@ struct DiscoverV3Tests {
         let savedOrder = [ids[3], ids[2], ids[1], ids[0]]
         let active = manager.getActiveDiscoverTracks(byIds: savedOrder, drawnAt: drawnAt, populateArtwork: false)
         #expect(active.compactMap(\.trackId) == [ids[3], ids[0]])
+    }
+
+    @Test func fallbackPoolStillExcludesHeardTracks() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let heard = DiscoverCandidate(
+            trackId: 1,
+            primaryArtistKey: "solo artist",
+            albumKey: "album-10",
+            folderKey: "VK",
+            playCount: 0,
+            isFavorite: false,
+            isDuplicate: false,
+            lastPlayedDate: nil,
+            discoverHeardAt: now.addingTimeInterval(-3600),
+            discoverLastShownAt: nil
+        )
+
+        let picked = DiscoverSelector.select(from: [heard], limit: 50, now: now, seed: 42)
+        #expect(picked.isEmpty)
     }
 }

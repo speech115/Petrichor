@@ -60,12 +60,15 @@ enum DiscoverSelector {
         let artistLastShown = buildArtistLastShownMap(from: candidates)
 
         let baseEligible = candidates.filter {
-            !$0.isDuplicate && !$0.isFavorite && !explicitExclusions.contains($0.trackId)
+            !$0.isDuplicate
+                && !$0.isFavorite
+                && $0.discoverHeardAt == nil
+                && !explicitExclusions.contains($0.trackId)
         }
 
-        let unplayedAll = baseEligible.filter { $0.playCount == 0 && $0.discoverHeardAt == nil }
+        let unplayedAll = baseEligible.filter { $0.playCount == 0 }
         let forgottenAll = baseEligible.filter { candidate in
-            guard (1...2).contains(candidate.playCount), candidate.discoverHeardAt == nil else { return false }
+            guard (1...2).contains(candidate.playCount) else { return false }
             guard let lastPlayed = candidate.lastPlayedDate else { return true }
             return now.timeIntervalSince(lastPlayed) >= forgottenMinAge
         }
