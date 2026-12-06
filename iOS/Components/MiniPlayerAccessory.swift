@@ -50,8 +50,6 @@ struct MiniPlayerAccessory: View {
     }
 
     var body: some View {
-        let isCompact = placement == .inline
-
         HStack(spacing: 12) {
             Button {
                 showingNowPlaying = true
