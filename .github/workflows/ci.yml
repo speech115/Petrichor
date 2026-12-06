@@ -382,6 +382,22 @@ jobs:
           sudo xcode-select -s "$XCODE"
           DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
 
+      # Download and extract before booting the simulator: booting first pegs
+      # the 3-core VM and stretches the 33 MB artifact download from ~4s to ~110s.
+      - name: Download test products
+        uses: actions/download-artifact@v8
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}
+
+      - name: Extract test products
+        run: |
+          mkdir -p "$RUNNER_TEMP/products"
+          tar -xzf "$RUNNER_TEMP/ios-test-products.tar.gz" -C "$RUNNER_TEMP/products"
+
+      - name: Ensure xcbeautify
+        run: command -v xcbeautify >/dev/null || brew install xcbeautify
+
       - name: Download iOS simulator runtime
         run: |
           xcrun simctl list > /dev/null
@@ -421,24 +437,9 @@ jobs:
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID" || true
 
-      - name: Download test products
-        uses: actions/download-artifact@v8
-        with:
-          name: ios-test-products
-          path: ${{ runner.temp }}
-
-      - name: Extract test products
-        run: |
-          mkdir -p "$RUNNER_TEMP/products"
-          tar -xzf "$RUNNER_TEMP/ios-test-products.tar.gz" -C "$RUNNER_TEMP/products"
-
-      - name: Ensure xcbeautify
-        run: command -v xcbeautify >/dev/null || brew install xcbeautify
-
       - name: Run iOS unit tests
         run: |
           set -o pipefail
-          xcrun simctl bootstatus "$SIM_UDID" -b
           XCTESTRUN=$(find "$RUNNER_TEMP/products" -maxdepth 1 -name '*.xctestrun' | head -n 1)
           [ -n "$XCTESTRUN" ] || { echo "::error::No .xctestrun found in products"; exit 1; }
           xcodebuild test-without-building \
@@ -480,6 +481,21 @@ jobs:
           sudo xcode-select -s "$XCODE"
           DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
 
+      # Download and extract before booting the simulator (see ios-unit-tests).
+      - name: Download test products
+        uses: actions/download-artifact@v8
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}
+
+      - name: Extract test products
+        run: |
+          mkdir -p "$RUNNER_TEMP/products"
+          tar -xzf "$RUNNER_TEMP/ios-test-products.tar.gz" -C "$RUNNER_TEMP/products"
+
+      - name: Ensure xcbeautify
+        run: command -v xcbeautify >/dev/null || brew install xcbeautify
+
       - name: Download iOS simulator runtime
         run: |
           xcrun simctl list > /dev/null
@@ -518,20 +534,6 @@ jobs:
           [ -n "$UDID" ] || { echo "::error::No simulator named $NAME"; exit 1; }
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID" || true
-
-      - name: Download test products
-        uses: actions/download-artifact@v8
-        with:
-          name: ios-test-products
-          path: ${{ runner.temp }}
-
-      - name: Extract test products
-        run: |
-          mkdir -p "$RUNNER_TEMP/products"
-          tar -xzf "$RUNNER_TEMP/ios-test-products.tar.gz" -C "$RUNNER_TEMP/products"
-
-      - name: Ensure xcbeautify
-        run: command -v xcbeautify >/dev/null || brew install xcbeautify
 
       # No test retry: the audits' Code=-56 (a capacity timeout of this 3-core VM,
       # not a finding) is retried inside AccessibilityAuditUITests, so any other

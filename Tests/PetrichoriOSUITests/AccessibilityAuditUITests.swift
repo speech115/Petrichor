@@ -111,9 +111,9 @@ final class AccessibilityAuditUITests: XCTestCase {
             }
             .filter(\.exists)
             .max { $0.frame.maxY < $1.frame.maxY }
-        XCTAssertNotNil(bottommostTrack, "ни одной строки трека нет на экране")
+        let track = try XCTUnwrap(bottommostTrack, "ни одной строки трека нет на экране")
         XCTAssertLessThanOrEqual(
-            bottommostTrack!.frame.maxY,
+            track.frame.maxY,
             tabChrome.frame.minY + 1,
             "строка Songs пересекает floating tab bar на первом экране"
         )
@@ -153,13 +153,13 @@ final class AccessibilityAuditUITests: XCTestCase {
         // transport/chip glyphs are @ScaledMetric with a deliberate cap (a
         // 30x30 chip circle, a 44pt transport button - fixed hit targets,
         // not text), which the audit calls "partially unsupported" because
-        // growth plateaus past the cap. The issue handler forgives every
-        // dynamicType issue except one on those two elements.
-        try app.auditRetryingTimeouts(for: .all.subtracting([.contrast, .dynamicType]))
-        try app.auditRetryingTimeouts(for: .dynamicType) { issue in
+        // growth plateaus past the cap. One audit pass covers every non-contrast
+        // category and forgives dynamicType issues outside title/artist.
+        try app.auditRetryingTimeouts(for: .all.subtracting(.contrast)) { issue in
+            guard issue.auditType == .dynamicType else { return false }
             let identifier = issue.element?.identifier
             let isTitleOrArtist = identifier == "NowPlayingTitle" || identifier == "NowPlayingArtist"
-            // `true` swallows the issue: only title/artist issues are fatal.
+            // `true` swallows the issue: only title/artist dynamicType issues are fatal.
             return !isTitleOrArtist
         }
 
