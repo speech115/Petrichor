@@ -33,6 +33,18 @@ private struct AlbumContextMenu: ViewModifier {
             } label: {
                 Label(String(localized: "Shuffle"), systemImage: Icons.shuffleFill)
             }
+            if let albumId = album.albumId {
+                let pin = HomePin.album(albumId)
+                let isPinned = HomePinStore.shared.isPinned(pin)
+                Button {
+                    HomePinStore.shared.toggle(pin)
+                } label: {
+                    Label(
+                        isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home"),
+                        systemImage: isPinned ? "pin.slash" : "pin"
+                    )
+                }
+            }
         } preview: {
             preview
         }

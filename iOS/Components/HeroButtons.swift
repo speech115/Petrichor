@@ -45,6 +45,8 @@ struct HeroPlayButton: View {
                 case .capsule:
                     Label(String(localized: "Play"), systemImage: Icons.playFill)
                         .font(.headline)
+                        .lineLimit(1)
+                        .padding(.horizontal, 16)
                         .frame(maxWidth: .infinity, minHeight: 52)
                         .background(fill, in: Capsule())
                 case .circle:

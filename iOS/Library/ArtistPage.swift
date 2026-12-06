@@ -32,8 +32,10 @@ struct ArtistPage: View {
     @State private var bio: String?
     @State private var loadTask: Task<Void, Never>?
     @State private var showingBio = false
+    @State private var headerScrolledAway = false
 
     private static let topSongCount = 5
+    private static let headerScrollAway: CGFloat = 310
 
     var body: some View {
         List {
@@ -102,6 +104,39 @@ struct ArtistPage: View {
             bioSheet
         }
         .navigationBarTitleDisplayMode(.inline)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > Self.headerScrollAway
+        } action: { _, isAway in
+            withAnimation(.snappy) { headerScrolledAway = isAway }
+        }
+        .toolbar {
+            if headerScrolledAway {
+                ToolbarItem(placement: .principal) {
+                    Button(action: playAll) {
+                        Label(displayName, systemImage: Icons.playFill)
+                            .labelStyle(.titleAndIcon)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(tracks.isEmpty)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                let pin = HomePin.artist(artistName)
+                let isPinned = HomePinStore.shared.isPinned(pin)
+                Button {
+                    HomePinStore.shared.toggle(pin)
+                } label: {
+                    Image(systemName: isPinned ? "pin.fill" : "pin")
+                }
+                .accessibilityLabel(
+                    isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home")
+                )
+            }
+        }
         .detailHeaderTint(cacheID: artistName, imageData: tintSource ?? photoData, tint: $headerTint)
         .task(id: artistName) {
             let database = libraryManager.databaseManager
@@ -228,6 +263,39 @@ struct ArtistPage: View {
             }
             .navigationTitle(displayName)
             .navigationBarTitleDisplayMode(.inline)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > Self.headerScrollAway
+        } action: { _, isAway in
+            withAnimation(.snappy) { headerScrolledAway = isAway }
+        }
+        .toolbar {
+            if headerScrolledAway {
+                ToolbarItem(placement: .principal) {
+                    Button(action: playAll) {
+                        Label(displayName, systemImage: Icons.playFill)
+                            .labelStyle(.titleAndIcon)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(tracks.isEmpty)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                let pin = HomePin.artist(artistName)
+                let isPinned = HomePinStore.shared.isPinned(pin)
+                Button {
+                    HomePinStore.shared.toggle(pin)
+                } label: {
+                    Image(systemName: isPinned ? "pin.fill" : "pin")
+                }
+                .accessibilityLabel(
+                    isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home")
+                )
+            }
+        }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Done")) { showingBio = false }

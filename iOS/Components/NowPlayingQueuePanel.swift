@@ -20,7 +20,7 @@
 import SwiftUI
 
 struct NowPlayingQueuePanel: View {
-    private struct QueueOccurrence: Identifiable {
+    private struct QueueOccurrence: Identifiable, Equatable {
         let id: String
         let track: Track
         let position: Int
@@ -34,6 +34,9 @@ struct NowPlayingQueuePanel: View {
     @ObservedObject private var playlistTransport: PlaylistTransportObservation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var history: [QueueOccurrence]
+    @State private var upcoming: [QueueOccurrence]
+
     init(
         palette: PlayerPalette,
         playbackManager: PlaybackManager,
@@ -43,8 +46,12 @@ struct NowPlayingQueuePanel: View {
         self.playbackManager = playbackManager
         self.playlistManager = playlistManager
         playbackPresentation = playbackManager.presentationObservation
-        playlistQueue = playlistManager.queueObservation
+        let queueObs = playlistManager.queueObservation
+        playlistQueue = queueObs
         playlistTransport = playlistManager.transportObservation
+        let slices = Self.sliceQueue(queueObs.currentQueue, currentIndex: queueObs.currentQueueIndex)
+        _history = State(initialValue: slices.history)
+        _upcoming = State(initialValue: slices.upcoming)
     }
 
     var body: some View {
@@ -95,10 +102,7 @@ struct NowPlayingQueuePanel: View {
 
             ScrollViewReader { proxy in
                 List {
-                    let occurrences = queueOccurrences
                     let current = playlistQueue.currentQueueIndex
-                    let history = occurrences.filter { $0.position < current }
-                    let upcoming = occurrences.filter { $0.position > current }
 
                     if !history.isEmpty {
                         Section {
@@ -137,7 +141,14 @@ struct NowPlayingQueuePanel: View {
                 .environment(\.defaultMinListRowHeight, 0)
                 .panelEdgeFade()
                 .onAppear {
+                    refreshQueueSlices()
                     proxy.scrollTo(Self.upNextAnchor, anchor: .top)
+                }
+                .onChange(of: playlistQueue.currentQueue) { _, _ in
+                    refreshQueueSlices()
+                }
+                .onChange(of: playlistQueue.currentQueueIndex) { _, _ in
+                    refreshQueueSlices()
                 }
             }
         }
@@ -201,18 +212,37 @@ struct NowPlayingQueuePanel: View {
         .sensoryFeedback(.selection, trigger: "\(icon)|\(isActive)")
     }
 
-    private var queueOccurrences: [QueueOccurrence] {
-        var occurrencesByTrackID: [String: Int] = [:]
+    private func refreshQueueSlices() {
+        let slices = Self.sliceQueue(playlistQueue.currentQueue, currentIndex: playlistQueue.currentQueueIndex)
+        history = slices.history
+        upcoming = slices.upcoming
+    }
 
-        return playlistQueue.currentQueue.enumerated().map { position, track in
+    private static func sliceQueue(
+        _ queue: [Track],
+        currentIndex: Int
+    ) -> (history: [QueueOccurrence], upcoming: [QueueOccurrence]) {
+        var occurrencesByTrackID: [String: Int] = [:]
+        occurrencesByTrackID.reserveCapacity(queue.count)
+        var history: [QueueOccurrence] = []
+        var upcoming: [QueueOccurrence] = []
+
+        for (position, track) in queue.enumerated() {
             let occurrence = occurrencesByTrackID[track.id, default: 0]
             occurrencesByTrackID[track.id] = occurrence + 1
-            return QueueOccurrence(
+            if position == currentIndex { continue }
+            let item = QueueOccurrence(
                 id: "\(track.id)#\(occurrence)",
                 track: track,
                 position: position
             )
+            if position < currentIndex {
+                history.append(item)
+            } else {
+                upcoming.append(item)
+            }
         }
+        return (history, upcoming)
     }
 
     private func queueRow(for track: Track, at position: Int, isReorderable: Bool = true) -> some View {
@@ -290,7 +320,7 @@ struct NowPlayingQueuePanel: View {
             loader: artworkLoader(for: track)
         )
         .frame(width: 48, height: 48)
-        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
     }
 
     private func artworkLoader(for track: Track) -> ArtworkDataLoader? {

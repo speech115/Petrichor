@@ -152,7 +152,7 @@ struct ArtworkTile: View {
         // previous track's image. Rows without a cacheKey (rare) key on the
         // data hash.
         .id(currentKey ?? data.map { "\($0.hashValue)@\(Int(maxPixelSize))" })
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         // Covers sit next to (or above) text that already names the content;
         // VoiceOver / the AX audit skip the tile entirely.
         .accessibilityRepresentation { EmptyView() }
@@ -235,7 +235,7 @@ struct ArtworkTile: View {
 
     private var placeholder: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: cornerRadius)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(Color.secondary.opacity(0.12))
             Image(systemName: placeholderIcon)
                 .font(.system(size: min(iconSize, 36)))

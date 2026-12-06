@@ -31,11 +31,14 @@ struct PlaylistDetailScreen: View {
     @State private var showingDeleteConfirmation = false
     @State private var headerTint: Color?
     @State private var heroScroll = FavoritesHeroScroll()
+    @State private var headerScrolledAway = false
     /// Apple Music's Edit: handles for reordering and delete circles. Drag
     /// reorder and swipe delete also work outside it.
     @State private var editMode = EditMode.inactive
     /// Music's search in a playlist, pulled down from under the bar.
     @State private var findText = ""
+
+    private static let headerScrollAway: CGFloat = 380
 
     private var isFinding: Bool {
         !findText.allSatisfy(\.isWhitespace)
@@ -89,12 +92,19 @@ struct PlaylistDetailScreen: View {
                     },
                     row: { track, _ in playlistTrackRow(track, playlist: playlist) }
                 )
-                .detailPageWash(isFavorites(playlist) ? nil : headerTint,
-                                base: isFavorites(playlist) ? .appleFavoritesBackground : nil)
+                .modifier(PlaylistSurfaceModifier(
+                    isFavorites: isFavorites(playlist),
+                    tint: headerTint,
+                    scroll: heroScroll
+                ))
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top
                 } action: { _, offset in
                     heroScroll.offset = offset
+                    let isAway = offset > Self.headerScrollAway
+                    if isAway != headerScrolledAway {
+                        withAnimation(.snappy) { headerScrolledAway = isAway }
+                    }
                 }
                 .searchable(
                     text: $findText,
@@ -112,6 +122,20 @@ struct PlaylistDetailScreen: View {
         .navigationTitle(playlist == nil ? String(localized: "Playlist Not Found") : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if headerScrolledAway, let playlist, !editMode.isEditing {
+                ToolbarItem(placement: .principal) {
+                    Button { playAll(playlist, tracks: playlist.tracks) } label: {
+                        Label(PlaylistDisplay.name(for: playlist), systemImage: Icons.playFill)
+                            .labelStyle(.titleAndIcon)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(playlist.tracks.isEmpty)
+                }
+            }
             if editMode.isEditing {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "Done")) {
@@ -122,6 +146,19 @@ struct PlaylistDetailScreen: View {
             } else if let playlist, playlist.isUserEditable {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        if !isFavorites(playlist) {
+                            let pin = HomePin.playlist(playlist.id)
+                            let isPinned = HomePinStore.shared.isPinned(pin)
+                            Button {
+                                HomePinStore.shared.toggle(pin)
+                            } label: {
+                                Label(
+                                    isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home"),
+                                    systemImage: isPinned ? "pin.slash" : "pin"
+                                )
+                            }
+                            Divider()
+                        }
                         if canEditContent(playlist) {
                             Button("Add Songs", systemImage: "plus") { showingAddSongs = true }
                             Button {
@@ -261,12 +298,20 @@ struct PlaylistDetailScreen: View {
     }
 
     private func artworkHeader(_ playlist: Playlist, tracks: [Track]) -> some View {
-        DetailHeader(
+        let pin = HomePin.playlist(playlist.id)
+        let isPinned = HomePinStore.shared.isPinned(pin)
+        return DetailHeader(
             onPlay: { playAll(playlist, tracks: tracks) },
             onShuffle: { shuffleAll(playlist, tracks: tracks) },
             playDisabled: tracks.isEmpty,
             title: PlaylistDisplay.name(for: playlist),
             subtitle: subtitle(playlist),
+            trailingAction: MusicActionRow.TrailingAction(
+                systemImage: isPinned ? "pin.fill" : "pin",
+                label: isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home"),
+                isActive: isPinned,
+                action: { HomePinStore.shared.toggle(pin) }
+            ),
             artwork: {
                 PlaylistArtworkView(
                     playlist: playlist,
@@ -367,7 +412,7 @@ private struct MissingTrackRow: View {
     var body: some View {
         HStack(spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.secondary.opacity(0.12))
                 Image(systemName: Icons.questionmarkCircle)
                     .font(.body)
@@ -387,6 +432,20 @@ private struct MissingTrackRow: View {
             .opacity(0.5)
 
             Spacer(minLength: 8)
+        }
+    }
+}
+
+private struct PlaylistSurfaceModifier: ViewModifier {
+    let isFavorites: Bool
+    let tint: Color?
+    let scroll: FavoritesHeroScroll
+
+    func body(content: Content) -> some View {
+        if isFavorites {
+            content.favoritesPageSurface(scroll: scroll)
+        } else {
+            content.detailPageWash(tint)
         }
     }
 }
