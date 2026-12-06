@@ -55,6 +55,10 @@ struct DetailHeaderTintModifier: ViewModifier {
             tint = cachedTint
             return
         }
+        // Let the navigation zoom transition finish before kicking off dominant
+        // color extraction and the color-wash fade animation.
+        try? await Task.sleep(for: .milliseconds(400))
+        guard !Task.isCancelled else { return }
         let dominant = await ImageUtils.headerDominantColor(id: cacheID, imageData: imageData)
         guard !Task.isCancelled else { return }
         // A fresh extraction lands while the page is already up: fade the

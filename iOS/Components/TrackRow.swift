@@ -48,7 +48,7 @@ struct TrackRow: View {
 
                     TrackPlaybackStatus(
                         track: track,
-                        playbackManager: playbackManager,
+                        nowPlaying: playbackManager.rowObservation,
                         showsBars: showsTrackNumber
                     )
                     // Music starts the line between rows under the title,
@@ -236,13 +236,13 @@ extension TrackRow: Equatable {
 /// longer rebuilds the artwork, gestures and context menu of every visible row.
 private struct TrackPlaybackStatus: View {
     let track: Track
-    @ObservedObject var playbackManager: PlaybackManager
+    let nowPlaying: PlaybackRowObservation
     /// Rows without a cover (an album's numbered songs) keep the trailing
     /// bars; rows with one mark the cover instead.
     var showsBars: Bool
 
     private var isCurrent: Bool {
-        playbackManager.isCurrent(track)
+        nowPlaying.isCurrent(track)
     }
 
     var body: some View {
@@ -265,7 +265,7 @@ private struct TrackPlaybackStatus: View {
 
             if showsBars {
                 if isCurrent {
-                    EqualizerBars(animating: playbackManager.isPlaying)
+                    EqualizerBars(animating: nowPlaying.isPlaying)
                 } else {
                     Color.clear
                         .frame(width: 18)

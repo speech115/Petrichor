@@ -18,7 +18,7 @@ struct PlaylistsTabView: View {
     @EnvironmentObject private var libraryManager: LibraryManager
     let playlistManager: PlaylistManager
     let playbackManager: PlaybackManager
-    @ObservedObject private var playlistCatalog: PlaylistCatalogObservation
+    @ObservedObject private var playlistMetadata: PlaylistMetadataObservation
 
     @Binding var showingPlaylistImporter: Bool
     @Binding var showingSettings: Bool
@@ -34,21 +34,25 @@ struct PlaylistsTabView: View {
     ) {
         self.playlistManager = playlistManager
         self.playbackManager = playbackManager
-        playlistCatalog = playlistManager.catalogObservation
+        playlistMetadata = playlistManager.metadataObservation
         _showingPlaylistImporter = showingPlaylistImporter
         _showingSettings = showingSettings
     }
 
     var body: some View {
+        let allPlaylists = displayPlaylists
+        let own = allPlaylists.filter { $0.isUserEditable && !PlaylistSource.isImported($0) }
+        let other = allPlaylists.filter { PlaylistSource.isImported($0) && PlaylistSource.of($0) == nil }
+
         NavigationStack {
             List {
-                if !ownPlaylists.isEmpty {
+                if !own.isEmpty {
                     Section {
-                        playlistRows(ownPlaylists)
+                        playlistRows(own)
                     }
                 }
                 ForEach(PlaylistSource.allCases, id: \.title) { source in
-                    let playlists = source.members(of: displayPlaylists)
+                    let playlists = source.members(of: allPlaylists)
                     if !playlists.isEmpty {
                         Section {
                             playlistRows(playlists)
@@ -57,9 +61,9 @@ struct PlaylistsTabView: View {
                         }
                     }
                 }
-                if !otherImports.isEmpty {
+                if !other.isEmpty {
                     Section {
-                        playlistRows(otherImports)
+                        playlistRows(other)
                     }
                 }
             }
@@ -71,8 +75,7 @@ struct PlaylistsTabView: View {
                     PlaylistDetailScreen(
                         playlistID: playlistID,
                         playlistManager: playlistManager,
-                        playbackManager: playbackManager,
-                        playlistCatalog: playlistCatalog
+                        playbackManager: playbackManager
                     )
                     .detailZoomDestination(.playlist(playlistID), in: zoomNamespace)
                 case .category, .tracks, .allTracks, .artist, .album:
@@ -116,7 +119,7 @@ struct PlaylistsTabView: View {
     }
 
     private var isEmpty: Bool {
-        playlistCatalog.playlists.isEmpty
+        playlistMetadata.playlists.isEmpty
     }
 
     /// Smart playlists in the manager's order, minus Favorites (it lives on
@@ -124,21 +127,13 @@ struct PlaylistsTabView: View {
     /// the export numbering as the order inside each source section even
     /// though the numbers are not shown.
     private var displayPlaylists: [Playlist] {
-        let smart = playlistCatalog.playlists.filter {
+        let smart = playlistMetadata.playlists.filter {
             $0.type == .smart && $0.name != DefaultPlaylists.favorites
         }
-        let regular = playlistCatalog.playlists
+        let regular = playlistMetadata.playlists
             .filter { $0.type == .regular && !PlaylistSource.isHidden($0) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return smart + regular
-    }
-
-    private var ownPlaylists: [Playlist] {
-        displayPlaylists.filter { $0.isUserEditable && !PlaylistSource.isImported($0) }
-    }
-
-    private var otherImports: [Playlist] {
-        displayPlaylists.filter { PlaylistSource.isImported($0) && PlaylistSource.of($0) == nil }
     }
 
     /// The service's mark belongs to the section, not to its rows: repeated
@@ -163,9 +158,6 @@ struct PlaylistsTabView: View {
                     previewTracks: screenCache.playlistPreviews[playlist.id] ?? []
                 )
                 .detailZoomSource(.playlist(playlist.id), in: zoomNamespace, cornerRadius: 8)
-            }
-            .task(id: "\(playlist.dateModified)-\(libraryManager.libraryRevision)") {
-                await LibraryScreenCache.shared.preparePlaylist(playlist, library: libraryManager, manager: playlistManager)
             }
             .contextMenu {
                 let pin = HomePin.playlist(playlist.id)

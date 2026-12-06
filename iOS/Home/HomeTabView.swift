@@ -13,15 +13,15 @@ import SwiftUI
 
 struct HomeTabView: View {
     @EnvironmentObject private var libraryManager: LibraryManager
-    @EnvironmentObject private var playlistManager: PlaylistManager
-    @EnvironmentObject private var playbackManager: PlaybackManager
+    let playlistManager: PlaylistManager
+    let playbackManager: PlaybackManager
+    @ObservedObject private var playlistMetadata: PlaylistMetadataObservation
     @Environment(\.dynamicTypeSize)
     private var dynamicTypeSize
 
     @Binding var path: [LibraryDestination]
     @Binding var showingSettings: Bool
 
-    @ObservedObject private var screenCache = LibraryScreenCache.shared
     @State private var pinStore = HomePinStore.shared
 
     @State private var showingAddMusic = false
@@ -29,6 +29,19 @@ struct HomeTabView: View {
     @State private var homeFeed = LibraryScreenCache.shared.homeFeed
     @State private var loadTask: Task<Void, Never>?
     @Namespace private var zoomNamespace
+
+    init(
+        playlistManager: PlaylistManager,
+        playbackManager: PlaybackManager,
+        path: Binding<[LibraryDestination]>,
+        showingSettings: Binding<Bool>
+    ) {
+        self.playlistManager = playlistManager
+        self.playbackManager = playbackManager
+        playlistMetadata = playlistManager.metadataObservation
+        _path = path
+        _showingSettings = showingSettings
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -85,9 +98,8 @@ struct HomeTabView: View {
                     }
 
                     if !homePlaylists.isEmpty {
-                        HomePlaylistsShelf(
+                        HomePlaylistsShelfHost(
                             playlists: homePlaylists,
-                            previews: screenCache.playlistPreviews,
                             zoomNamespace: zoomNamespace
                         )
                     }
@@ -255,7 +267,8 @@ struct HomeTabView: View {
     }
 
     private var resolvedUserPins: [ResolvedPin] {
-        let playlistsByID = Dictionary(uniqueKeysWithValues: playlistManager.playlists.map { ($0.id, $0) })
+        guard !pinStore.items.isEmpty else { return [] }
+        let playlistsByID = Dictionary(uniqueKeysWithValues: playlistMetadata.playlists.map { ($0.id, $0) })
         let albumsByID = Dictionary(
             libraryManager.albumEntities.compactMap { album in album.albumId.map { ($0, album) } },
             uniquingKeysWith: { first, _ in first }
@@ -285,7 +298,7 @@ struct HomeTabView: View {
                 NavigationLink(value: LibraryDestination.playlist(playlist.id)) {
                     PlaylistArtworkView(
                         playlist: playlist,
-                        tracks: screenCache.playlistPreviews[playlist.id] ?? playlist.tracks,
+                        tracks: LibraryScreenCache.shared.playlistPreviews[playlist.id] ?? playlist.tracks,
                         cornerRadius: 10,
                         iconSize: 24
                     )
@@ -437,7 +450,7 @@ struct HomeTabView: View {
 
     private var homePlaylists: [Playlist] {
         Array(
-            playlistManager.playlists
+            playlistMetadata.playlists
                 .filter { $0.type == .regular && !PlaylistSource.isHidden($0) && $0.trackCount > 0 }
                 .sorted { $0.dateModified > $1.dateModified }
                 .prefix(12)
@@ -459,7 +472,7 @@ struct HomeTabView: View {
     private static let favoritesCornerRadius: CGFloat = 12
 
     private func smartPlaylist(_ name: String) -> Playlist? {
-        playlistManager.playlists.first { $0.type == .smart && $0.name == name }
+        playlistMetadata.playlists.first { $0.type == .smart && $0.name == name }
     }
 
     private func smartPlaylistID(_ name: String) -> UUID? {
@@ -486,8 +499,7 @@ struct HomeTabView: View {
             PlaylistDetailScreen(
                 playlistID: playlistID,
                 playlistManager: playlistManager,
-                playbackManager: playbackManager,
-                playlistCatalog: playlistManager.catalogObservation
+                playbackManager: playbackManager
             )
             .detailZoomDestination(.playlist(playlistID), in: zoomNamespace)
         }
@@ -508,7 +520,8 @@ struct HomeTabView: View {
         }
 
         if let albums = await LibraryScreenCache.shared.prepareRecentAlbums(libraryManager),
-           !Task.isCancelled {
+           !Task.isCancelled,
+           albums.map(\.id) != recentAlbums.map(\.id) {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
@@ -517,13 +530,41 @@ struct HomeTabView: View {
         }
 
         if let feed = await LibraryScreenCache.shared.prepareHomeFeed(libraryManager),
-           !Task.isCancelled {
+           !Task.isCancelled,
+           !Self.sameHomeFeed(feed, homeFeed) {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 homeFeed = feed
             }
         }
+    }
+
+    private static func sameHomeFeed(
+        _ lhs: LibraryScreenCache.HomeFeed,
+        _ rhs: LibraryScreenCache.HomeFeed?
+    ) -> Bool {
+        guard let rhs else { return false }
+        return lhs.heavyRotation.map(\.id) == rhs.heavyRotation.map(\.id)
+            && lhs.recentlyAdded.map(\.id) == rhs.recentlyAdded.map(\.id)
+            && lhs.rediscover.map(\.id) == rhs.rediscover.map(\.id)
+            && lhs.favoriteArtists.map(\.id) == rhs.favoriteArtists.map(\.id)
+    }
+}
+
+/// Isolates `LibraryScreenCache.playlistPreviews` observation to the bottom
+/// playlists shelf so preview/track-revision updates do not redraw all of Home.
+private struct HomePlaylistsShelfHost: View {
+    let playlists: [Playlist]
+    let zoomNamespace: Namespace.ID
+    @ObservedObject private var screenCache = LibraryScreenCache.shared
+
+    var body: some View {
+        HomePlaylistsShelf(
+            playlists: playlists,
+            previews: screenCache.playlistPreviews,
+            zoomNamespace: zoomNamespace
+        )
     }
 }
 

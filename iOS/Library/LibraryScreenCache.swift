@@ -26,6 +26,7 @@ final class LibraryScreenCache: ObservableObject {
     }
 
     private(set) var recentAlbums: [AlbumEntity]?
+    private var recentAlbumsRevision = -1
     private(set) var homeFeed: HomeFeed?
     private var homeFeedRevision = -1
     /// One in-flight run per preparation identity: the launch sequence and the
@@ -86,9 +87,10 @@ final class LibraryScreenCache: ObservableObject {
     }
 
     /// Listening history (play counts / lastPlayedDate) changes without bumping
-    /// `libraryRevision`; drop the cached Home feed so Heavy Rotation,
-    /// Rediscover, and Favorite Artists recompute on the next visit.
+    /// `libraryRevision`; drop cached Home shelves (Recently Played + secondary
+    /// feed) so they recompute on the next visit.
     func invalidateHomeFeed() {
+        recentAlbumsRevision = -1
         homeFeedRevision = -1
     }
 
@@ -104,6 +106,10 @@ final class LibraryScreenCache: ObservableObject {
     /// This bounded read runs before the tab interface is presented; later
     /// refreshes keep the previous shelf visible until its replacement is ready.
     func prepareRecentAlbums(_ library: LibraryManager) async -> [AlbumEntity]? {
+        let revision = library.libraryRevision
+        if recentAlbumsRevision == revision, let cached = recentAlbums {
+            return cached
+        }
         let albumEntities = library.albumEntities
         let fetchLimit = Self.recentTracksFetchLimit
         let albumLimit = Self.recentAlbumLimit
@@ -126,8 +132,9 @@ final class LibraryScreenCache: ObservableObject {
                 maxPixelSize: RecentAlbumsShelf.artworkPixelSize
             )
         })
-        guard !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, library.libraryRevision == revision else { return nil }
         recentAlbums = albums
+        recentAlbumsRevision = revision
         return albums
     }
 
@@ -158,6 +165,15 @@ final class LibraryScreenCache: ObservableObject {
             favoriteArtists: result.artists
         )
 
+        let topPickDecodes = [feed.heavyRotation.first, feed.rediscover.first]
+            .compactMap { album -> ArtworkDecode? in
+                guard let album, let data = album.displayArtwork, let albumID = album.albumId else { return nil }
+                return ArtworkDecode(
+                    data: data,
+                    cacheKey: ArtworkCacheKey.album(albumID),
+                    maxPixelSize: 480
+                )
+            }
         let albumDecodes = (feed.heavyRotation.prefix(5) + feed.recentlyAdded.prefix(5) + feed.rediscover.prefix(4))
             .compactMap { album -> ArtworkDecode? in
                 guard let data = album.displayArtwork, let albumID = album.albumId else { return nil }
@@ -175,7 +191,7 @@ final class LibraryScreenCache: ObservableObject {
                 maxPixelSize: 240
             )
         }
-        await Self.decode(albumDecodes + artistDecodes)
+        await Self.decode(topPickDecodes + albumDecodes + artistDecodes)
         guard !Task.isCancelled, library.libraryRevision == revision else { return nil }
         homeFeed = feed
         homeFeedRevision = revision
@@ -249,6 +265,26 @@ final class LibraryScreenCache: ObservableObject {
               self.trackRevision == trackRevision else { return }
         playlistPreviews = previews
         playlistPreviewIdentity = identity
+    }
+
+    /// Serially warms a small bounded set of playlists at `.utility` priority so
+    /// the most prominent playlists open warm without triggering the per-row
+    /// thundering herd in `PlaylistsTabView` (and without invalidating it, since
+    /// `PlaylistMetadataObservation` ignores lazy track hydration).
+    func warmTopPlaylists(
+        _ playlists: [Playlist],
+        library: LibraryManager,
+        manager: PlaylistManager,
+        limit: Int = 4
+    ) async {
+        let candidates = playlists
+            .filter { $0.type == .regular && !PlaylistSource.isHidden($0) && $0.tracks.isEmpty && $0.trackCount > 0 }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .prefix(limit)
+        for playlist in candidates {
+            guard !Task.isCancelled else { return }
+            await preparePlaylist(playlist, library: library, manager: manager)
+        }
     }
 
     /// Called by the parent while the destination is still off-screen.

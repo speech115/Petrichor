@@ -32,14 +32,14 @@ private enum SearchScope: String, CaseIterable {
 }
 
 struct SearchView: View {
+    let playlistManager: PlaylistManager
+    let playbackManager: PlaybackManager
     @Binding var showingSettings: Bool
     /// Bumped by the tab bar when Search is tapped while already open; each
     /// bump puts the keyboard back up without clearing what was typed.
     let focusRequest: Int
 
     @EnvironmentObject private var libraryManager: LibraryManager
-    @EnvironmentObject private var playbackManager: PlaybackManager
-    @EnvironmentObject private var playlistManager: PlaylistManager
 
     /// Newline-joined, newest first. Queries never contain a newline: the
     /// search field is single-line.

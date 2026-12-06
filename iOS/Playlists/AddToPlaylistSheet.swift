@@ -3,7 +3,7 @@ import SwiftUI
 struct AddToPlaylistSheet: View {
     let track: Track
     let playlistManager: PlaylistManager
-    @ObservedObject private var catalog: PlaylistCatalogObservation
+    @ObservedObject private var catalog: PlaylistMetadataObservation
     @Environment(\.dismiss)
     private var dismiss
     @State private var query = ""
@@ -15,7 +15,7 @@ struct AddToPlaylistSheet: View {
     init(track: Track, playlistManager: PlaylistManager) {
         self.track = track
         self.playlistManager = playlistManager
-        catalog = playlistManager.catalogObservation
+        catalog = playlistManager.metadataObservation
     }
 
     private var playlists: [Playlist] {

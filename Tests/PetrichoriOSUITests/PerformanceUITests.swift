@@ -157,6 +157,82 @@ final class PerformanceUITests: XCTestCase {
         }
     }
 
+    /// Full cycle across all four tabs: Home → Discover → Playlists → Search → Home.
+    /// Captures CPU work and wall-clock latency across tab switches (and the
+    /// Playlists catalog mount that triggers background playlist work).
+    func testSwitchTabs() throws {
+        let app = makeApp()
+        app.launch()
+        XCTAssertTrue(app.buttons["home.favorites"].waitForExistence(timeout: 60), "Home не открылся")
+
+        let discoverTab = app.tabBars.buttons["Discover"]
+        let playlistsTab = app.tabBars.buttons["Playlists"]
+        let searchTab = app.tabBars.buttons["Search"]
+        let homeTab = app.tabBars.buttons["Home"]
+        XCTAssertTrue(discoverTab.waitForExistence(timeout: 10))
+
+        let options = XCTMeasureOptions()
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        measure(
+            metrics: [
+                XCTOSSignpostMetric(subsystem: Self.subsystem, category: Self.pointsOfInterest, name: "Switch Tab"),
+                XCTCPUMetric(application: app),
+                XCTClockMetric(),
+            ],
+            options: options
+        ) {
+            startMeasuring()
+            discoverTab.tap()
+            XCTAssertTrue(app.navigationBars["Discover"].waitForExistence(timeout: 10))
+            playlistsTab.tap()
+            XCTAssertTrue(playlistRow(app, named: Self.playlistName).waitForExistence(timeout: 10))
+            searchTab.tap()
+            XCTAssertTrue(app.navigationBars["Search"].waitForExistence(timeout: 10))
+            homeTab.tap()
+            XCTAssertTrue(app.buttons["home.favorites"].waitForExistence(timeout: 10))
+            stopMeasuring()
+        }
+    }
+
+    /// Sequentially opens four distinct playlists (large + three 200-track mixes)
+    /// and navigates back after each, measuring both navigation transition
+    /// signposts and app CPU time.
+    func testOpenMultiplePlaylists() throws {
+        let app = makeApp()
+        app.launch()
+        openPlaylistsTab(app)
+        let targets: [(name: String, firstTrack: String)] = [
+            (Self.playlistName, "Perf Song 0001"),
+            ("Perf Mix 01", "Perf Song 0001"),
+            ("Perf Mix 02", "Perf Song 0151"),
+            ("Perf Mix 03", "Perf Song 0301"),
+        ]
+        XCTAssertTrue(playlistRow(app, named: targets[0].name).waitForExistence(timeout: 30))
+
+        let options = XCTMeasureOptions()
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        measure(
+            metrics: [
+                XCTOSSignpostMetric.navigationTransitionMetric,
+                XCTCPUMetric(application: app),
+                XCTClockMetric(),
+            ],
+            options: options
+        ) {
+            startMeasuring()
+            for target in targets {
+                let row = playlistRow(app, named: target.name)
+                XCTAssertTrue(row.waitForExistence(timeout: 10), "плейлист \(target.name) не найден")
+                row.tap()
+                let track = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", target.firstTrack)).firstMatch
+                XCTAssertTrue(track.waitForExistence(timeout: 15), "строки \(target.name) не появились")
+                app.navigationBars.buttons.element(boundBy: 0).tap()
+                XCTAssertTrue(row.waitForExistence(timeout: 10))
+            }
+            stopMeasuring()
+        }
+    }
+
     // MARK: - Library
 
     private func makeApp() -> XCUIApplication {
@@ -175,8 +251,12 @@ final class PerformanceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["home.favorites"].waitForExistence(timeout: 120), "Home не открылся")
         openPlaylistsTab(app)
         XCTAssertTrue(
-            playlistRow(app).waitForExistence(timeout: 600),
+            playlistRow(app, named: Self.playlistName).waitForExistence(timeout: 600),
             "плейлист \(Self.playlistName) не импортировался после скана"
+        )
+        XCTAssertTrue(
+            playlistRow(app, named: "Perf Mix 03").waitForExistence(timeout: 60),
+            "плейлист Perf Mix 03 не импортировался после скана"
         )
         // Let the tail of the reconciliation (artwork, search index) settle
         // before the first measured launch.
@@ -190,8 +270,8 @@ final class PerformanceUITests: XCTestCase {
         tab.tap()
     }
 
-    private func playlistRow(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", Self.playlistName)).firstMatch
+    private func playlistRow(_ app: XCUIApplication, named name: String = PerformanceUITests.playlistName) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
     }
 
     private func firstTrackRow(_ app: XCUIApplication) -> XCUIElement {
