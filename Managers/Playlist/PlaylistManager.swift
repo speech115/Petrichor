@@ -67,7 +67,7 @@ final class SinglePlaylistObservation: ObservableObject {
             }
     }
 
-    private static func samePlaylist(_ lhs: Playlist?, _ rhs: Playlist?) -> Bool {
+    nonisolated static func samePlaylist(_ lhs: Playlist?, _ rhs: Playlist?) -> Bool {
         switch (lhs, rhs) {
         case (nil, nil):
             return true
@@ -83,7 +83,15 @@ final class SinglePlaylistObservation: ObservableObject {
                   left.isContentEditable == right.isContentEditable
             else { return false }
             return left.tracks.elementsEqual(right.tracks) {
-                $0.id == $1.id && $0.isFavorite == $1.isFavorite
+                $0.id == $1.id
+                    && $0.isFavorite == $1.isFavorite
+                    && $0.url == $1.url
+                    && $0.title == $1.title
+                    && $0.artist == $1.artist
+                    && $0.albumId == $1.albumId
+                    && $0.trackNumber == $1.trackNumber
+                    && $0.duration == $1.duration
+                    && $0.displayArtwork?.count == $1.displayArtwork?.count
             }
         default:
             return false

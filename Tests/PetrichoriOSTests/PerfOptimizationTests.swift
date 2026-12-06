@@ -110,4 +110,28 @@ struct PerfOptimizationTests {
         obs.update(track: nil)
         #expect(!obs.isCurrent(noID))
     }
+
+    @Test("SinglePlaylistObservation propagates relocated URL and metadata updates")
+    func singlePlaylistDetectsTrackContentChanges() {
+        let track = Self.makeTrack(id: 7, title: "Original")
+        let base = Playlist(name: "Smart", tracks: [track])
+
+        var relocatedTrack = Track(url: URL(fileURLWithPath: "/moved/\(track.title).mp3"))
+        relocatedTrack.trackId = track.trackId
+        relocatedTrack.title = track.title
+        relocatedTrack.artist = track.artist
+        relocatedTrack.album = track.album
+        relocatedTrack.duration = track.duration
+        var relocated = base
+        relocated.tracks = [relocatedTrack]
+        #expect(!SinglePlaylistObservation.samePlaylist(base, relocated))
+
+        var retitledTrack = track
+        retitledTrack.title = "Renamed"
+        var retitled = base
+        retitled.tracks = [retitledTrack]
+        #expect(!SinglePlaylistObservation.samePlaylist(base, retitled))
+
+        #expect(SinglePlaylistObservation.samePlaylist(base, base))
+    }
 }

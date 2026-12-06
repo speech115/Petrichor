@@ -322,9 +322,6 @@ private struct LibraryPreparation: View {
             )) {
                 await screenCache.preparePlaylistPreviews(playlistMetadata.playlists, library: libraryManager)
             }
-            .onChange(of: playlistMetadata.playlists.first { $0.name == DefaultPlaylists.recentlyPlayed }?.dateModified) { _, _ in
-                screenCache.invalidateRecentAlbums()
-            }
     }
 }
 

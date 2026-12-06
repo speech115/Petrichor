@@ -87,9 +87,10 @@ final class LibraryScreenCache: ObservableObject {
     }
 
     /// Listening history (play counts / lastPlayedDate) changes without bumping
-    /// `libraryRevision`; drop the cached Home feed so Heavy Rotation,
-    /// Rediscover, and Favorite Artists recompute on the next visit.
+    /// `libraryRevision`; drop cached Home shelves (Recently Played + secondary
+    /// feed) so they recompute on the next visit.
     func invalidateHomeFeed() {
+        recentAlbumsRevision = -1
         homeFeedRevision = -1
     }
 
@@ -99,12 +100,6 @@ final class LibraryScreenCache: ObservableObject {
         tracks.removeAll()
         recency.removeAll()
         categories.removeAll()
-    }
-
-    /// Invalidates cached `recentAlbums` when a track finishes playing so the
-    /// next Home visit picks up the new history without querying on every tab switch.
-    func invalidateRecentAlbums() {
-        recentAlbumsRevision = -1
     }
 
     /// Home's first frame needs both the shelf geometry and decoded covers.
