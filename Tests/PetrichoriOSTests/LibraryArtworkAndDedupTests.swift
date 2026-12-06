@@ -229,7 +229,7 @@ struct LibraryArtworkAndDedupTests {
         let (manager, directory) = try makeTestDatabaseManager()
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        let jpeg = try #require(makeTestJPEGData())
+        let jpeg = makeTestImage(width: 240, height: 240)
         let albumId: Int64 = try await manager.dbQueue.write { db in
             let album = Album(title: "Thumb Test")
             album.artworkData = jpeg
