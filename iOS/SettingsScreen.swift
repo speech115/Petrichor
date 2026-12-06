@@ -173,7 +173,7 @@ struct SettingsScreen: View {
                     .font(.largeTitle.weight(.light))
                     .foregroundColor(.secondary)
                     .frame(minWidth: 60, minHeight: 60)
-                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(About.appTitle)

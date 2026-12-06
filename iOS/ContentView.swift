@@ -286,6 +286,9 @@ private struct LibraryPreparation: View {
             .onReceive(NotificationCenter.default.publisher(for: .trackFavoriteStatusChanged)) { _ in
                 screenCache.invalidateTrackLists()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .trackPlaybackHistoryChanged)) { _ in
+                screenCache.invalidateHomeFeed()
+            }
             .task(id: "\(libraryManager.libraryRevision)-\(libraryManager.entitiesLoaded)-"
                 + "\(libraryManager.launchWorkStarted)-\(screenCache.trackRevision)") {
                 // Warming whole-library lists waits for launch preparation to finish.

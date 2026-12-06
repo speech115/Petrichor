@@ -1,61 +1,72 @@
 //
 // MusicActionRow (iOS)
 //
-// Music's playlist actions under the title: a round grey Shuffle, a black
-// Play capsule and a round grey Download, closed by a line across the page.
-// Shared by Favorite Songs, the other playlists and Discover. Download is a
-// placeholder: the library is already on the phone.
+// Apple Music's playlist/collection action row under the header: a Liquid Glass
+// Shuffle circle, a solid Play capsule, and an optional Liquid Glass trailing
+// circle (Pin to Home for playlists), closed by a hairline across the page.
+// Shared by Favorite Songs, regular/smart playlists and Discover.
 //
 
 import SwiftUI
 
 struct MusicActionRow: View {
+    struct TrailingAction {
+        let systemImage: String
+        let label: String
+        let isActive: Bool
+        let action: () -> Void
+    }
+
     var playDisabled = false
     let onPlay: () -> Void
     let onShuffle: () -> Void
+    var trailingAction: TrailingAction?
 
-    @Environment(\.displayScale) private var displayScale
+    @Environment(\.displayScale)
+    private var displayScale
+    @State private var hapticCounter = 0
 
     var body: some View {
         VStack(spacing: 24) {
-            HStack(spacing: 14) {
-                RoundActionButton(systemImage: "shuffle", label: String(localized: "Shuffle"), action: onShuffle)
+            GlassEffectContainer(spacing: 14) {
+                HStack(spacing: 14) {
+                    Button {
+                        hapticCounter += 1
+                        onShuffle()
+                    } label: {
+                        HeroCircleLabel(systemImage: Icons.shuffleFill, side: 48)
+                    }
+                    .buttonStyle(.plain)
                     .disabled(playDisabled)
-                Button(action: onPlay) {
-                    Label(String(localized: "Play"), systemImage: Icons.playFill)
-                        .font(.headline)
-                        .foregroundStyle(Color(.systemBackground))
-                        .frame(width: 160, height: 48)
-                        .background(Color.primary, in: Capsule())
+                    .opacity(playDisabled ? 0.4 : 1)
+                    .accessibilityLabel(String(localized: "Shuffle"))
+
+                    HeroPlayButton(shape: .capsule, isDisabled: playDisabled) {
+                        hapticCounter += 1
+                        onPlay()
+                    }
+                    .frame(maxWidth: 210)
+
+                    if let trailingAction {
+                        Button {
+                            hapticCounter += 1
+                            trailingAction.action()
+                        } label: {
+                            HeroCircleLabel(systemImage: trailingAction.systemImage, side: 48)
+                                .foregroundStyle(trailingAction.isActive ? Color.accentColor : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(trailingAction.label)
+                        .accessibilityAddTraits(trailingAction.isActive ? .isSelected : [])
+                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(playDisabled)
-                RoundActionButton(systemImage: "arrow.down", label: String(localized: "Download")) {}
             }
+            .sensoryFeedback(.impact(weight: .light), trigger: hapticCounter)
 
             Rectangle()
                 .fill(Color.primary.opacity(0.12))
                 .frame(height: 1 / displayScale)
                 .padding(.horizontal, 20)
         }
-    }
-}
-
-/// Music's 48 pt round grey button beside Play.
-private struct RoundActionButton: View {
-    let systemImage: String
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Color.primary)
-                .frame(width: 48, height: 48)
-                .background(Color.primary.opacity(0.09), in: Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
     }
 }

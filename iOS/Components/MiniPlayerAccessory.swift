@@ -29,6 +29,10 @@ struct MiniPlayerAccessory: View {
     let zoomNamespace: Namespace.ID
     /// Play state also changes from the lock screen; the haptic answers taps.
     @State private var playPauseTaps = 0
+    @State private var swipeHapticTrigger = 0
+    @State private var dragOffset: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let swipeTip = MiniPlayerSwipeTip()
 
     init(
@@ -46,8 +50,6 @@ struct MiniPlayerAccessory: View {
     }
 
     var body: some View {
-        let isCompact = placement == .inline
-
         HStack(spacing: 12) {
             Button {
                 showingNowPlaying = true
@@ -58,15 +60,22 @@ struct MiniPlayerAccessory: View {
                     artwork(size: 36)
                         .matchedTransitionSource(id: NowPlayingZoomID.player, in: zoomNamespace)
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(playbackPresentation.currentTrack?.title ?? "")
-                            .font(isCompact ? .subheadline.weight(.semibold) : .headline)
-                            .lineLimit(1)
-                        Text(playbackPresentation.currentTrack?.displayArtist ?? "")
-                            .font(isCompact ? .caption : .subheadline)
-                            .foregroundColor(.secondaryText)
-                            .lineLimit(1)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            Text(playbackPresentation.currentTrack?.displayArtist ?? "")
+                                .font(.caption)
+                                .foregroundStyle(.primary.opacity(0.75))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    .frame(maxHeight: 40, alignment: .center)
+                    .clipped()
+                    .accessibilityElement(children: .combine)
                     // Rasterize title+artist into a single layer. They are two
                     // Text nodes, and the zoom transition's source restore
                     // re-registers them in separate passes — the artist line
@@ -84,6 +93,8 @@ struct MiniPlayerAccessory: View {
                     .id(playbackPresentation.currentTrack?.id)
                     .transition(.opacity)
                 }
+                .offset(x: dragOffset)
+                .opacity(1 - min(abs(dragOffset) / 96, 0.35))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .animation(
@@ -94,21 +105,43 @@ struct MiniPlayerAccessory: View {
             .accessibilityIdentifier("MiniPlayer")
             .buttonStyle(.plain)
             .popoverTip(swipeTip, arrowEdge: .bottom)
+            .sensoryFeedback(.impact(weight: .light), trigger: swipeHapticTrigger)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 24)
+                DragGesture(minimumDistance: 14)
+                    .onChanged { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard abs(dx) > abs(dy) * 1.15 else {
+                            if dragOffset != 0 {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    dragOffset = 0
+                                }
+                            }
+                            return
+                        }
+                        if !reduceMotion {
+                            let damped = dx * 0.55
+                            dragOffset = min(max(damped, -52), 52)
+                        }
+                    }
                     .onEnded { value in
                         let dx = value.translation.width
                         let dy = value.translation.height
+                        let predictedDX = value.predictedEndTranslation.width
                         if abs(dy) > abs(dx), dy < -36 {
                             swipeTip.invalidate(reason: .actionPerformed)
                             showingNowPlaying = true
-                        } else if abs(dx) > abs(dy) * 1.2, abs(dx) > 28 {
+                        } else if abs(dx) > abs(dy) * 1.15, (abs(dx) > 32 || abs(predictedDX) > 90) {
                             swipeTip.invalidate(reason: .actionPerformed)
+                            swipeHapticTrigger += 1
                             if dx < 0 {
                                 playlistManager.playNextTrack()
                             } else {
                                 playlistManager.playPreviousTrack()
                             }
+                        }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82)) {
+                            dragOffset = 0
                         }
                     }
             )
