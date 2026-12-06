@@ -69,6 +69,17 @@ enum DeezerArtist {
         return chosen
     }
 
+    /// Deezer signals rate-limit / quota exhaustion with HTTP 200 and an
+    /// `{"error": {"code": 4, ...}}` body; treat it as a transient failure
+    /// rather than an empty search result.
+    static func isQuotaError(_ data: Data) -> Bool {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let error = json["error"] as? [String: Any] else {
+            return false
+        }
+        return (error["code"] as? Int) == 4 || (error["type"] as? String) == "Exception"
+    }
+
     // MARK: - Parsing responses
 
     static func candidates(fromSearch data: Data) -> [Candidate] {

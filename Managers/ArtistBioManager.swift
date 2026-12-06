@@ -140,7 +140,9 @@ actor ArtistBioManager {
         // must leave a run that started recently alone, not cut it short and
         // then refuse to start another.
         let lastStart = UserDefaults.standard.object(forKey: UserDefaultsKeys.lastFetchStart) as? Date
-        guard ArtistInfoSource.isRunDue(lastStart: lastStart, now: Date(), interval: Self.minimumRunInterval) else {
+        let now = Date()
+        let dueAfterDeezer = lastStart.map { $0 < ArtistInfoSource.deezerSince } ?? true
+        guard dueAfterDeezer || ArtistInfoSource.isRunDue(lastStart: lastStart, now: now, interval: Self.minimumRunInterval) else {
             Logger.info("Artist info fetch ran recently, skipping")
             return
         }
@@ -340,7 +342,12 @@ actor ArtistBioManager {
         request.setValue(AppInfo.userAgent, forHTTPHeaderField: "User-Agent")
         do {
             let (data, response) = try await fetch(request)
-            return (response as? HTTPURLResponse)?.statusCode == 200 ? data : nil
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            if DeezerArtist.isQuotaError(data) {
+                networkErrors += 1
+                return nil
+            }
+            return data
         } catch {
             if isCancellation(error) { return nil }
             if error is URLError { networkErrors += 1 }

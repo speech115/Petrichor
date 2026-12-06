@@ -134,6 +134,13 @@ struct DeezerArtistTests {
         #expect(!coverHashes.contains(pickedHash ?? ""))
     }
 
+    @Test func detectsDeezerHTTP200QuotaErrors() {
+        let quota = Data(#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#.utf8)
+        let ok = Data(#"{"data":[]}"#.utf8)
+        #expect(DeezerArtist.isQuotaError(quota))
+        #expect(!DeezerArtist.isQuotaError(ok))
+    }
+
     @Test func transientHTTPStatusesInclude403RateLimit() {
         #expect(ArtistInfoSource.isTransientHTTPStatus(403))
         #expect(ArtistInfoSource.isTransientHTTPStatus(429))

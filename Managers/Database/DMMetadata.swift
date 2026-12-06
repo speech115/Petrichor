@@ -403,15 +403,17 @@ extension DatabaseManager {
                 let retryBefore = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
                 let appleMusic = ArtistInfoSource.appleMusic
                 let appleMusicSince = ArtistInfoSource.appleMusicSince
+                let deezerSince = ArtistInfoSource.deezerSince
 
                 func isDue(_ updatedAt: Column) -> SQLExpression {
                     updatedAt == nil
                         || updatedAt < retryBefore.databaseValue
                         || updatedAt < appleMusicSince.databaseValue
                 }
-                let needsImage = (Artist.Columns.imageSource == nil
-                    || ![appleMusic, "deleted"].contains(Artist.Columns.imageSource))
-                    && isDue(Artist.Columns.imageUpdatedAt)
+                let needsImage = (
+                    (Artist.Columns.imageSource == nil && (isDue(Artist.Columns.imageUpdatedAt) || Artist.Columns.imageUpdatedAt < deezerSince.databaseValue))
+                    || (![appleMusic, "deleted"].contains(Artist.Columns.imageSource) && isDue(Artist.Columns.imageUpdatedAt))
+                )
                 let needsBio = (Artist.Columns.bioSource == nil || Artist.Columns.bioSource != appleMusic)
                     && isDue(Artist.Columns.bioUpdatedAt)
 
