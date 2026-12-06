@@ -151,7 +151,7 @@ final class NowPlayingScrubberUITests: XCTestCase {
         songsRow.tap()
 
         let alphaRow = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] 'Alpha One'")
+            NSPredicate(format: "label CONTAINS[c] 'Alpha One' AND identifier != 'MiniPlayer'")
         ).firstMatch
         XCTAssertTrue(alphaRow.waitForExistence(timeout: 30), "строка Alpha One не появилась в списке треков")
         alphaRow.tap()

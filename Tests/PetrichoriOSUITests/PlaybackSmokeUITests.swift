@@ -36,8 +36,10 @@ final class PlaybackSmokeUITests: XCTestCase {
         // The track list is alphabet-indexed; tap the seeded "Alpha One" row
         // by name, so the test is immune to whatever else sits in Documents.
         // The button's label combines title and artist, hence the CONTAINS.
+        // Exclude MiniPlayer: a prior UI test can persist "Alpha One" as the
+        // restored track, and MiniPlayer's label also contains "Alpha One".
         let alphaRow = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] 'Alpha One'")
+            NSPredicate(format: "label CONTAINS[c] 'Alpha One' AND identifier != 'MiniPlayer'")
         ).firstMatch
         XCTAssertTrue(alphaRow.waitForExistence(timeout: 30), "строка Alpha One не появилась в списке треков")
         alphaRow.tap()

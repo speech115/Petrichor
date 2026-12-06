@@ -100,7 +100,7 @@ final class AccessibilityAuditUITests: XCTestCase {
         openAllMusic(in: app)
 
         let alphaRow = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] 'Alpha One'")
+            NSPredicate(format: "label CONTAINS[c] 'Alpha One' AND identifier != 'MiniPlayer'")
         ).firstMatch
         XCTAssertTrue(alphaRow.waitForExistence(timeout: 30), "список треков не загрузился")
 
@@ -125,7 +125,7 @@ final class AccessibilityAuditUITests: XCTestCase {
         let bottommostTrack = ["Gamma", "Beta Two", "Alpha One"]
             .map { name in
                 app.buttons.matching(
-                    NSPredicate(format: "label CONTAINS[c] %@", name)
+                    NSPredicate(format: "label CONTAINS[c] %@ AND identifier != 'MiniPlayer'", name)
                 ).firstMatch
             }
             .filter(\.exists)
@@ -154,7 +154,7 @@ final class AccessibilityAuditUITests: XCTestCase {
         openAllMusic(in: app)
 
         let alphaRow = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] 'Alpha One'")
+            NSPredicate(format: "label CONTAINS[c] 'Alpha One' AND identifier != 'MiniPlayer'")
         ).firstMatch
         XCTAssertTrue(alphaRow.waitForExistence(timeout: 30), "список треков не загрузился")
         alphaRow.tap()
