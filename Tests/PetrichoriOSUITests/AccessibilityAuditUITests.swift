@@ -70,7 +70,25 @@ final class AccessibilityAuditUITests: XCTestCase {
     func testHomeScreenPassesAccessibilityAudit() async throws {
         let app = launchSeededApp()
 
-        try app.auditRetryingTimeouts()
+        let tabBar = app.tabBars.firstMatch
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 5), "таббар не найден")
+        let miniPlayer = app.buttons["MiniPlayer"]
+        let bottomChromeMinY = miniPlayer.exists
+            ? min(tabBar.frame.minY, miniPlayer.frame.minY)
+            : tabBar.frame.minY
+
+        let scrollEdgeBlurMargin: CGFloat = 40
+
+        try app.auditRetryingTimeouts { issue in
+            // ScrollView content peeking behind the translucent Liquid Glass
+            // bottom chrome (or its ~40pt scroll-edge blur above the floating
+            // tab bar) trips the screenshot contrast pass because of the system
+            // blur; every unobstructed element above it still gets full checks.
+            if issue.auditType == .contrast, let frame = issue.element?.frame {
+                return frame.maxY > bottomChromeMinY - scrollEdgeBlurMargin
+            }
+            return false
+        }
 
         attachBestEffortScreenshot(of: app, named: "AX-Home")
     }
@@ -111,9 +129,9 @@ final class AccessibilityAuditUITests: XCTestCase {
             }
             .filter(\.exists)
             .max { $0.frame.maxY < $1.frame.maxY }
-        let track = try XCTUnwrap(bottommostTrack, "ни одной строки трека нет на экране")
+        let unwrappedBottomTrack = try XCTUnwrap(bottommostTrack, "ни одной строки трека нет на экране")
         XCTAssertLessThanOrEqual(
-            track.frame.maxY,
+            unwrappedBottomTrack.frame.maxY,
             tabChrome.frame.minY + 1,
             "строка Songs пересекает floating tab bar на первом экране"
         )

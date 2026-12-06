@@ -167,6 +167,18 @@ struct PlaylistsTabView: View {
             .task(id: "\(playlist.dateModified)-\(libraryManager.libraryRevision)") {
                 await LibraryScreenCache.shared.preparePlaylist(playlist, library: libraryManager, manager: playlistManager)
             }
+            .contextMenu {
+                let pin = HomePin.playlist(playlist.id)
+                let isPinned = HomePinStore.shared.isPinned(pin)
+                Button {
+                    HomePinStore.shared.toggle(pin)
+                } label: {
+                    Label(
+                        isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home"),
+                        systemImage: isPinned ? "pin.slash" : "pin"
+                    )
+                }
+            }
             // Vertical insets are not decoration: at zero the covers of
             // consecutive rows touch, and a column of identical service marks
             // reads as one tall block instead of three rows.

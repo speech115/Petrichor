@@ -1,6 +1,126 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Pinned" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закреплённое"
+          }
+        }
+      }
+    },
+    "Pin to Home" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрепить на Главной"
+          }
+        }
+      }
+    },
+    "Unpin from Home" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открепить с Главной"
+          }
+        }
+      }
+    },
+    "Top Picks" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Топ для вас"
+          }
+        }
+      }
+    },
+    "Made for You" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Создано для вас"
+          }
+        }
+      }
+    },
+    "Discover Mix" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Микс открытий"
+          }
+        }
+      }
+    },
+    "Heavy Rotation" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Часто слушаете"
+          }
+        }
+      }
+    },
+    "Recently Added" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Недавно добавлено"
+          }
+        }
+      }
+    },
+    "Rediscover" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Давно не включали"
+          }
+        }
+      }
+    },
+    "Favorite Artists" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Любимые артисты"
+          }
+        }
+      }
+    },
+    "Your Playlists" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваши плейлисты"
+          }
+        }
+      }
+    },
+    "Play %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слушать %@"
+          }
+        }
+      }
+    },
     "Songs: %lld, %@" : {
       "comment" : "Album page footer: number of songs and total length.",
       "localizations" : {

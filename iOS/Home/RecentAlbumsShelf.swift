@@ -12,10 +12,10 @@ import SwiftUI
 
 struct RecentAlbumsShelf: View {
     nonisolated static let artworkPixelSize: CGFloat = 180
+    var title: String = String(localized: "Recently Played")
     let albums: [AlbumEntity]
-    /// Destination of the section title link (the "Top 25 Recently Played"
-    /// smart playlist); nil renders a plain title.
-    let headerValue: UUID?
+    /// Destination of the section title link (e.g. a smart playlist); nil renders a plain title.
+    var headerValue: UUID? = nil
     let zoomNamespace: Namespace.ID
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -26,13 +26,13 @@ struct RecentAlbumsShelf: View {
         VStack(alignment: .leading, spacing: 12) {
             if let headerValue {
                 SectionHeaderLink(
-                    title: String(localized: "Recently Played"),
+                    title: title,
                     value: LibraryDestination.playlist(headerValue),
                     zoomID: .playlist(headerValue),
                     zoomNamespace: zoomNamespace
                 )
             } else {
-                SectionTitle(title: String(localized: "Recently Played"))
+                SectionTitle(title: title)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -85,7 +85,7 @@ struct RecentAlbumsShelf: View {
                             .frame(width: 130, alignment: .leading)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(HomeTilePressStyle())
                         .albumContextMenu(album)
                     }
                 }

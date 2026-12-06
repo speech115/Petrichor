@@ -26,7 +26,7 @@ struct PlayShuffleRow: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.glass)
             .tint(.accentColor)
             .controlSize(.large)
             .disabled(playDisabled)
@@ -36,7 +36,7 @@ struct PlayShuffleRow: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.glass)
             .tint(.accentColor)
             .controlSize(.large)
             .disabled(playDisabled)

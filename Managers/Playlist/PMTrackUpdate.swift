@@ -141,6 +141,7 @@ extension PlaylistManager {
                 )
 
                 updateSmartPlaylistCounts()
+                NotificationCenter.default.post(name: .trackPlaybackHistoryChanged, object: nil)
                 
                 // Refresh smart playlists affected by play count/last played changes.
                 // Plain `Task`, not `.detached`: `playlists` and

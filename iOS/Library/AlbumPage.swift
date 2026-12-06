@@ -189,6 +189,19 @@ struct AlbumPage: View {
                 } label: {
                     Label(String(localized: "Add to Queue"), systemImage: "text.append")
                 }
+                if let albumId = album.albumId {
+                    let pin = HomePin.album(albumId)
+                    let isPinned = HomePinStore.shared.isPinned(pin)
+                    Divider()
+                    Button {
+                        HomePinStore.shared.toggle(pin)
+                    } label: {
+                        Label(
+                            isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home"),
+                            systemImage: isPinned ? "pin.slash" : "pin"
+                        )
+                    }
+                }
             } label: {
                 HeroCircleLabel(systemImage: "ellipsis")
             }

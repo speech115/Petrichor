@@ -18,7 +18,16 @@ final class LibraryScreenCache: ObservableObject {
     private static let recentTracksFetchLimit = 100
     private static let recentAlbumLimit = 10
 
+    struct HomeFeed: Sendable {
+        let heavyRotation: [AlbumEntity]
+        let recentlyAdded: [AlbumEntity]
+        let rediscover: [AlbumEntity]
+        let favoriteArtists: [ArtistEntity]
+    }
+
     private(set) var recentAlbums: [AlbumEntity]?
+    private(set) var homeFeed: HomeFeed?
+    private var homeFeedRevision = -1
     /// One in-flight run per preparation identity: the launch sequence and the
     /// screens' own `.task`s ask for the same preparation, and the second
     /// caller joins the first instead of decoding the same covers again.
@@ -68,11 +77,19 @@ final class LibraryScreenCache: ObservableObject {
     }
 
     /// Favorite changes do not replace LibraryManager.tracks, but cached
-    /// rows still need fresh heart state when revisiting a screen.
+    /// rows and Home shelves still need fresh state when revisiting a screen.
     func invalidateTrackLists() {
         tracks.removeAll()
         recency.removeAll()
+        homeFeedRevision = -1
         trackRevision += 1
+    }
+
+    /// Listening history (play counts / lastPlayedDate) changes without bumping
+    /// `libraryRevision`; drop the cached Home feed so Heavy Rotation,
+    /// Rediscover, and Favorite Artists recompute on the next visit.
+    func invalidateHomeFeed() {
+        homeFeedRevision = -1
     }
 
     private func invalidate(ifNeeded revision: Int) {
@@ -112,6 +129,57 @@ final class LibraryScreenCache: ObservableObject {
         guard !Task.isCancelled else { return nil }
         recentAlbums = albums
         return albums
+    }
+
+    /// Prepares the secondary offline Home shelves in one off-main database pass
+    /// and prewarms visible artwork thumbnails.
+    func prepareHomeFeed(_ library: LibraryManager) async -> HomeFeed? {
+        let revision = library.libraryRevision
+        if homeFeedRevision == revision, let cached = homeFeed {
+            return cached
+        }
+        let albumEntities = library.albumEntities
+        let recentIDs = Set((recentAlbums ?? []).compactMap(\.albumId))
+        let result = await Task.detached(priority: .userInitiated) {
+            let counts = Dictionary(
+                albumEntities.compactMap { album in album.albumId.map { ($0, album.trackCount) } },
+                uniquingKeysWith: { first, _ in first }
+            )
+            return library.homeFeedAlbumsAndArtists(
+                excludingFromHeavy: recentIDs,
+                trackCountsByAlbumID: counts
+            )
+        }.value
+
+        let feed = HomeFeed(
+            heavyRotation: result.heavyRotation,
+            recentlyAdded: result.recentlyAdded,
+            rediscover: result.rediscover,
+            favoriteArtists: result.artists
+        )
+
+        let albumDecodes = (feed.heavyRotation.prefix(5) + feed.recentlyAdded.prefix(5) + feed.rediscover.prefix(4))
+            .compactMap { album -> ArtworkDecode? in
+                guard let data = album.displayArtwork, let albumID = album.albumId else { return nil }
+                return ArtworkDecode(
+                    data: data,
+                    cacheKey: ArtworkCacheKey.album(albumID),
+                    maxPixelSize: RecentAlbumsShelf.artworkPixelSize
+                )
+            }
+        let artistDecodes = feed.favoriteArtists.prefix(5).compactMap { artist -> ArtworkDecode? in
+            guard let data = artist.displayArtwork else { return nil }
+            return ArtworkDecode(
+                data: data,
+                cacheKey: ArtworkCacheKey.artist(artist.name),
+                maxPixelSize: 240
+            )
+        }
+        await Self.decode(albumDecodes + artistDecodes)
+        guard !Task.isCancelled, library.libraryRevision == revision else { return nil }
+        homeFeed = feed
+        homeFeedRevision = revision
+        return feed
     }
 
     /// Prepare the first Discover frame before the tab can be selected.

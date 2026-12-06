@@ -17,6 +17,7 @@ struct DetailHeader<Artwork: View>: View {
     var playDisabled = false
     var title: String? = nil
     var subtitle: String? = nil
+    var trailingAction: MusicActionRow.TrailingAction? = nil
     @ViewBuilder var artwork: () -> Artwork
 
     var body: some View {
@@ -38,7 +39,12 @@ struct DetailHeader<Artwork: View>: View {
                     .multilineTextAlignment(.center)
             }
 
-            MusicActionRow(playDisabled: playDisabled, onPlay: onPlay, onShuffle: onShuffle)
+            MusicActionRow(
+                playDisabled: playDisabled,
+                onPlay: onPlay,
+                onShuffle: onShuffle,
+                trailingAction: trailingAction
+            )
                 .padding(.top, 8)
                 // The line under the buttons runs 20 pt from the page edges,
                 // not from this header's 16 pt padding.
