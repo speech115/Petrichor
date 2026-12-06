@@ -266,10 +266,9 @@ struct HomeArtistsShelf: View {
             ZStack {
                 Circle()
                     .fill(Color.secondary.opacity(0.14))
-                Text(artist.name.artistInitials)
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(Color.primary)
-                    .accessibilityHidden(true)
+                Image(systemName: "person.fill")
+                    .font(.system(size: 36))
+                    .foregroundStyle(Color.secondaryText)
             }
         }
     }
