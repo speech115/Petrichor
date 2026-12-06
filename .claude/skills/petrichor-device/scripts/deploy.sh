@@ -13,49 +13,82 @@ repo=$(cd "$here/../../../.." && pwd)
 configuration=Debug
 launch=true
 console=false
+build_only=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --release)   configuration=Release ;;
-    --no-launch) launch=false ;;
-    --console)   console=true ;;
-    -h|--help)   sed -n '2,9p' "$0"; exit 0 ;;
-    *)           echo "Unknown flag: $1" >&2; exit 2 ;;
+    --release)    configuration=Release ;;
+    --no-launch)  launch=false ;;
+    --console)    console=true ;;
+    --build-only) build_only=true ;;
+    -h|--help)    sed -n '2,9p' "$0"; exit 0 ;;
+    *)            echo "Unknown flag: $1" >&2; exit 2 ;;
   esac
   shift
 done
 
 run() { echo "→ $*"; "$@"; }
 
-device=$("$here/device-id.sh")
-echo "Device: $device"
+t_start=$(date +%s)
+device=""
+if [[ "$build_only" == false ]]; then
+  device=$("$here/device-id.sh")
+  echo "Device: $device"
+fi
+
+# Share DerivedData and cloned SwiftPM packages across git worktrees so
+# switching branches never recompiles GRDB from scratch.
+dd_dir="${PETRICHOR_IOS_DERIVED_DATA:-$HOME/Library/Caches/Petrichor/DerivedData-iOS}"
+spm_dir="${PETRICHOR_SPM_CACHE:-$HOME/Library/Caches/Petrichor/spm}"
+mkdir -p "$dd_dir" "$spm_dir"
 
 cd "$repo"
 
-run xcodebuild -scheme PetrichoriOS \
-  -destination 'generic/platform=iOS' \
-  -configuration "$configuration" \
-  -allowProvisioningUpdates \
-  build
+build_args=(
+  -project Petrichor.xcodeproj
+  -scheme PetrichoriOS
+  -destination 'generic/platform=iOS'
+  -configuration "$configuration"
+  -clonedSourcePackagesDirPath "$spm_dir"
+  -derivedDataPath "$dd_dir"
+  -allowProvisioningUpdates
+  ARCHS=arm64
+  ONLY_ACTIVE_ARCH=YES
+  ENABLE_DEBUG_DYLIB=NO
+  DEBUG_INFORMATION_FORMAT=dwarf
+)
 
-# Ask xcodebuild where it put the bundle rather than hardcoding the DerivedData
-# hash, which changes whenever the project is re-created or DerivedData is cleaned.
-settings=$(xcodebuild -scheme PetrichoriOS \
-  -destination 'generic/platform=iOS' \
-  -configuration "$configuration" \
-  -showBuildSettings 2>/dev/null)
+if [[ "$configuration" == Release ]]; then
+  build_args+=(SWIFT_COMPILATION_MODE=incremental)
+fi
 
-products_dir=$(awk -F' = ' '/^ +BUILT_PRODUCTS_DIR = /{print $2; exit}' <<<"$settings")
-product_name=$(awk -F' = ' '/^ +FULL_PRODUCT_NAME = /{print $2; exit}' <<<"$settings")
-bundle_id=$(awk -F' = ' '/^ +PRODUCT_BUNDLE_IDENTIFIER = /{print $2; exit}' <<<"$settings")
-app="$products_dir/$product_name"
+if command -v xcbeautify >/dev/null 2>&1; then
+  echo "→ xcodebuild ${build_args[*]} build"
+  set -o pipefail
+  xcodebuild "${build_args[@]}" build | xcbeautify
+else
+  run xcodebuild "${build_args[@]}" build
+fi
+t_build=$(date +%s)
 
+app="$dd_dir/Build/Products/${configuration}-iphoneos/Petrichor.app"
 [[ -d "$app" ]] || { echo "Built product not found at $app" >&2; exit 1; }
 
+bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+
+if [[ "$build_only" == true ]]; then
+  echo "✅ Built $bundle_id ($app) in $((t_build - t_start))s"
+  exit 0
+fi
+
 run xcrun devicectl device install app --device "$device" "$app"
+t_install=$(date +%s)
 
 if [[ "$launch" == true ]]; then
   args=(--device "$device" --terminate-existing)
   [[ "$console" == true ]] && args+=(--console)
   run xcrun devicectl device process launch "${args[@]}" "$bundle_id"
 fi
+
+t_end=$(date +%s)
+echo "✅ Deployed $bundle_id in $((t_end - t_start))s (build $((t_build - t_start))s, install $((t_install - t_build))s)"
