@@ -108,13 +108,13 @@ enum PlaybackJournalCodec {
     static func encodeLine(_ event: PlaybackJournalEvent) throws -> String {
         let dto: LineDTO
         switch event {
-        case .played(let path, let at):
+        case let .played(path, at):
             dto = LineDTO(ts: at.formatted(timestampStyle), type: "played", path: path, value: nil)
-        case .favorite(let path, let value, let at):
+        case let .favorite(path, value, at):
             dto = LineDTO(ts: at.formatted(timestampStyle), type: "favorite", path: path, value: value)
-        case .discoverHeard(let path, let at):
+        case let .discoverHeard(path, at):
             dto = LineDTO(ts: at.formatted(timestampStyle), type: "discover_heard", path: path, value: nil)
-        case .discoverShown(let path, let at):
+        case let .discoverShown(path, at):
             dto = LineDTO(ts: at.formatted(timestampStyle), type: "discover_shown", path: path, value: nil)
         }
         let data = try encoder.encode(dto)

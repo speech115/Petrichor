@@ -211,7 +211,7 @@ enum FuzzText {
         maxFragments: Int = 8
     ) -> String {
         (0..<Int.random(in: 0...maxFragments, using: &rng))
-            .map { _ in pool.randomElement(using: &rng)! }
+            .map { _ in pool.randomElement(using: &rng) ?? "" }
             .joined()
     }
 
