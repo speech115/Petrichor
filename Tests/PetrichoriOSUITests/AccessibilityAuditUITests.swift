@@ -42,11 +42,12 @@ final class AccessibilityAuditUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["--uitest-seed-fixtures", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "приложение не перешло в foreground")
 
-        let favorites = app.buttons["home.favorites"]
+        let favorites = app.buttons["home.favorites"].firstMatch
         XCTAssertTrue(favorites.waitForExistence(timeout: 60), "избранное не появилось (Documents пуст?)")
 
-        let noMusic = app.staticTexts["No Music"]
+        let noMusic = app.staticTexts["No Music"].firstMatch
         if noMusic.exists {
             XCTAssertTrue(
                 noMusic.waitForNonExistence(timeout: 60),
@@ -57,10 +58,10 @@ final class AccessibilityAuditUITests: XCTestCase {
     }
 
     private func openAllMusic(in app: XCUIApplication) {
-        let searchTab = app.tabBars.buttons["Search"]
+        let searchTab = app.tabBars.buttons["Search"].firstMatch
         XCTAssertTrue(searchTab.waitForExistence(timeout: 10))
         searchTab.tap()
-        let songsRow = app.buttons["library.allMusic"]
+        let songsRow = app.buttons["library.allMusic"].firstMatch
         XCTAssertTrue(songsRow.waitForExistence(timeout: 10), "каталог песен не появился в поиске")
         songsRow.tap()
     }
@@ -72,7 +73,7 @@ final class AccessibilityAuditUITests: XCTestCase {
 
         let tabBar = app.tabBars.firstMatch
         XCTAssertTrue(tabBar.waitForExistence(timeout: 5), "таббар не найден")
-        let miniPlayer = app.buttons["MiniPlayer"]
+        let miniPlayer = app.buttons["MiniPlayer"].firstMatch
         let bottomChromeMinY = miniPlayer.exists
             ? min(tabBar.frame.minY, miniPlayer.frame.minY)
             : tabBar.frame.minY
