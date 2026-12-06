@@ -78,11 +78,19 @@ final class LibraryScreenCache: ObservableObject {
     }
 
     /// Favorite changes do not replace LibraryManager.tracks, but cached
-    /// rows still need fresh heart state when revisiting a screen.
+    /// rows and Home shelves still need fresh state when revisiting a screen.
     func invalidateTrackLists() {
         tracks.removeAll()
         recency.removeAll()
+        homeFeedRevision = -1
         trackRevision += 1
+    }
+
+    /// Listening history (play counts / lastPlayedDate) changes without bumping
+    /// `libraryRevision`; drop the cached Home feed so Heavy Rotation,
+    /// Rediscover, and Favorite Artists recompute on the next visit.
+    func invalidateHomeFeed() {
+        homeFeedRevision = -1
     }
 
     private func invalidate(ifNeeded revision: Int) {

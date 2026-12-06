@@ -108,6 +108,7 @@ extension LibraryManager {
             return ([], [], [], [])
         }
 
+        let canonicalArtistsByTrack = databaseManager.getCanonicalArtistNamesByTrackID()
         let signals = allTracks.map { track in
             HomeTrackSignal(
                 albumId: track.albumId,
@@ -117,6 +118,27 @@ extension LibraryManager {
                 dateAdded: track.dateAdded,
                 isFavorite: track.isFavorite
             )
+        }
+        // Rank Favorite Artists using canonical normalized artist identities
+        // (splits collaborations like "A feat. B" and respects artist merges)
+        // so tapping a tile always resolves to a populated ArtistPage and pins match.
+        let artistSignals: [HomeTrackSignal] = allTracks.flatMap { track -> [HomeTrackSignal] in
+            let names: [String]
+            if let trackId = track.trackId, let canonical = canonicalArtistsByTrack[trackId], !canonical.isEmpty {
+                names = canonical
+            } else {
+                names = [track.artist]
+            }
+            return names.map { canonicalName in
+                HomeTrackSignal(
+                    albumId: track.albumId,
+                    artistName: canonicalName,
+                    playCount: track.playCount,
+                    lastPlayedDate: track.lastPlayedDate,
+                    dateAdded: track.dateAdded,
+                    isFavorite: track.isFavorite
+                )
+            }
         }
 
         let heavyIDs = HomeFeedBuilder.heavyRotationAlbumIDs(
@@ -136,7 +158,7 @@ extension LibraryManager {
             limit: 8
         )
         let topArtists = HomeFeedBuilder.topArtistNames(
-            from: signals,
+            from: artistSignals,
             unknownPlaceholder: LibraryFilterType.artists.unknownPlaceholder,
             limit: 10
         )
@@ -174,8 +196,8 @@ extension LibraryManager {
         }
 
         var trackCountsByArtist: [String: Int] = [:]
-        for track in allTracks {
-            trackCountsByArtist[track.artist, default: 0] += 1
+        for signal in artistSignals {
+            trackCountsByArtist[signal.artistName, default: 0] += 1
         }
         let artistEntities = topArtists.map { name in
             let thumb = databaseManager.getArtistArtworkThumbnail(name: name)

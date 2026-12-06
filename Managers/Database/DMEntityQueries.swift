@@ -11,6 +11,36 @@ import GRDB
 extension DatabaseManager {
     // MARK: - Entity Queries (for Home tab)
 
+    /// Maps each track's database ID to its canonical artist names from the
+    /// normalized `track_artists` / `artists` tables (merges already resolved).
+    func getCanonicalArtistNamesByTrackID() -> [Int64: [String]] {
+        do {
+            return try dbQueue.read { db in
+                let rows = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT ta.track_id, a.name
+                        FROM track_artists ta
+                        JOIN artists a ON a.id = ta.artist_id
+                        WHERE ta.role = ?
+                        """,
+                    arguments: [TrackArtist.Role.artist]
+                )
+                var result: [Int64: [String]] = [:]
+                result.reserveCapacity(rows.count)
+                for row in rows {
+                    let trackId: Int64 = row["track_id"]
+                    let name: String = row["name"]
+                    result[trackId, default: []].append(name)
+                }
+                return result
+            }
+        } catch {
+            Logger.error("Failed to fetch canonical artist mappings: \(error)")
+            return [:]
+        }
+    }
+
     /// Get tracks for an artist entity
     func getTracksForArtistEntity(_ artistName: String, populateArtwork: Bool = true) -> [Track] {
         do {

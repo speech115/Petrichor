@@ -308,6 +308,7 @@ extension Notification.Name {
     static let trackTableSortChanged = Notification.Name("trackTableSortChanged")
     static let trackTableRowSizeChanged = Notification.Name("trackTableRowSizeChanged")
     static let trackFavoriteStatusChanged = Notification.Name("trackFavoriteStatusChanged")
+    static let trackPlaybackHistoryChanged = Notification.Name("trackPlaybackHistoryChanged")
     static let createPlaylistFromSelection = Notification.Name("createPlaylistFromSelection")
     
     static let focusSearchField = Notification.Name("FocusSearchField")
