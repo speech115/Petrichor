@@ -217,6 +217,17 @@ struct PlaylistDetailScreen: View {
         .task(id: playlist.map { "\(tracksTaskID($0))-\($0.tracks.count)" }) {
             await refreshMissingFiles()
         }
+        .onAppear {
+            PerfSignposts.beginOpenPlaylist()
+            if let playlist, !playlist.tracks.isEmpty || playlist.trackCount == 0 {
+                PerfSignposts.endOpenPlaylist()
+            }
+        }
+        .onChange(of: playlist?.tracks.count ?? 0) { _, count in
+            if count > 0 {
+                PerfSignposts.endOpenPlaylist()
+            }
+        }
         .detailHeaderTint(cacheID: playlistID.uuidString, imageData: playlist?.coverArtworkData, tint: $headerTint)
     }
 

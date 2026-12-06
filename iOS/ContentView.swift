@@ -205,6 +205,9 @@ struct ContentView: View {
                 if tab == .search, selectedTab == .search {
                     searchFocusRequest += 1
                 }
+                if tab != selectedTab {
+                    PerfSignposts.beginSwitchTab()
+                }
                 selectedTab = tab
             }
         )
