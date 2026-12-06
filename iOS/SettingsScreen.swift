@@ -42,6 +42,7 @@ struct SettingsScreen: View {
             librarySection
             musicSection
             appearanceSection
+            discoverSection
             aboutSection
         }
         .navigationTitle(String(localized: "Settings"))
@@ -117,12 +118,6 @@ struct SettingsScreen: View {
                     libraryManager.reloadForDuplicateVisibilityChange()
                 }
 
-            Picker(String(localized: "Refresh Discover tracks"), selection: $discoverUpdateInterval) {
-                ForEach(DiscoverUpdateInterval.allCases, id: \.self) { interval in
-                    Text(interval.displayName).tag(interval)
-                }
-            }
-
             Toggle(String(localized: "Fetch lyrics from the internet"), isOn: $onlineLyricsEnabled)
 
             Toggle(String(localized: "Fetch artist photos and bios from the internet"), isOn: $artistInfoFetchEnabled)
@@ -150,6 +145,20 @@ struct SettingsScreen: View {
             Toggle(String(localized: "Tint interface with album artwork colors"), isOn: $useArtworkColors)
         } header: {
             sectionHeader(String(localized: "Appearance"))
+        }
+    }
+
+    // MARK: - Discover
+
+    private var discoverSection: some View {
+        Section {
+            Picker(String(localized: "Refresh Discover tracks"), selection: $discoverUpdateInterval) {
+                ForEach(DiscoverUpdateInterval.allCases, id: \.self) { interval in
+                    Text(interval.displayName).tag(interval)
+                }
+            }
+        } header: {
+            sectionHeader(String(localized: "Discover"))
         }
     }
 
