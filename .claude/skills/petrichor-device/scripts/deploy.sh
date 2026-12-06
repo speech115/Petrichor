@@ -37,10 +37,20 @@ if [[ "$build_only" == false ]]; then
 fi
 
 # Share DerivedData and cloned SwiftPM packages across git worktrees so
-# switching branches never recompiles GRDB from scratch.
+# switching branches never recompiles GRDB from scratch, with a lock to prevent
+# concurrent deploys from clobbering each other's build products.
 dd_dir="${PETRICHOR_IOS_DERIVED_DATA:-$HOME/Library/Caches/Petrichor/DerivedData-iOS}"
 spm_dir="${PETRICHOR_SPM_CACHE:-$HOME/Library/Caches/Petrichor/spm}"
 mkdir -p "$dd_dir" "$spm_dir"
+
+lock_dir="$dd_dir.lock"
+if ! mkdir "$lock_dir" 2>/dev/null; then
+  holder=$(cat "$lock_dir/pid" 2>/dev/null || echo "unknown")
+  echo "Another iOS deploy is holding $lock_dir (pid=$holder); wait for it or remove the stale lock." >&2
+  exit 1
+fi
+echo "$$" > "$lock_dir/pid"
+trap 'rm -rf "$lock_dir"' EXIT
 
 cd "$repo"
 
@@ -54,12 +64,12 @@ build_args=(
   -allowProvisioningUpdates
   ARCHS=arm64
   ONLY_ACTIVE_ARCH=YES
-  ENABLE_DEBUG_DYLIB=NO
-  DEBUG_INFORMATION_FORMAT=dwarf
 )
 
-if [[ "$configuration" == Release ]]; then
-  build_args+=(SWIFT_COMPILATION_MODE=incremental)
+# Keep --release faithful to production (wholemodule + dSYM) so on-device perf
+# checks match what ships; apply fast Debug-only flags only in Debug builds.
+if [[ "$configuration" == Debug ]]; then
+  build_args+=(ENABLE_DEBUG_DYLIB=NO DEBUG_INFORMATION_FORMAT=dwarf)
 fi
 
 if command -v xcbeautify >/dev/null 2>&1; then

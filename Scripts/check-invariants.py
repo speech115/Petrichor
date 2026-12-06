@@ -310,6 +310,27 @@ def check_repo(root: pathlib.Path, *, check_git: bool = True) -> list[str]:
                             "Petrichor.xcodeproj/project.pbxproj: Crescendo framework linked into PetrichoriOS."
                         )
 
+    # 11. Every XCTestCase class in Tests/PetrichoriOSUITests/ must be listed in
+    # `.github/workflows/ci.yml`'s `ios-ui-tests` shard matrix so new UI test
+    # classes can never be silently skipped.
+    uitests_dir = root / "Tests/PetrichoriOSUITests"
+    ci_workflow = root / ".github/workflows/ci.yml"
+    if uitests_dir.exists() and ci_workflow.exists():
+        ci_text = ci_workflow.read_text(encoding="utf-8", errors="ignore")
+        class_re = re.compile(
+            r"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*\s+)*(?:final\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*XCTestCase\b"
+        )
+        for swift_file in sorted(uitests_dir.glob("*.swift")):
+            for line in swift_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if m := class_re.match(line):
+                    cls_name = m.group(1)
+                    if f"PetrichoriOSUITests/{cls_name}" not in ci_text:
+                        rel = swift_file.relative_to(root).as_posix()
+                        errors.append(
+                            f"{rel}: `{cls_name}` is not listed in `.github/workflows/ci.yml` "
+                            f"`ios-ui-tests` matrix shards (would be silently skipped in CI)."
+                        )
+
     return errors
 
 
@@ -328,6 +349,8 @@ def run_self_test() -> int:
             "iOS/AVQueuePlayerBackend.swift": "@objc private func handleEnd() {}\n",
             "Core/BadCRLF.swift": 'let bad = path.contains("\\n")\n',
             "Scripts/bad.sh": "xcrun devicectl device uninstall app --device X org.Petrichor.ios\n",
+            "Tests/PetrichoriOSUITests/UnlistedUITests.swift": "final class UnlistedUITests: XCTestCase {}\n",
+            ".github/workflows/ci.yml": "tests: PetrichoriOSUITests/AccessibilityAuditUITests\n",
             ".gitignore": "",
             ".claude/settings.json": json.dumps({"permissions": {"deny": []}}),
             "Petrichor.xcodeproj/project.pbxproj": (
@@ -369,6 +392,7 @@ def run_self_test() -> int:
             ".claude/settings.json:",
             "Crescendo package product linked into PetrichoriOS.",
             "Crescendo framework linked into PetrichoriOS.",
+            "Tests/PetrichoriOSUITests/UnlistedUITests.swift:",
         ]
         missing = [s for s in expected_substrings if not any(s in e for e in errs)]
         false_positives = [e for e in errs if "GoodModel.swift" in e]

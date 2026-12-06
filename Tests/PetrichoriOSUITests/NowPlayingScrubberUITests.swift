@@ -103,7 +103,7 @@ final class NowPlayingScrubberUITests: XCTestCase {
 
         attachBestEffortScreenshot(of: app, named: "after-\(name)-scrub")
         XCTAssertFalse(
-            closeButton.waitForNonExistence(timeout: 1.5),
+            closeButton.waitForNonExistence(timeout: 3),
             "перемотка закрыла Now Playing (жест закрытия перехватил скраббер)"
         )
         XCTAssertTrue(closeButton.isHittable, "Now Playing не остался открытым после перемотки")

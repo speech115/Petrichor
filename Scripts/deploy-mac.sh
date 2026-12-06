@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fast incremental arm64 build and install of Petrichor for macOS into
 # /Applications/Petrichor.app (no DMG, no notarization, shared cache across
-# git worktrees).
+# git worktrees with an exclusive lock and previous-bundle rollback backup).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -13,6 +13,7 @@ bundle_id="org.Petrichor"
 dest=""
 launch=true
 wholemodule=false
+force=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -21,6 +22,7 @@ while [[ $# -gt 0 ]]; do
     --dest)        dest="$2"; shift ;;
     --no-launch)   launch=false ;;
     --wholemodule) wholemodule=true ;;
+    --force)       force=true ;;
     -h|--help)     sed -n '2,5p' "$0"; exit 0 ;;
     *)             echo "Unknown flag: $1" >&2; exit 2 ;;
   esac
@@ -28,13 +30,39 @@ while [[ $# -gt 0 ]]; do
 done
 
 dest="${dest:-/Applications/$app_name}"
-dd_dir="${PETRICHOR_MAC_DERIVED_DATA:-$HOME/Library/Caches/Petrichor/DerivedData-macOS}"
-spm_dir="${PETRICHOR_SPM_CACHE:-$HOME/Library/Caches/Petrichor/spm}"
+cache_root="$HOME/Library/Caches/Petrichor"
+dd_dir="${PETRICHOR_MAC_DERIVED_DATA:-$cache_root/DerivedData-macOS}"
+spm_dir="${PETRICHOR_SPM_CACHE:-$cache_root/spm}"
 team_id="${PETRICHOR_TEAM_ID:-DQFRVE6G9U}"
 sign_identity="${PETRICHOR_SIGN_IDENTITY:-Apple Development}"
 
 mkdir -p "$dd_dir" "$spm_dir"
 cd "$repo"
+
+# Refuse to silently replace an app signed by a different team (e.g. a notarized
+# Developer ID build) unless --force is passed, to avoid resetting macOS TCC grants.
+if [[ "$force" == false && -d "$dest" ]]; then
+  existing_team=$(codesign -dvv "$dest" 2>&1 | awk -F= '/^TeamIdentifier=/{print $2; exit}' || true)
+  if [[ -n "$existing_team" && "$existing_team" != "not set" && "$existing_team" != "$team_id" ]]; then
+    echo "Refusing to replace $dest (TeamIdentifier=$existing_team != $team_id). Pass --force to override." >&2
+    exit 1
+  fi
+fi
+
+# Serialize concurrent deploys across worktrees sharing DerivedData.
+lock_dir="$dd_dir.lock"
+stage=""
+cleanup() {
+  [[ -n "$stage" ]] && rm -rf "$stage"
+  rm -rf "$lock_dir"
+}
+if ! mkdir "$lock_dir" 2>/dev/null; then
+  holder=$(cat "$lock_dir/pid" 2>/dev/null || echo "unknown")
+  echo "Another macOS deploy is holding $lock_dir (pid=$holder); wait for it or remove the stale lock." >&2
+  exit 1
+fi
+echo "$$" > "$lock_dir/pid"
+trap cleanup EXIT
 
 if [[ ! -f Configuration/Secrets.xcconfig ]]; then
   echo "⚠️  Configuration/Secrets.xcconfig is absent in this checkout; online keys will be blank." >&2
@@ -86,7 +114,7 @@ if [[ "$dest" == "/Applications/$app_name" ]] && pgrep -x "${app_name%.app}" >/d
     pgrep -x "${app_name%.app}" >/dev/null 2>&1 || break
     sleep 0.5
   done
-  if [[ "$dest" == "/Applications/$app_name" ]] && pgrep -x "${app_name%.app}" >/dev/null 2>&1; then
+  if pgrep -x "${app_name%.app}" >/dev/null 2>&1; then
     pkill -x "${app_name%.app}" || true
     sleep 0.5
   fi
@@ -96,11 +124,7 @@ dest_dir=$(dirname "$dest")
 dest_base=$(basename "$dest")
 stage="$dest_dir/.${dest_base}.staging.$$"
 backup="$dest_dir/.${dest_base}.backup.$$"
-
-cleanup() {
-  rm -rf "$stage"
-}
-trap cleanup EXIT
+prev_backup="$cache_root/${dest_base}.prev"
 
 echo "→ Installing to $dest"
 ditto "$built_app" "$stage"
@@ -111,7 +135,11 @@ if [[ -d "$dest" ]]; then
 fi
 
 if mv "$stage" "$dest"; then
-  rm -rf "$backup"
+  stage=""
+  if [[ -d "$backup" ]]; then
+    rm -rf "$prev_backup"
+    mv "$backup" "$prev_backup"
+  fi
 else
   if [[ -d "$backup" ]]; then
     mv "$backup" "$dest" || true
@@ -126,4 +154,4 @@ if [[ "$launch" == true ]]; then
 fi
 
 t_end=$(date +%s)
-echo "✅ Updated $dest in $((t_end - t_start))s (build $((t_build - t_start))s, install $((t_end - t_build))s)"
+echo "✅ Updated $dest in $((t_end - t_start))s (build $((t_build - t_start))s, install $((t_end - t_build))s; previous bundle saved at $prev_backup)"

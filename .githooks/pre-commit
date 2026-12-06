@@ -18,8 +18,7 @@ for f in $staged; do
 done
 
 last_build=0
-for info in "$HOME"/Library/Developer/Xcode/DerivedData/*/info.plist "$HOME"/Library/Caches/Petrichor/DerivedData-*/info.plist; do
-    [ -f "$info" ] || continue
+for info in "$HOME"/Library/Developer/Xcode/DerivedData/*/info.plist; do
     [ "$(plutil -extract WorkspacePath raw "$info" 2>/dev/null)" = "$project" ] || continue
     for log in "$(dirname "$info")"/Logs/Build/*.xcactivitylog "$(dirname "$info")"/Logs/Test/*.xcresult; do
         [ -e "$log" ] || continue
