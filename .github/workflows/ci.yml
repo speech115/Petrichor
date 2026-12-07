@@ -775,30 +775,6 @@ jobs:
           } >> "$GITHUB_ENV"
           DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
 
-      # Same insurance as ios-test: macos-26 may omit simulator runtimes.
-      - name: Download iOS simulator runtime
-        run: |
-          xcrun simctl list > /dev/null
-          if grep -q "iPhone 17 Pro Max" < <(xcrun simctl list devices available); then
-            echo "Simulator runtime present, nothing to download"
-            exit 0
-          fi
-          n=0
-          until [ "$n" -ge 3 ]; do
-            sudo xcodebuild -downloadPlatform iOS && break
-            n=$((n+1))
-            if [ "$n" -lt 3 ]; then
-              echo "downloadPlatform failed, retry $n of 2 remaining"
-              sleep 20
-            else
-              echo "downloadPlatform failed after 3 attempts"
-            fi
-          done
-          grep -q "iPhone 17 Pro Max" < <(xcrun simctl list devices available) || {
-            echo "::error::iPhone 17 Pro Max simulator not available after platform download"
-            exit 1
-          }
-
       - name: Cache SwiftPM
         uses: actions/cache@v6
         with:
@@ -827,13 +803,6 @@ jobs:
       - name: Ensure xcbeautify
         run: command -v xcbeautify >/dev/null || brew install xcbeautify
 
-      - name: Resolve dependencies
-        run: |
-          xcodebuild -resolvePackageDependencies \
-            -project "$PROJECT" \
-            -scheme "$IOS_SCHEME" \
-            -clonedSourcePackagesDirPath "$SPM_DIR"
-
       - name: Build iOS (Release)
         run: |
           set -o pipefail
@@ -841,23 +810,26 @@ jobs:
             -project "$PROJECT" \
             -scheme "$IOS_SCHEME" \
             -configuration Release \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max,OS=latest' \
+            -destination 'generic/platform=iOS Simulator' \
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -derivedDataPath "$DD_DIR" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
             | xcbeautify --renderer github-actions
 
-  # Ad-hoc Release compile check (no secrets, not distributable). Catches
-  # Release-only breaks before you tag and run Scripts/build-installer.sh.
-  # Signing/notarization/DMG/Sparkle stay in the local release flow.
+  # Ad-hoc Release compile check (no secrets, not distributable). Runs on push
+  # to main and release tags (not PRs) so PRs don't saturate GitHub's 3-runner
+  # macOS concurrency cap while every merge to main still validates Universal
+  # Release before tagging. Signing/notarization/DMG/Sparkle stay local.
   release-build:
     name: Release Build Check
     runs-on: xcode-27
     timeout-minutes: 45
     needs: [changes]
-    if: needs.changes.outputs.macos == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))))
+    if: needs.changes.outputs.macos == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -931,8 +903,8 @@ jobs:
   # Single required status for branch protection. Each macOS-runner job must
   # succeed when `changes` says its platform is affected and must skip when
   # not, so a broken filter cannot pass silently in either direction. Release
-  # is skipped only for manual dispatches. The benchmark is reported, not
-  # required.
+  # runs on pushes to main and release tags (skipped on PRs and manual
+  # dispatches). The benchmark is reported, not required.
   ci-summary:
     name: CI Summary
     runs-on: ubuntu-latest

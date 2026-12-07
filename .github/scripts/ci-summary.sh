@@ -5,9 +5,9 @@
 # environment. A macOS-runner job must succeed when its platform is affected
 # and must skip when not: a skip with the platform affected means a broken
 # filter, a run with it unaffected means the flags and the job conditions
-# disagree. Release Build Check is skipped on manual dispatches. Benchmark (iOS)
-# never gates: it must skip when `perf` is false (every PR), and when it runs
-# a failure is a warning.
+# disagree. Release Build Check runs on pushes to main/tags and is skipped on
+# PRs and manual dispatches. Benchmark (iOS) never gates: it must skip when
+# `perf` is false (every PR), and when it runs a failure is a warning.
 set -u
 
 fail() {
@@ -38,10 +38,10 @@ case "$MACOS:$IOS" in
 esac
 
 expect "Build & Analyze" "$BUILD_RESULT" "$MACOS"
-if [ "$EVENT" = "workflow_dispatch" ]; then
-  expect "Release Build Check" "$RELEASE_RESULT" false
-else
+if [ "$EVENT" = "push" ]; then
   expect "Release Build Check" "$RELEASE_RESULT" "$MACOS"
+else
+  expect "Release Build Check" "$RELEASE_RESULT" false
 fi
 expect "iOS Build & Warnings" "$IOS_BUILD_RESULT" "$IOS"
 expect "iOS Unit Tests" "$IOS_UNIT_RESULT" "$IOS"
