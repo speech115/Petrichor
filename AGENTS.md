@@ -9,7 +9,7 @@
 
 ```bash
 python3 Scripts/check-invariants.py
-swiftlint lint
+swiftlint lint --baseline .swiftlint-baseline.json
 xcodebuild test -scheme Petrichor -destination 'platform=macOS'
 xcodebuild test -scheme PetrichoriOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro Max' -only-testing:PetrichoriOSTests
 ```

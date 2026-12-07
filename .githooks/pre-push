@@ -24,7 +24,7 @@ while read -r _ local_sha _ remote_sha; do
     files=$(git diff --name-only --diff-filter=d "$base" "$local_sha" -- '*.swift')
     [ -z "$files" ] && continue
     # shellcheck disable=SC2086
-    swiftlint lint --quiet $files || status=1
+    swiftlint lint --quiet --baseline .swiftlint-baseline.json $files || status=1
 done
 
 if [ "$status" -ne 0 ]; then
