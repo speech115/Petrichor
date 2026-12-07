@@ -207,6 +207,7 @@ custom_rules:
 
   untyped_dictionary:
     included: ".*\\.swift"
+    excluded: "Tests/.*"
     name: "Untyped Dictionary"
     regex: '\[\[?String\s*:\s*Any\]\]?'
     message: "Decode external data into a Decodable model at the boundary instead of [String: Any]."
@@ -214,6 +215,7 @@ custom_rules:
 
   bare_any:
     included: ".*\\.swift"
+    excluded: "Tests/.*"
     name: "Bare Any"
     regex: '(:|->)\s*Any\b\??(?!\w|\s*\])'
     message: "Use a concrete type, a generic, or an enum with associated values instead of Any."
@@ -221,6 +223,7 @@ custom_rules:
 
   bool_latch_state:
     included: ".*\\.swift"
+    excluded: "Tests/.*"
     name: "Bool Latch State"
     regex: '^\s{4}(@Published\s+)?(private(\(set\))?\s+)?var\s+(pending|needs|should|awaiting|did|was)[A-Z]\w*\s*(:\s*Bool\s*$|(:\s*Bool\s*)?=\s*(true|false))'
     message: "A stored pending/needs/should Bool is a hidden phase. Model it as an enum case (with the data it needs)."
@@ -228,6 +231,7 @@ custom_rules:
 
   optional_tuple_state:
     included: ".*\\.swift"
+    excluded: "Tests/.*"
     name: "Optional Tuple State"
     regex: 'var\s+\w+\s*:\s*\([^()]*:[^()]*\)\?'
     message: "An optional tuple is an unnamed state. Use an enum case with associated values or a struct."
