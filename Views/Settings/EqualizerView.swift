@@ -2,33 +2,24 @@ import SwiftUI
 
 struct EqualizerView: View {
     @EnvironmentObject var playbackManager: PlaybackManager
-    
-    // MARK: - State
 
-    @State private var isEnabled = false
-    @State private var stereoWideningEnabled = false
-    @State private var selectedPreset: EqualizerPreset = .flat
-    @State private var isCustomMode = false
-    @State private var customGains: [Float] = Array(repeating: 0.0, count: 10)
-    @State private var preampGain: Float = 0.0
-
-    // MARK: - Constants
+    /// Edited locally and handed back whole on each change.
+    @State private var effects = AudioEffects()
 
     private let frequencies = EqualizerFrequency.allCases
 
     var body: some View {
         VStack(spacing: 20) {
             topControlsRow
-            
+
             eqSlidersSection
-                .disabled(!isEnabled)
-                .opacity(isEnabled ? 1.0 : 0.5)
+                .disabled(!effects.eqEnabled)
+                .opacity(effects.eqEnabled ? 1.0 : 0.5)
         }
         .padding(20)
         .frame(width: 500, height: 300)
-        .onAppear {
-            loadCurrentSettings()
-        }
+        .onAppear { effects = playbackManager.effects }
+        .onChange(of: effects) { playbackManager.effects = effects }
         .configureEqualizerWindow()
     }
 
@@ -36,33 +27,24 @@ struct EqualizerView: View {
 
     private var topControlsRow: some View {
         HStack {
-            Toggle("On", isOn: $isEnabled)
+            Toggle("On", isOn: $effects.eqEnabled)
                 #if os(macOS)
                 .toggleStyle(.checkbox)
                 #else
                 .toggleStyle(.switch)
                 #endif
-                .onChange(of: isEnabled) {
-                    playbackManager.setEQEnabled(isEnabled)
-                }
-            
+
             Spacer()
 
-            Toggle("Stereo Widening", isOn: $stereoWideningEnabled)
+            Toggle("Stereo Widening", isOn: $effects.stereoWidening)
                 #if os(macOS)
                 .toggleStyle(.checkbox)
                 #else
                 .toggleStyle(.switch)
                 #endif
-                .disabled(!isEnabled)
-                .onChange(of: stereoWideningEnabled) {
-                    playbackManager.setStereoWidening(
-                        enabled: stereoWideningEnabled
-                    )
-                }
+                .disabled(!effects.eqEnabled)
 
             presetPicker
-                .disabled(!isEnabled)
         }
     }
 
@@ -70,39 +52,35 @@ struct EqualizerView: View {
 
     private var presetPicker: some View {
         Picker("", selection: Binding(
-            get: { isCustomMode ? nil : selectedPreset },
-            set: { newValue in
-                if let preset = newValue {
-                    isCustomMode = false
-                    selectedPreset = preset
-                    applyPreset(preset)
-                } else {
-                    isCustomMode = true
-                    customGains = loadSavedCustomGains()
-                    playbackManager.applyEQCustom(gains: customGains)
-                }
-            }
+            get: { effects.curve },
+            set: { curve in withAnimation(.easeInOut(duration: 0.1)) { effects.curve = curve } }
         )) {
-            Text("Custom").tag(Optional<EqualizerPreset>.none)
-            
+            Text("Custom").tag(AudioEffects.Curve.custom)
+
             Divider()
-            
+
             ForEach(EqualizerPreset.allCases, id: \.self) { preset in
-                Text(preset.displayName).tag(Optional(preset))
+                Text(preset.displayName).tag(AudioEffects.Curve.preset(preset))
             }
         }
         .pickerStyle(.menu)
         .labelsHidden()
         .frame(width: 140)
-        .disabled(!isEnabled)
+        .disabled(!effects.eqEnabled)
     }
 
     // MARK: - EQ Sliders Section
 
     private var eqSlidersSection: some View {
         HStack(alignment: .top, spacing: 16) {
-            preampSlider
-            
+            VerticalSlider(
+                value: Binding(
+                    get: { effects.preamp },
+                    set: { effects.preamp = $0.rounded(.toNearestOrAwayFromZero) }
+                ),
+                label: "Preamp"
+            )
+
             VStack(spacing: 0) {
                 Text("+12 dB")
                     .font(.caption)
@@ -121,84 +99,22 @@ struct EqualizerView: View {
             .fixedSize(horizontal: true, vertical: false)
 
             ForEach(Array(frequencies.enumerated()), id: \.offset) { index, frequency in
-                bandSlider(index: index, frequency: frequency)
+                VerticalSlider(
+                    value: Binding(
+                        get: { effects.gains[index] },
+                        set: { newValue in
+                            // Dragging a band turns the shown curve into the custom one.
+                            var gains = effects.gains
+                            gains[index] = newValue.rounded(.toNearestOrAwayFromZero)
+                            effects.customGains = gains
+                            effects.curve = .custom
+                        }
+                    ),
+                    label: frequency.label
+                )
             }
         }
         .padding(.top, 8)
-    }
-
-    // MARK: - Preamp Slider
-
-    private var preampSlider: some View {
-        VerticalSlider(
-            value: Binding(
-                get: { preampGain },
-                set: { newValue in
-                    preampGain = newValue.rounded(.toNearestOrAwayFromZero)
-                    playbackManager.setPreamp(newValue)
-                }
-            ),
-            label: "Preamp"
-        )
-    }
-
-    // MARK: - Band Slider
-
-    private func bandSlider(index: Int, frequency: EqualizerFrequency) -> some View {
-        VerticalSlider(
-            value: Binding(
-                get: { customGains[index] },
-                set: { newValue in
-                    customGains[index] = newValue.rounded(.toNearestOrAwayFromZero)
-                    handleGainChange()
-                }
-            ),
-            label: frequency.label
-        )
-    }
-
-    // MARK: - Helper Methods
-    
-    private func loadSavedCustomGains() -> [Float] {
-        if let gains = UserDefaults.standard.array(forKey: "customEQGains") as? [Float],
-           gains.count == 10 {
-            return gains
-        }
-        return Array(repeating: 0.0, count: 10)
-    }
-
-    private func loadCurrentSettings() {
-        isEnabled = playbackManager.isEQEnabled()
-        stereoWideningEnabled = playbackManager.isStereoWideningEnabled()
-        preampGain = playbackManager.getPreamp()
-
-        if let presetRawValue = UserDefaults.standard.string(forKey: "eqPreset") {
-            if presetRawValue == "custom" {
-                isCustomMode = true
-                customGains = loadSavedCustomGains()
-            } else if let preset = EqualizerPreset(rawValue: presetRawValue) {
-                isCustomMode = false
-                selectedPreset = preset
-                customGains = preset.gains
-            }
-        } else {
-            isCustomMode = false
-            selectedPreset = .flat
-            customGains = EqualizerPreset.flat.gains
-        }
-    }
-
-    private func applyPreset(_ preset: EqualizerPreset) {
-        withAnimation(.easeInOut(duration: 0.1)) {
-            customGains = preset.gains
-        }
-        playbackManager.applyEQPreset(preset)
-    }
-
-    private func handleGainChange() {
-        isCustomMode = true
-        UserDefaults.standard.set(customGains, forKey: "customEQGains")
-        playbackManager.applyEQCustom(gains: customGains)
     }
 }
 

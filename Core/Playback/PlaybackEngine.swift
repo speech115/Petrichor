@@ -1,14 +1,18 @@
 //
 // PlaybackEngine
 //
-// The single app-facing playback object. It owns the concrete `PlaybackBackend` and
-// is the only object that calls `AudioPlayerDelegate`, so swapping the backend never
-// touches call sites.
+// The app-facing playback object is the platform's concrete backend; the
+// `PlaybackBackend` protocol keeps the two surfaces identical, and the backend
+// reports everything it does as one `PlaybackEvent` stream.
 //
 
 import Foundation
 
-// MARK: - Audio Player State
+#if os(macOS)
+typealias PlaybackEngine = CrescendoPlaybackBackend
+#else
+typealias PlaybackEngine = AVQueuePlayerBackend
+#endif
 
 public enum AudioPlayerState {
     case ready
@@ -17,15 +21,11 @@ public enum AudioPlayerState {
     case stopped
 }
 
-// MARK: - Audio Player Stop Reason
-
 public enum AudioPlayerStopReason {
     case eof
     case userAction
     case error
 }
-
-// MARK: - Audio Player Error
 
 public enum AudioPlayerError: Error {
     case fileNotFound
@@ -36,21 +36,14 @@ public enum AudioPlayerError: Error {
 
     var localizedDescription: String {
         switch self {
-        case .fileNotFound:
-            return "Audio file not found"
-        case .invalidFormat:
-            return "Unsupported audio format"
-        case .engineError(let error):
-            return "Audio engine error: \(error.localizedDescription)"
-        case .seekError:
-            return "Failed to seek to position"
-        case .invalidState:
-            return "Invalid player state for this operation"
+        case .fileNotFound: "Audio file not found"
+        case .invalidFormat: "Unsupported audio format"
+        case .engineError(let error): "Audio engine error: \(error.localizedDescription)"
+        case .seekError: "Failed to seek to position"
+        case .invalidState: "Invalid player state for this operation"
         }
     }
 }
-
-// MARK: - Audio Entry ID
 
 public struct AudioEntryId: Hashable {
     public let id: String
@@ -61,12 +54,10 @@ public struct AudioEntryId: Hashable {
 
     // Entry ids only have to be unique within a session, so a counter is enough -
     // and a whole library queued at once mints one per track.
-    @MainActor
-    private static var nextValue: UInt64 = 0
+    @MainActor private static var nextValue: UInt64 = 0
 
     /// A new identity, distinct from every other in this session. Main-thread only,
-    /// which every queue mutation already is - `@MainActor` makes that a checked
-    /// requirement instead of just this comment.
+    /// which every queue mutation already is.
     @MainActor
     public static func fresh() -> AudioEntryId {
         nextValue &+= 1
@@ -74,21 +65,12 @@ public struct AudioEntryId: Hashable {
     }
 }
 
-// MARK: - Queue Entry
-
 /// One entry in the engine's queue. Identity is the `entryId`, never the URL: the
 /// same file queued twice is two entries, which is how repeat-one is expressed.
 public struct QueueEntry {
     public let entryId: AudioEntryId
     public let url: URL
-
-    public init(entryId: AudioEntryId, url: URL) {
-        self.entryId = entryId
-        self.url = url
-    }
 }
-
-// MARK: - Now Playing Metadata
 
 /// The descriptive half of the system Now Playing tile. The engine owns the
 /// dynamic half - duration, elapsed time, rate - and publishes the merged result.
@@ -100,73 +82,31 @@ public struct NowPlayingMetadata {
     public var genre: String?
     /// Encoded image bytes; the engine decodes and caches them.
     public var artworkData: Data?
-
-    public init(
-        title: String? = nil,
-        artist: String? = nil,
-        albumTitle: String? = nil,
-        albumArtist: String? = nil,
-        genre: String? = nil,
-        artworkData: Data? = nil
-    ) {
-        self.title = title
-        self.artist = artist
-        self.albumTitle = albumTitle
-        self.albumArtist = albumArtist
-        self.genre = genre
-        self.artworkData = artworkData
-    }
 }
 
-// MARK: - Delegate Protocol
-
-/// Delegate protocol for receiving playback events from the active engine.
-/// Events are always published by the `PlaybackEngine` facade, never by a concrete backend.
-///
-/// The event API carries only the payload the delegate uses. The single engine
-/// is already owned by `PlaybackManager`, so passing it back on every event added
-/// an unnecessary reference transfer across the backend callback boundary.
-@MainActor
-public protocol AudioPlayerDelegate: AnyObject {
-    func audioPlayerDidStartPlaying(with entryId: AudioEntryId)
-    func audioPlayerStateChanged(with newState: AudioPlayerState, previous: AudioPlayerState)
-    func audioPlayerDidFinishPlaying(
-        entryId: AudioEntryId,
-        stopReason: AudioPlayerStopReason,
-        progress: Double,
-        duration: Double
-    )
-    func audioPlayerUnexpectedError(error: AudioPlayerError)
-
-    // Optional methods with default implementations
-    func audioPlayerDidFinishBuffering(with entryId: AudioEntryId)
-    func audioPlayerDidSkipQueueEntry(entryId: AudioEntryId)
+/// Everything a backend reports. Delivered on the main actor, in order.
+enum PlaybackEvent {
+    case started(AudioEntryId)
+    case stateChanged(from: AudioPlayerState, to: AudioPlayerState)
+    case finished(AudioEntryId, AudioPlayerStopReason)
+    case failed(AudioPlayerError)
+    /// The engine dropped an undecodable entry and primed the one after it.
+    case skipped(AudioEntryId)
 }
 
-// MARK: - Default Implementations
-
-public extension AudioPlayerDelegate {
-    func audioPlayerDidFinishBuffering(with entryId: AudioEntryId) {}
-    func audioPlayerDidSkipQueueEntry(entryId: AudioEntryId) {}
-}
-
-// MARK: - Backend Abstraction
-
-/// Internal abstraction over a concrete playback engine. Not part of the app-facing
-/// surface; only `PlaybackEngine` talks to it, so the rest of the app never refers
-/// to a backend directly.
+/// The surface both platform backends implement.
 @MainActor
 protocol PlaybackBackend: AnyObject {
-    var backendDelegate: PlaybackBackendDelegate? { get set }
+    var onEvent: (PlaybackEvent) -> Void { get set }
 
     var volume: Float { get set }
+    var effects: AudioEffects { get set }
     var state: AudioPlayerState { get }
     var currentPlaybackProgress: Double { get }
     var duration: Double { get }
 
     /// The backend's queue, in order: played, current, then upcoming.
     var queue: [AudioEntryId] { get }
-    /// The queue index of `entryId`, or nil if it is no longer queued.
     func queueIndex(of entryId: AudioEntryId) -> Int?
     /// Whether an entry is queued after the one now loaded.
     var hasQueuedSuccessor: Bool { get }
@@ -176,8 +116,6 @@ protocol PlaybackBackend: AnyObject {
     func stop()
     @discardableResult
     func seek(to time: Double) -> Bool
-
-    // MARK: Queue
 
     /// Installs `entries` as the queue and starts the one at `index`. This is the
     /// only queue call that (re)starts playback; every other mutation leaves the
@@ -199,252 +137,4 @@ protocol PlaybackBackend: AnyObject {
     /// Metadata for the playing track; the backend publishes the system Now
     /// Playing tile from it. `nil` clears it.
     func setNowPlayingMetadata(_ metadata: NowPlayingMetadata?)
-
-    func setStereoWidening(enabled: Bool)
-    func isStereoWideningEnabled() -> Bool
-    func setEQEnabled(_ enabled: Bool)
-    func isEQEnabled() -> Bool
-    func applyEQPreset(_ preset: EqualizerPreset)
-    func applyEQCustom(gains: [Float])
-    func setPreamp(_ gain: Float)
-    func getPreamp() -> Float
-}
-
-/// Shared EQ headroom policy used by playback backends.
-///
-/// Positive EQ boosts consume digital headroom before the signal reaches the
-/// output path. Offset the largest boost, plus a small safety margin, so the
-/// user-facing preamp can remain stable while the backend feeds a safer
-/// effective gain to its engine.
-enum EqualizerHeadroomCompensation {
-    static func gainOffset(eqEnabled: Bool, gains: [Float]) -> Float {
-        guard eqEnabled else { return 0 }
-
-        let maxBandGain = gains.max() ?? 0
-        if maxBandGain > 0 {
-            return -(maxBandGain + 1.0)
-        }
-        return 0
-    }
-}
-
-/// Events a `PlaybackBackend` reports up to the `PlaybackEngine` facade. The facade
-/// re-publishes these to its `AudioPlayerDelegate`.
-@MainActor
-protocol PlaybackBackendDelegate: AnyObject {
-    func backendDidStartPlaying(with entryId: AudioEntryId)
-    func backendStateChanged(with newState: AudioPlayerState, previous: AudioPlayerState)
-    func backendDidFinishPlaying(
-        entryId: AudioEntryId,
-        stopReason: AudioPlayerStopReason,
-        progress: Double,
-        duration: Double
-    )
-    func backendUnexpectedError(error: AudioPlayerError)
-    func backendDidFinishBuffering(with entryId: AudioEntryId)
-    func backendDidSkipQueueEntry(entryId: AudioEntryId)
-}
-
-// MARK: - PlaybackEngine Facade
-
-@MainActor
-public class PlaybackEngine: NSObject {
-    // MARK: - Public Properties
-
-    public weak var delegate: AudioPlayerDelegate?
-
-    public var volume: Float {
-        get { backend.volume }
-        set { backend.volume = newValue }
-    }
-
-    public var state: AudioPlayerState {
-        backend.state
-    }
-
-    /// Current playback progress in seconds
-    public var currentPlaybackProgress: Double {
-        backend.currentPlaybackProgress
-    }
-
-    /// Total duration of current file in seconds
-    public var duration: Double {
-        backend.duration
-    }
-
-    // MARK: - Private Properties
-
-    private let backend: PlaybackBackend
-
-    // MARK: - Initialization
-
-    override public init() {
-        #if os(macOS)
-        self.backend = CrescendoPlaybackBackend()
-        #else
-        self.backend = AVQueuePlayerBackend()
-        #endif
-        super.init()
-        self.backend.backendDelegate = self
-    }
-
-    // MARK: - Playback Control
-
-    // MARK: - Queue
-
-    /// The engine's queue in order. Only the shuffle read-back needs the whole list;
-    /// single positions go through `queueIndex(of:)`, which avoids building it.
-    public var queue: [AudioEntryId] {
-        backend.queue
-    }
-
-    /// The engine index of `entryId`, or nil if it is no longer queued.
-    public func queueIndex(of entryId: AudioEntryId) -> Int? {
-        backend.queueIndex(of: entryId)
-    }
-
-    /// Whether an entry is queued after the one now playing.
-    public var hasQueuedSuccessor: Bool {
-        backend.hasQueuedSuccessor
-    }
-
-    public func setQueue(_ entries: [QueueEntry], startingAt index: Int, startPaused: Bool = false) {
-        backend.setQueue(entries, startingAt: index, startPaused: startPaused)
-    }
-
-    public func insert(_ entry: QueueEntry, at index: Int) {
-        backend.insert(entry, at: index)
-    }
-
-    public func append(_ entry: QueueEntry) {
-        backend.append(entry)
-    }
-
-    public func insertNext(_ entry: QueueEntry) {
-        backend.insertNext(entry)
-    }
-
-    public func move(from: Int, to: Int) {
-        backend.move(from: from, to: to)
-    }
-
-    public func removeQueueEntry(at index: Int) {
-        backend.removeQueueEntry(at: index)
-    }
-
-    public func removeQueueEntry(id: AudioEntryId) {
-        backend.removeQueueEntry(id: id)
-    }
-
-    public func clearQueue() {
-        backend.clearQueue()
-    }
-
-    public func playQueueEntry(at index: Int, startPaused: Bool = false) {
-        backend.playQueueEntry(at: index, startPaused: startPaused)
-    }
-
-    public func shuffleQueue() {
-        backend.shuffleQueue()
-    }
-
-    // MARK: - Now Playing
-
-    /// Call on track change; the engine keeps elapsed, duration and rate current.
-    public func setNowPlayingMetadata(_ metadata: NowPlayingMetadata?) {
-        backend.setNowPlayingMetadata(metadata)
-    }
-
-    public func pause() {
-        backend.pause()
-    }
-
-    public func resume() {
-        backend.resume()
-    }
-
-    public func stop() {
-        backend.stop()
-    }
-
-    @discardableResult
-    public func seek(to time: Double) -> Bool {
-        backend.seek(to: time)
-    }
-
-    // MARK: - Audio Effects
-
-    public func setStereoWidening(enabled: Bool) {
-        backend.setStereoWidening(enabled: enabled)
-    }
-
-    public func isStereoWideningEnabled() -> Bool {
-        backend.isStereoWideningEnabled()
-    }
-
-    public func setEQEnabled(_ enabled: Bool) {
-        backend.setEQEnabled(enabled)
-    }
-
-    public func isEQEnabled() -> Bool {
-        backend.isEQEnabled()
-    }
-
-    public func applyEQPreset(_ preset: EqualizerPreset) {
-        backend.applyEQPreset(preset)
-    }
-
-    public func applyEQCustom(gains: [Float]) {
-        backend.applyEQCustom(gains: gains)
-    }
-
-    public func setPreamp(_ gain: Float) {
-        backend.setPreamp(gain)
-    }
-
-    public func getPreamp() -> Float {
-        backend.getPreamp()
-    }
-}
-
-// MARK: - PlaybackBackendDelegate
-
-extension PlaybackEngine: PlaybackBackendDelegate {
-    func backendDidStartPlaying(with entryId: AudioEntryId) {
-        delegate?.audioPlayerDidStartPlaying(with: entryId)
-    }
-
-    func backendStateChanged(with newState: AudioPlayerState, previous: AudioPlayerState) {
-        delegate?.audioPlayerStateChanged(with: newState, previous: previous)
-    }
-
-    func backendDidFinishPlaying(
-        entryId: AudioEntryId,
-        stopReason: AudioPlayerStopReason,
-        progress: Double,
-        duration: Double
-    ) {
-        delegate?.audioPlayerDidFinishPlaying(
-            entryId: entryId,
-            stopReason: stopReason,
-            progress: progress,
-            duration: duration
-        )
-    }
-
-    func backendUnexpectedError(error: AudioPlayerError) {
-        delegate?.audioPlayerUnexpectedError(error: error)
-    }
-
-    func backendDidFinishBuffering(with entryId: AudioEntryId) {
-        delegate?.audioPlayerDidFinishBuffering(with: entryId)
-    }
-
-    func backendDidSkipQueueEntry(entryId: AudioEntryId) {
-        delegate?.audioPlayerDidSkipQueueEntry(entryId: entryId)
-    }
-
-    /// Playback ownership is main-actor isolated end to end: both backend and app
-    /// delegate protocols require the same actor, so event order stays synchronous
-    /// and the compiler verifies every hop.
 }
