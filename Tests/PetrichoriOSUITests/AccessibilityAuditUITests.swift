@@ -42,11 +42,12 @@ final class AccessibilityAuditUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["--uitest-seed-fixtures", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "приложение не перешло в foreground")
 
-        let favorites = app.buttons["home.favorites"]
+        let favorites = app.buttons["home.favorites"].firstMatch
         XCTAssertTrue(favorites.waitForExistence(timeout: 60), "избранное не появилось (Documents пуст?)")
 
-        let noMusic = app.staticTexts["No Music"]
+        let noMusic = app.staticTexts["No Music"].firstMatch
         if noMusic.exists {
             XCTAssertTrue(
                 noMusic.waitForNonExistence(timeout: 60),
@@ -57,10 +58,10 @@ final class AccessibilityAuditUITests: XCTestCase {
     }
 
     private func openAllMusic(in app: XCUIApplication) {
-        let searchTab = app.tabBars.buttons["Search"]
+        let searchTab = app.tabBars.buttons["Search"].firstMatch
         XCTAssertTrue(searchTab.waitForExistence(timeout: 10))
         searchTab.tap()
-        let songsRow = app.buttons["library.allMusic"]
+        let songsRow = app.buttons["library.allMusic"].firstMatch
         XCTAssertTrue(songsRow.waitForExistence(timeout: 10), "каталог песен не появился в поиске")
         songsRow.tap()
     }
@@ -72,7 +73,7 @@ final class AccessibilityAuditUITests: XCTestCase {
 
         let tabBar = app.tabBars.firstMatch
         XCTAssertTrue(tabBar.waitForExistence(timeout: 5), "таббар не найден")
-        let miniPlayer = app.buttons["MiniPlayer"]
+        let miniPlayer = app.buttons["MiniPlayer"].firstMatch
         let bottomChromeMinY = miniPlayer.exists
             ? min(tabBar.frame.minY, miniPlayer.frame.minY)
             : tabBar.frame.minY
@@ -99,7 +100,7 @@ final class AccessibilityAuditUITests: XCTestCase {
         openAllMusic(in: app)
 
         let alphaRow = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] 'Alpha One'")
+            NSPredicate(format: "label CONTAINS[c] 'Alpha One' AND identifier != 'MiniPlayer'")
         ).firstMatch
         XCTAssertTrue(alphaRow.waitForExistence(timeout: 30), "список треков не загрузился")
 
@@ -124,7 +125,7 @@ final class AccessibilityAuditUITests: XCTestCase {
         let bottommostTrack = ["Gamma", "Beta Two", "Alpha One"]
             .map { name in
                 app.buttons.matching(
-                    NSPredicate(format: "label CONTAINS[c] %@", name)
+                    NSPredicate(format: "label CONTAINS[c] %@ AND identifier != 'MiniPlayer'", name)
                 ).firstMatch
             }
             .filter(\.exists)
@@ -153,7 +154,7 @@ final class AccessibilityAuditUITests: XCTestCase {
         openAllMusic(in: app)
 
         let alphaRow = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] 'Alpha One'")
+            NSPredicate(format: "label CONTAINS[c] 'Alpha One' AND identifier != 'MiniPlayer'")
         ).firstMatch
         XCTAssertTrue(alphaRow.waitForExistence(timeout: 30), "список треков не загрузился")
         alphaRow.tap()
@@ -171,13 +172,13 @@ final class AccessibilityAuditUITests: XCTestCase {
         // transport/chip glyphs are @ScaledMetric with a deliberate cap (a
         // 30x30 chip circle, a 44pt transport button - fixed hit targets,
         // not text), which the audit calls "partially unsupported" because
-        // growth plateaus past the cap. The issue handler forgives every
-        // dynamicType issue except one on those two elements.
-        try app.auditRetryingTimeouts(for: .all.subtracting([.contrast, .dynamicType]))
-        try app.auditRetryingTimeouts(for: .dynamicType) { issue in
+        // growth plateaus past the cap. One audit pass covers every non-contrast
+        // category and forgives dynamicType issues outside title/artist.
+        try app.auditRetryingTimeouts(for: .all.subtracting(.contrast)) { issue in
+            guard issue.auditType == .dynamicType else { return false }
             let identifier = issue.element?.identifier
             let isTitleOrArtist = identifier == "NowPlayingTitle" || identifier == "NowPlayingArtist"
-            // `true` swallows the issue: only title/artist issues are fatal.
+            // `true` swallows the issue: only title/artist dynamicType issues are fatal.
             return !isTitleOrArtist
         }
 

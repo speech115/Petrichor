@@ -5,9 +5,9 @@
 # environment. A macOS-runner job must succeed when its platform is affected
 # and must skip when not: a skip with the platform affected means a broken
 # filter, a run with it unaffected means the flags and the job conditions
-# disagree. Release Build Check is skipped on manual dispatches. Benchmark (iOS)
-# never gates: it must skip when `perf` is false (every PR), and when it runs
-# a failure is a warning.
+# disagree. Release Build Check runs on pushes to main/tags and is skipped on
+# PRs and manual dispatches. Benchmark (iOS) never gates: it must skip when
+# `perf` is false (every PR), and when it runs a failure is a warning.
 set -u
 
 fail() {
@@ -26,7 +26,7 @@ expect() {
 
 echo "changes=$CHANGES_RESULT macos=$MACOS ios=$IOS perf=$PERF"
 echo "lint=$LINT_RESULT actionlint=$ACTIONLINT_RESULT invariants=$INVARIANTS_RESULT"
-echo "build-analyze=$BUILD_RESULT release-build=$RELEASE_RESULT ios-test=$IOS_RESULT perf=$PERF_RESULT"
+echo "build-analyze=$BUILD_RESULT release-build=$RELEASE_RESULT ios-build=$IOS_BUILD_RESULT ios-unit=$IOS_UNIT_RESULT ios-ui=$IOS_UI_RESULT perf=$PERF_RESULT"
 
 [ "$CHANGES_RESULT" = "success" ] || fail "Detect changes: $CHANGES_RESULT"
 [ "$LINT_RESULT" = "success" ] || fail "SwiftLint: $LINT_RESULT"
@@ -38,12 +38,14 @@ case "$MACOS:$IOS" in
 esac
 
 expect "Build & Analyze" "$BUILD_RESULT" "$MACOS"
-if [ "$EVENT" = "workflow_dispatch" ]; then
-  expect "Release Build Check" "$RELEASE_RESULT" false
-else
+if [ "$EVENT" = "push" ]; then
   expect "Release Build Check" "$RELEASE_RESULT" "$MACOS"
+else
+  expect "Release Build Check" "$RELEASE_RESULT" false
 fi
-expect "iOS Build & Test" "$IOS_RESULT" "$IOS"
+expect "iOS Build & Warnings" "$IOS_BUILD_RESULT" "$IOS"
+expect "iOS Unit Tests" "$IOS_UNIT_RESULT" "$IOS"
+expect "iOS UI Tests" "$IOS_UI_RESULT" "$IOS"
 if [ "$PERF" = "true" ]; then
   [ "$PERF_RESULT" = "success" ] || echo "::warning::Benchmark (iOS): $PERF_RESULT (a signal, not a gate; see its job summary)"
 else

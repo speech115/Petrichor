@@ -87,6 +87,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				"build-installer.sh",
+				"deploy-mac.sh",
 			);
 			target = 550F4A0D2DB45B1A005F794E /* Petrichor */;
 		};

@@ -16,7 +16,10 @@
 
 import XCTest
 
+@MainActor
 final class NowPlayingScrubberUITests: XCTestCase {
+    private static var sharedApp: XCUIApplication?
+
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
@@ -55,11 +58,7 @@ final class NowPlayingScrubberUITests: XCTestCase {
     /// If this one leaves the player open, the scrub tests above prove
     /// nothing — a synthesized drag would not reach the dismiss pan at all.
     func testDragFromTheCoverDismissesThePlayer() throws {
-        let app = XCUIApplication()
-        app.launchArguments += ["--uitest-seed-fixtures", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launch()
-
-        let closeButton = openNowPlaying(in: app)
+        let (app, closeButton) = ensureNowPlayingOpen(settle: true)
         let window = app.windows.firstMatch
         let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 60, dy: 260)))
@@ -82,11 +81,7 @@ final class NowPlayingScrubberUITests: XCTestCase {
         named name: String,
         settle: Bool = true
     ) throws {
-        let app = XCUIApplication()
-        app.launchArguments += ["--uitest-seed-fixtures", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launch()
-
-        let closeButton = openNowPlaying(in: app, settle: settle)
+        let (app, closeButton) = ensureNowPlayingOpen(settle: settle)
 
         let scrubber = app.descendants(matching: .any)["Playback position"].firstMatch
         XCTAssertTrue(scrubber.waitForExistence(timeout: 5), "скраббер не найден в Now Playing")
@@ -114,6 +109,38 @@ final class NowPlayingScrubberUITests: XCTestCase {
         XCTAssertTrue(closeButton.isHittable, "Now Playing не остался открытым после перемотки")
     }
 
+    /// Reuses one running seeded app across the six scrubber cases so only the
+    /// first test pays cold launch and fixture seeding. Any test still works
+    /// standalone or after the control test dismissed Now Playing.
+    private func ensureNowPlayingOpen(settle: Bool) -> (XCUIApplication, XCUIElement) {
+        if let app = Self.sharedApp, app.state == .runningForeground {
+            let closeButton = app.buttons["Close"].firstMatch
+            if closeButton.exists && closeButton.isHittable {
+                if settle {
+                    return (app, closeButton)
+                }
+                closeButton.tap()
+                XCTAssertTrue(closeButton.waitForNonExistence(timeout: 5), "Now Playing не закрылся перед повторным открытием")
+            }
+
+            let miniPlayer = app.buttons["MiniPlayer"]
+            if miniPlayer.waitForExistence(timeout: 5) {
+                miniPlayer.tap()
+                XCTAssertTrue(closeButton.waitForExistence(timeout: 10), "Now Playing не открылся из мини-плеера")
+                if settle { sleep(1) }
+                return (app, closeButton)
+            }
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments += ["--uitest-seed-fixtures", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        Self.sharedApp = app
+
+        let closeButton = openNowPlaying(in: app, settle: settle)
+        return (app, closeButton)
+    }
+
     /// Starts "Alpha One" from Songs and opens the full player from the mini
     /// player. Returns the player's Close control.
     private func openNowPlaying(in app: XCUIApplication, settle: Bool = true) -> XCUIElement {
@@ -124,7 +151,7 @@ final class NowPlayingScrubberUITests: XCTestCase {
         songsRow.tap()
 
         let alphaRow = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] 'Alpha One'")
+            NSPredicate(format: "label CONTAINS[c] 'Alpha One' AND identifier != 'MiniPlayer'")
         ).firstMatch
         XCTAssertTrue(alphaRow.waitForExistence(timeout: 30), "строка Alpha One не появилась в списке треков")
         alphaRow.tap()
