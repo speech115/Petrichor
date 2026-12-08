@@ -1,6 +1,4 @@
 import SwiftUI
-#if os(macOS)
-#endif
 
 struct LibraryTabView: View {
     @EnvironmentObject var libraryManager: LibraryManager
@@ -13,23 +11,11 @@ struct LibraryTabView: View {
     @AppStorage("discoverTrackCount")
     private var discoverTrackCount: Int = 50
 
-    @State private var isFoldersListExpanded: Bool = false
-
     @State private var initialDiscoverTrackCount: Int = 0
-    @State private var showRefreshInfo = false
-    @State private var showOptimizeInfo = false
-    @State private var showResetInfo = false
-    @State private var selectedFolderIDs: Set<Int64> = []
-    @State private var isSelectMode: Bool = false
-    @State private var foldersToRemove: [Folder] = []
     @State private var stableScanningState = false
     @State private var scanningStateTimer: Timer?
-    @State private var alsoResetPreferences = false
     @State private var isCommandKeyPressed = false
-    @State private var modifierMonitor: Any?
-    #if !os(macOS)
-    @State private var showResetConfirmationSheet = false
-    #endif
+    @State private var modifierMonitor: AnyObject?
 
     private var isLibraryUpdateInProgress: Bool {
         libraryManager.isScanning || stableScanningState
@@ -63,10 +49,46 @@ struct LibraryTabView: View {
             }
 
             Section("Watched Folders") {
-                refreshRow
-                optimizeRow
-                foldersSection
-                resetRow
+                InfoRow(
+                    title: String(localized: "Refresh added library folders for updates"),
+                    info: String(localized: "Hold the ⌘ key while clicking Refresh for a forced deep re-scan of all metadata.")
+                ) {
+                    Button(action: { libraryManager.refreshLibrary(hardRefresh: isCommandKeyPressed) }, label: {
+                        Label(
+                            isCommandKeyPressed ? String(localized: "Force Refresh") : String(localized: "Refresh"),
+                            systemImage: isCommandKeyPressed ? Icons.arrowClockwiseCircle : Icons.arrowClockwise
+                        )
+                    })
+                    .disabled(isLibraryUpdateInProgress)
+                }
+                InfoRow(
+                    title: String(localized: "Optimize library database"),
+                    // swiftlint:disable:next line_length
+                    info: String(localized: "Removes references to library data that no longer exists on disk and compacts the database to reclaim space.")
+                ) {
+                    Button(action: { libraryManager.optimizeDatabase() }, label: {
+                        Label("Optimize", systemImage: "sparkles")
+                    })
+                    .disabled(isLibraryUpdateInProgress)
+                }
+                WatchedFoldersList(
+                    isLibraryUpdateInProgress: isLibraryUpdateInProgress,
+                    isCommandKeyPressed: isCommandKeyPressed
+                )
+                InfoRow(
+                    title: String(localized: "Reset all library data"),
+                    info: String(localized: """
+                        Removes all folders, tracks, and playlists. \
+                        Use the checkbox in the confirmation dialog to optionally reset app preferences.
+                        """)
+                ) {
+                    Button(action: showResetConfirmation) {
+                        Label("Reset", systemImage: "trash.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .disabled(isLibraryUpdateInProgress)
+                }
             }
         }
         .formStyle(.grouped)
@@ -78,22 +100,19 @@ struct LibraryTabView: View {
             stableScanningState = libraryManager.isScanning
             initialDiscoverTrackCount = discoverTrackCount
 
-            #if os(macOS)
-            modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+            let monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
                 isCommandKeyPressed = event.modifierFlags.contains(.command)
                 return event
             }
-            #endif
+            modifierMonitor = monitor.map { $0 as AnyObject }
         }
         .onDisappear {
             scanningStateTimer?.invalidate()
 
-            #if os(macOS)
             if let monitor = modifierMonitor {
                 NSEvent.removeMonitor(monitor)
                 modifierMonitor = nil
             }
-            #endif
 
             if discoverTrackCount != initialDiscoverTrackCount {
                 Task { await libraryManager.refreshDiscoverTracks() }
@@ -101,226 +120,6 @@ struct LibraryTabView: View {
         }
         .onChange(of: libraryManager.isScanning) { _, newValue in
             updateStableScanningState(newValue)
-        }
-        .alert(
-            foldersToRemove.count == 1 ? String(localized: "Remove Folder") : String(localized: "Remove Folders"),
-            isPresented: .init(
-                get: { !foldersToRemove.isEmpty },
-                set: { if !$0 { foldersToRemove = [] } }
-            )
-        ) {
-            Button("Cancel", role: .cancel) { }
-            Button("Remove", role: .destructive) {
-                let folders = foldersToRemove
-                Task {
-                    await MainActor.run {
-                        let message = folders.count == 1
-                            ? String(localized: "Removing folder '\(folders[0].name)'...")
-                            : String(localized: "Removing \(folders.count) folders...")
-                        NotificationManager.shared.startActivity(message)
-                    }
-
-                    try? await Task.sleep(nanoseconds: TimeConstants.fiftyMilliseconds)
-
-                    for folder in folders {
-                        libraryManager.removeFolder(folder)
-                        try? await Task.sleep(nanoseconds: TimeConstants.fiftyMilliseconds)
-                    }
-
-                    await MainActor.run {
-                        let message = folders.count == 1
-                            ? String(localized: "Removed folder '\(folders[0].name)'")
-                            : String(localized: "Removed \(folders.count) folders")
-                        NotificationManager.shared.addMessage(.info, message)
-
-                        selectedFolderIDs.removeAll()
-                        isSelectMode = false
-                        foldersToRemove = []
-                    }
-                }
-            }
-        } message: {
-            let count = foldersToRemove.count
-            if count == 1 {
-                Text(
-                    """
-                    Are you sure you want to stop watching "\(foldersToRemove[0].name)"? \
-                    This will remove all tracks from this folder from your library.
-                    """
-                )
-            } else {
-                Text("Are you sure you want to remove \(count) folders? This will remove all tracks from these folders from your library.")
-            }
-        }
-        #if !os(macOS)
-        .confirmationDialog(
-            String(localized: "Reset Library Data"),
-            isPresented: $showResetConfirmationSheet,
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "Reset All Data"), role: .destructive) {
-                dismiss()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    self.resetLibraryData()
-                }
-            }
-        } message: {
-            Text("This will permanently remove all library data, including added folders, tracks, and playlists. This action cannot be undone.")
-        }
-        #endif
-    }
-
-    // MARK: - Watched Folders Section Rows
-
-    private var refreshRow: some View {
-        HStack {
-            Text(String(localized: "Refresh added library folders for updates"))
-            infoButton(
-                isPresented: $showRefreshInfo,
-                text: String(localized: "Hold the ⌘ key while clicking Refresh for a forced deep re-scan of all metadata.")
-            )
-
-            Spacer()
-
-            Button(action: { libraryManager.refreshLibrary(hardRefresh: isCommandKeyPressed) }, label: {
-                Label(
-                    isCommandKeyPressed ? String(localized: "Force Refresh") : String(localized: "Refresh"),
-                    systemImage: isCommandKeyPressed ? Icons.arrowClockwiseCircle : Icons.arrowClockwise
-                )
-            })
-            .disabled(isLibraryUpdateInProgress)
-        }
-    }
-
-    private var foldersSection: some View {
-        DisclosureGroup(isExpanded: $isFoldersListExpanded) {
-            VStack(spacing: 8) {
-                // Selection + Add Folder controls
-                HStack {
-                    Button(action: toggleSelectMode) {
-                        Text(isSelectMode ? String(localized: "Done") : String(localized: "Select"))
-                            .font(.system(size: 12))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    .disabled(libraryManager.folders.isEmpty || isLibraryUpdateInProgress)
-
-                    if isSelectMode {
-                        Text("\(selectedFolderIDs.count) selected")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .padding(.leading, 4)
-                    }
-
-                    Spacer()
-
-                    if isSelectMode && !selectedFolderIDs.isEmpty {
-                        Button(action: removeSelectedFolders) {
-                            Label("Remove Selected", systemImage: "trash")
-                                .font(.system(size: 12))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
-                        .tint(.red)
-                    }
-
-                    #if os(macOS)
-                    Button(action: { AddFolderPanel.present(then: libraryManager.addFolders) }, label: {
-                        Label("Add Folder", systemImage: "plus")
-                    })
-                    .buttonStyle(.bordered)
-                    .tint(.accentColor)
-                    .help("Add a folder to library")
-                    .disabled(isLibraryUpdateInProgress)
-                    #endif
-                }
-
-                // Folders list
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        if libraryManager.folders.isEmpty {
-                            Text("No folders added yet")
-                                .font(.system(size: 12))
-                                .foregroundColor(.secondary)
-                                .frame(maxWidth: .infinity, minHeight: 80)
-                        } else {
-                            ForEach(libraryManager.folders) { folder in
-                                compactFolderRow(for: folder, isCommandKeyPressed: isCommandKeyPressed)
-                                    .padding(.horizontal, 6)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .frame(height: 140)
-                .background(Color.secondary.opacity(0.08))
-                .cornerRadius(6)
-            }
-            .padding(.top, 6)
-        } label: {
-            Text("Folders (\(libraryManager.folders.count))")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: AnimationDuration.mediumDuration)) {
-                        isFoldersListExpanded.toggle()
-                    }
-                }
-        }
-    }
-
-    private var optimizeRow: some View {
-        HStack {
-            Text(String(localized: "Optimize library database"))
-            infoButton(
-                isPresented: $showOptimizeInfo,
-                // swiftlint:disable:next line_length
-                text: String(localized: "Removes references to library data that no longer exists on disk and compacts the database to reclaim space.")
-            )
-
-            Spacer()
-
-            Button(action: { libraryManager.optimizeDatabase() }, label: {
-                Label("Optimize", systemImage: "sparkles")
-            })
-            .disabled(isLibraryUpdateInProgress)
-        }
-    }
-
-    private var resetRow: some View {
-        HStack {
-            Text(String(localized: "Reset all library data"))
-            infoButton(
-                isPresented: $showResetInfo,
-                text: String(localized: """
-                                    Removes all folders, tracks, and playlists. \
-                                    Use the checkbox in the confirmation dialog to optionally reset app preferences.
-                                    """)
-            )
-
-            Spacer()
-
-            Button(action: { showResetConfirmation() }, label: {
-                Label("Reset", systemImage: "trash.fill")
-            })
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            .disabled(isLibraryUpdateInProgress)
-        }
-    }
-
-    private func infoButton(isPresented: Binding<Bool>, text: String) -> some View {
-        Button { isPresented.wrappedValue.toggle() } label: {
-            Image(systemName: "questionmark.circle")
-                .font(.system(size: 12))
-                .foregroundColor(.secondary)
-        }
-        .buttonStyle(.plain)
-        .popover(isPresented: isPresented, arrowEdge: .trailing) {
-            Text(text)
-                .font(.system(size: 12))
-                .padding(10)
-                .frame(width: 240)
         }
     }
 
@@ -360,26 +159,6 @@ struct LibraryTabView: View {
         }
     }
 
-    // MARK: - Folder Row
-    @ViewBuilder
-    private func compactFolderRow(for folder: Folder, isCommandKeyPressed: Bool) -> some View {
-        let isSelected = selectedFolderIDs.contains(folder.id ?? -1)
-        let trackCount = folder.trackCount
-
-        CompactFolderRowView(
-            folder: folder,
-            trackCount: trackCount,
-            isSelected: isSelected,
-            isSelectMode: isSelectMode,
-            isCommandKeyPressed: isCommandKeyPressed,
-            onToggleSelection: { toggleFolderSelection(folder) },
-            onRefresh: { libraryManager.refreshFolder(folder, hardRefresh: isCommandKeyPressed) },
-            onRemove: {
-                foldersToRemove = [folder]
-            }
-        )
-    }
-
     // MARK: - Helper Methods
 
     private func updateStableScanningState(_ isScanning: Bool) {
@@ -394,65 +173,26 @@ struct LibraryTabView: View {
         }
     }
 
-    private func toggleSelectMode() {
-        guard !libraryManager.folders.isEmpty else { return }
-
-        withAnimation(.easeInOut(duration: AnimationDuration.mediumDuration)) {
-            isSelectMode.toggle()
-            if !isSelectMode {
-                selectedFolderIDs.removeAll()
-            }
-        }
-    }
-
-    private func toggleFolderSelection(_ folder: Folder) {
-        guard let folderId = folder.id else { return }
-
-        withAnimation(.easeInOut(duration: AnimationDuration.quickDuration)) {
-            if selectedFolderIDs.contains(folderId) {
-                selectedFolderIDs.remove(folderId)
-            } else {
-                selectedFolderIDs.insert(folderId)
-            }
-        }
-    }
-
-    private func removeSelectedFolders() {
-        foldersToRemove = libraryManager.folders.filter { folder in
-            guard let id = folder.id else { return false }
-            return selectedFolderIDs.contains(id)
-        }
-    }
-
-    private func resetLibraryData() {
+    private func resetLibraryData(alsoResetPreferences: Bool) {
         if let coordinator = AppCoordinator.shared {
             coordinator.playbackManager.stop()
             coordinator.playlistManager.clearQueue()
         }
 
-        UserDefaults.standard.removeObject(forKey: "SavedMusicFolders")
-        UserDefaults.standard.removeObject(forKey: "SavedMusicTracks")
-        UserDefaults.standard.removeObject(forKey: "SecurityBookmarks")
-        UserDefaults.standard.removeObject(forKey: "LastScanDate")
+        for key in ["SavedMusicFolders", "SavedMusicTracks", "SecurityBookmarks", "LastScanDate", "SavedPlaybackState", "SavedPlaybackUIState"] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
 
-        UserDefaults.standard.removeObject(forKey: "SavedPlaybackState")
-        UserDefaults.standard.removeObject(forKey: "SavedPlaybackUIState")
-
-        if alsoResetPreferences {
-            if let bundleID = Bundle.main.bundleIdentifier {
-                UserDefaults.standard.removePersistentDomain(forName: bundleID)
-                UserDefaults.standard.synchronize()
-                Logger.info("All app preferences reset along with library data")
-            }
+        if alsoResetPreferences, let bundleID = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: bundleID)
+            UserDefaults.standard.synchronize()
+            Logger.info("All app preferences reset along with library data")
         }
 
         Task {
             do {
                 try await libraryManager.resetAllData()
-                await MainActor.run {
-                    AppCoordinator.shared?.playlistManager.loadPlaylists()
-                }
-
+                AppCoordinator.shared?.playlistManager.loadPlaylists()
                 Logger.info("All library data has been reset")
             } catch {
                 Logger.error("Failed to reset library data: \(error)")
@@ -461,7 +201,6 @@ struct LibraryTabView: View {
     }
 
     private func showRestartAlert() {
-        #if os(macOS)
         let alert = NSAlert()
         alert.messageText = String(localized: "Restart Required")
         alert.informativeText = String(localized: "App preferences have been reset. Please restart Petrichor for changes to take full effect.")
@@ -472,13 +211,9 @@ struct LibraryTabView: View {
         if alert.runModal() == .alertFirstButtonReturn {
             exit(0)
         }
-        #else
-        NotificationManager.shared.addMessage(.info, String(localized: "App preferences have been reset"))
-        #endif
     }
 
     private func showResetConfirmation() {
-        #if os(macOS)
         let alert = NSAlert()
         alert.messageText = String(localized: "Reset Library Data")
         alert.informativeText = String(localized: """
@@ -496,132 +231,51 @@ struct LibraryTabView: View {
         alert.showsSuppressionButton = true
         alert.suppressionButton?.title = String(localized: "Also reset app preferences")
 
-        let response = alert.runModal()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let alsoResetPreferences = alert.suppressionButton?.state == .on
 
-        if response == .alertFirstButtonReturn {
-            alsoResetPreferences = alert.suppressionButton?.state == .on
+        dismiss()
 
-            dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            resetLibraryData(alsoResetPreferences: alsoResetPreferences)
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                self.resetLibraryData()
-
-                if self.alsoResetPreferences {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                        self.showRestartAlert()
-                    }
+            if alsoResetPreferences {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    showRestartAlert()
                 }
-
-                self.alsoResetPreferences = false
             }
         }
-        #else
-        showResetConfirmationSheet = true
-        #endif
     }
 }
 
-private struct CompactFolderRowView: View {
-    let folder: Folder
-    let trackCount: Int
-    let isSelected: Bool
-    let isSelectMode: Bool
-    let isCommandKeyPressed: Bool
-    let onToggleSelection: () -> Void
-    let onRefresh: () -> Void
-    let onRemove: () -> Void
+/// A Watched Folders row: its title, a ? button whose popover explains it,
+/// and its action on the trailing edge.
+private struct InfoRow<Action: View>: View {
+    let title: String
+    let info: String
+    @ViewBuilder let action: () -> Action
 
-    @State private var isHovered = false
-
-    private var hoverBackground: Color {
-        #if os(macOS)
-        isHovered ? Color(nsColor: .selectedContentBackgroundColor).opacity(0.15) : Color.clear
-        #else
-        isHovered ? Color.accentColor.opacity(0.15) : Color.clear
-        #endif
-    }
+    @State private var isShowingInfo = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            // Selection checkbox (only in select mode)
-            if isSelectMode {
-                Image(systemName: isSelected ? Icons.checkmarkSquareFill : Icons.square)
-                    .font(.system(size: 16))
-                    .foregroundColor(isSelected ? .accentColor : .secondary)
-                    .onTapGesture {
-                        onToggleSelection()
-                    }
-            }
-
-            // Folder icon
-            Image(systemName: Icons.folderFill)
-                .font(.system(size: 16))
-                .foregroundColor(.secondary)
-
-            // Folder info
-            HStack(spacing: 6) {
-                Text(folder.name)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                    .help(folder.name)
-
-                Text("(\(folder.url.path))")
+        HStack {
+            Text(title)
+            Button { isShowingInfo.toggle() } label: {
+                Image(systemName: "questionmark.circle")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(folder.url.path)
-
-                Spacer(minLength: 8)
-
-                Text("\(trackCount) tracks")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $isShowingInfo, arrowEdge: .trailing) {
+                Text(info)
+                    .font(.system(size: 12))
+                    .padding(10)
+                    .frame(width: 240)
             }
 
-            // Individual actions (when not in select mode)
-            if !isSelectMode {
-                HStack(spacing: 4) {
-                    Button(action: onRefresh) {
-                        Image(systemName: isCommandKeyPressed ? Icons.arrowClockwiseCircle : Icons.arrowClockwise)
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(isCommandKeyPressed
-                        ? String(localized: "⌘ + Click for deep refresh (re-scans all metadata)")
-                        : String(localized: "Refresh this folder. Hold ⌘ for deep refresh"))
+            Spacer()
 
-                    Button(action: onRemove) {
-                        Image(systemName: Icons.minusCircleFill)
-                            .font(.system(size: 14))
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Remove this folder")
-                }
-                .padding(.trailing, 4)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(
-                    isSelected && isSelectMode ? Color.accentColor.opacity(0.1) : hoverBackground
-                )
-                .animation(.easeInOut(duration: 0.15), value: isHovered)
-        )
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            isHovered = hovering
-        }
-        .onTapGesture {
-            if isSelectMode {
-                onToggleSelection()
-            }
+            action()
         }
     }
 }
