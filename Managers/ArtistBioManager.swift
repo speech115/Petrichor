@@ -473,22 +473,19 @@ actor ArtistBioManager {
 
             let (data, response) = try await fetch(request)
             guard let httpResponse = response as? HTTPURLResponse,
-                  httpResponse.statusCode == 200,
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let artists = json["artists"] as? [[String: Any]] else {
+                  httpResponse.statusCode == 200 else {
                 return []
             }
 
+            let artists = MusicBrainzResponse.artists(fromSearch: data)
             var images: [ImageResult] = []
             for artist in artists.prefix(limit) {
-                guard let mbid = artist["id"] as? String else { continue }
-
                 // For auto-fetch, only accept the same name
-                if limit == 1, let resultName = artist["name"] as? String,
+                if limit == 1, let resultName = artist.name,
                    !isNameMatch(query: name, result: resultName) { continue }
 
                 // Look up the artist's relationships to find Wikidata link
-                if let imageResult = await resolveImageViaMusicBrainz(mbid: mbid, artistName: artist["name"] as? String, limit: limit) {
+                if let imageResult = await resolveImageViaMusicBrainz(mbid: artist.id, artistName: artist.name, limit: limit) {
                     images.append(imageResult)
                 }
             }
@@ -514,18 +511,12 @@ actor ArtistBioManager {
 
             let (data, response) = try await fetch(request)
             guard let httpResponse = response as? HTTPURLResponse,
-                  httpResponse.statusCode == 200,
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let relations = json["relations"] as? [[String: Any]] else {
+                  httpResponse.statusCode == 200 else {
                 return nil
             }
 
             // Find Wikidata relationship
-            for relation in relations {
-                guard let type = relation["type"] as? String, type == "wikidata",
-                      let urlInfo = relation["url"] as? [String: Any],
-                      let resource = urlInfo["resource"] as? String else { continue }
-
+            for resource in MusicBrainzResponse.wikidataURLs(fromLookup: data) {
                 if let imageResult = await resolveWikidataImage(wikidataUrl: resource, artistName: artistName, limit: limit) {
                     return imageResult
                 }
@@ -562,13 +553,7 @@ actor ArtistBioManager {
             let (data, response) = try await fetch(request)
             guard let httpResponse = response as? HTTPURLResponse,
                   httpResponse.statusCode == 200,
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let claims = json["claims"] as? [String: Any],
-                  let p18Claims = claims["P18"] as? [[String: Any]],
-                  let firstClaim = p18Claims.first,
-                  let mainsnak = firstClaim["mainsnak"] as? [String: Any],
-                  let datavalue = mainsnak["datavalue"] as? [String: Any],
-                  let filename = datavalue["value"] as? String else {
+                  let filename = WikidataResponse.imageFilename(fromClaims: data) else {
                 return nil
             }
 
@@ -624,21 +609,20 @@ actor ArtistBioManager {
 
             let (data, response) = try await fetch(request)
             guard let httpResponse = response as? HTTPURLResponse,
-                  httpResponse.statusCode == 200,
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let results = json["results"] as? [[String: Any]] else {
+                  httpResponse.statusCode == 200 else {
                 return []
             }
 
+            let results = TMDBResponse.people(fromSearch: data)
             var images: [ImageResult] = []
             // Auto-fetch looks past the first hit: TMDB also matches aliases, so the
             // artist can sit under a real name (Хаски -> Dmitry Kuznetsov) further down.
             for result in results.prefix(limit == 1 ? 3 : limit) {
-                guard let profilePath = result["profile_path"] as? String else { continue }
+                guard let profilePath = result.profilePath else { continue }
 
                 // For auto-fetch, only accept the same name or an alias
-                if limit == 1, !isNameMatch(query: name, result: result["name"] as? String ?? "") {
-                    guard let personId = result["id"] as? Int,
+                if limit == 1, !isNameMatch(query: name, result: result.name ?? "") {
+                    guard let personId = result.id,
                           await tmdbAliases(personId: personId, token: token).contains(where: { isNameMatch(query: name, result: $0) })
                     else { continue }
                 }
@@ -646,7 +630,7 @@ actor ArtistBioManager {
                 let imageUrlString = TMDB.imageBaseURL + profilePath
 
                 if let imageData = await downloadImageData(from: imageUrlString) {
-                    let label = limit == 1 ? "tmdb" : (result["name"] as? String).map { "tmdb – \($0)" } ?? "tmdb"
+                    let label = limit == 1 ? "tmdb" : result.name.map { "tmdb – \($0)" } ?? "tmdb"
                     images.append(ImageResult(imageData: imageData, imageUrl: imageUrlString, source: label))
                     if limit == 1 { break }
                 }
@@ -670,8 +654,7 @@ actor ArtistBioManager {
 
         do {
             let (data, _) = try await fetch(request)
-            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            return json?["also_known_as"] as? [String] ?? []
+            return TMDBResponse.aliases(fromPerson: data)
         } catch {
             if error is URLError { networkErrors += 1 }
             return []
@@ -705,19 +688,7 @@ actor ArtistBioManager {
                 return nil
             }
 
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let artist = json["artist"] as? [String: Any],
-                  let bio = artist["bio"] as? [String: Any],
-                  let content = bio["summary"] as? String else {
-                return nil
-            }
-
-            // Last.fm appends a "Read more" link in HTML
-            let cleaned = content
-                .replacingOccurrences(of: "<a href=\".*?\">.*?</a>", with: "", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-
-            return cleaned.isEmpty ? nil : cleaned
+            return LastFMResponse.bio(fromArtistInfo: data)
         } catch {
             if isCancellation(error) { return nil }
             if error is URLError { networkErrors += 1 }

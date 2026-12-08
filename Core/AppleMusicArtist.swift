@@ -109,12 +109,53 @@ enum AppleMusicArtist {
 
     // MARK: - Search results
 
+    private struct SearchResponse: Decodable {
+        let results: [LossyElement<ResultEntry>]?
+    }
+
+    private struct ResultEntry: Decodable {
+        let wrapperType: String
+        let artistId: Int?
+        let artistName: String?
+        let collectionName: String?
+    }
+
+    private struct HeaderItem: Decodable {
+        let artwork: HeaderArtwork?
+        let bio: String?
+    }
+
+    private struct HeaderArtwork: Decodable {
+        let dictionary: HeaderArtworkDictionary?
+    }
+
+    private struct HeaderArtworkDictionary: Decodable {
+        let url: String?
+    }
+
+    private struct ServerDataSection: Decodable {
+        let itemKind: String?
+        let items: [LossyElement<HeaderItem>]?
+    }
+
+    private struct ServerDataPageBody: Decodable {
+        let sections: [LossyElement<ServerDataSection>]?
+    }
+
+    private struct ServerDataPageWrapper: Decodable {
+        let data: ServerDataPageBody?
+    }
+
+    private struct ServerDataPayload: Decodable {
+        let data: [LossyElement<ServerDataPageWrapper>]?
+    }
+
     /// Artists from an iTunes Search `entity=musicArtist` response.
     static func candidates(fromSearch data: Data) -> [Candidate] {
         results(in: data).compactMap { result in
-            guard result["wrapperType"] as? String == "artist",
-                  let id = result["artistId"] as? Int,
-                  let name = result["artistName"] as? String else { return nil }
+            guard result.wrapperType == "artist",
+                  let id = result.artistId,
+                  let name = result.artistName else { return nil }
             return Candidate(id: id, name: name)
         }
     }
@@ -122,14 +163,14 @@ enum AppleMusicArtist {
     /// Album titles from an iTunes `lookup?entity=album` response.
     static func albumTitles(fromLookup data: Data) -> [String] {
         results(in: data).compactMap { result in
-            guard result["wrapperType"] as? String == "collection" else { return nil }
-            return result["collectionName"] as? String
+            guard result.wrapperType == "collection" else { return nil }
+            return result.collectionName
         }
     }
 
-    private static func results(in data: Data) -> [[String: Any]] {
-        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        return json?["results"] as? [[String: Any]] ?? []
+    private static func results(in data: Data) -> [ResultEntry] {
+        let decoded = try? JSONDecoder().decode(SearchResponse.self, from: data)
+        return (decoded?.results ?? []).compactMap(\.value)
     }
 
     // MARK: - Artist page
@@ -138,9 +179,8 @@ enum AppleMusicArtist {
     /// header (a 404 page, a changed layout).
     static func parsePage(html: String) -> Page? {
         guard let header = artistHeader(in: html) else { return nil }
-        let template = (header["artwork"] as? [String: Any])
-            .flatMap { $0["dictionary"] as? [String: Any] }?["url"] as? String
-        let bio = (header["bio"] as? String).map(plainText).flatMap { $0.isEmpty ? nil : $0 }
+        let template = header.artwork?.dictionary?.url
+        let bio = header.bio.map(plainText).flatMap { $0.isEmpty ? nil : $0 }
         return Page(imageURL: template.flatMap { imageURL(template: $0, side: imageSide) }, bio: bio)
     }
 
@@ -171,15 +211,18 @@ enum AppleMusicArtist {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func artistHeader(in html: String) -> [String: Any]? {
+    private static func artistHeader(in html: String) -> HeaderItem? {
         guard let open = html.range(of: #"id="serialized-server-data">"#),
               let close = html.range(of: "</script>", range: open.upperBound..<html.endIndex),
-              let json = try? JSONSerialization.jsonObject(with: Data(html[open.upperBound..<close.lowerBound].utf8)),
-              let pages = (json as? [String: Any])?["data"] as? [[String: Any]] else { return nil }
-        for page in pages {
-            let sections = (page["data"] as? [String: Any])?["sections"] as? [[String: Any]] ?? []
-            for section in sections where section["itemKind"] as? String == "artistDetailHeader" {
-                return (section["items"] as? [[String: Any]])?.first
+              let payload = try? JSONDecoder().decode(
+                ServerDataPayload.self,
+                from: Data(html[open.upperBound..<close.lowerBound].utf8)
+              ) else { return nil }
+        for page in payload.data ?? [] {
+            for sectionWrapper in page.value?.data?.sections ?? [] {
+                guard let section = sectionWrapper.value,
+                      section.itemKind == "artistDetailHeader" else { continue }
+                return section.items?.first?.value
             }
         }
         return nil

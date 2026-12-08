@@ -147,15 +147,23 @@ final class LyricsManager: Sendable {
         return try parseLRCLIBResponse(data, statusCode: response.statusCode)
     }
 
+    private struct LRCLIBResponse: Decodable {
+        let syncedLyrics: String?
+        let plainLyrics: String?
+    }
+
     /// A missing match is different from a failed request: callers can offer retry.
     func parseLRCLIBResponse(_ data: Data, statusCode: Int) throws -> String? {
         if statusCode == 404 { return nil }
         guard statusCode == 200 else { throw URLError(.badServerResponse) }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        let decoded: LRCLIBResponse
+        do {
+            decoded = try JSONDecoder().decode(LRCLIBResponse.self, from: data)
+        } catch {
             throw URLError(.cannotParseResponse)
         }
-        if let synced = json["syncedLyrics"] as? String, !synced.isEmpty { return synced }
-        if let plain = json["plainLyrics"] as? String, !plain.isEmpty { return plain }
+        if let synced = decoded.syncedLyrics, !synced.isEmpty { return synced }
+        if let plain = decoded.plainLyrics, !plain.isEmpty { return plain }
         return nil
     }
 

@@ -207,9 +207,13 @@ final class ProblemReportManager: Sendable {
             )
         }
         // Response is { ok, reportId, duplicate }; treat ok:false as a failure.
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let ok = json["ok"] as? Bool, !ok {
-            let detail = (json["error"] as? String) ?? "unknown error"
+        struct SubmitResponse: Decodable {
+            let ok: Bool?
+            let error: String?
+        }
+        if let decoded = try? JSONDecoder().decode(SubmitResponse.self, from: data),
+           decoded.ok == false {
+            let detail = decoded.error ?? "unknown error"
             throw ProblemReportError.transportFailed(
                 String(localized: "The server rejected the report (\(detail)).")
             )

@@ -69,43 +69,82 @@ enum DeezerArtist {
         return chosen
     }
 
+    private struct QuotaErrorBody: Decodable {
+        let code: Int?
+        let type: String?
+    }
+
+    private struct QuotaResponse: Decodable {
+        let error: QuotaErrorBody?
+    }
+
+    private struct RawCandidate: Decodable {
+        let id: Int
+        let name: String
+        let pictureXL: String?
+        let pictureBig: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name
+            case pictureXL = "picture_xl"
+            case pictureBig = "picture_big"
+        }
+    }
+
+    private struct SearchResponse: Decodable {
+        let data: [LossyElement<RawCandidate>]?
+    }
+
+    private struct RawAlbum: Decodable {
+        let title: String
+        let coverXL: String?
+        let coverBig: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case title
+            case coverXL = "cover_xl"
+            case coverBig = "cover_big"
+        }
+    }
+
+    private struct AlbumsResponse: Decodable {
+        let data: [LossyElement<RawAlbum>]?
+    }
+
     /// Deezer signals rate-limit / quota exhaustion with HTTP 200 and an
     /// `{"error": {"code": 4, ...}}` body; treat it as a transient failure
     /// rather than an empty search result.
     static func isQuotaError(_ data: Data) -> Bool {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let error = json["error"] as? [String: Any] else {
+        guard let payload = try? JSONDecoder().decode(QuotaResponse.self, from: data),
+              let error = payload.error else {
             return false
         }
-        return (error["code"] as? Int) == 4 || (error["type"] as? String) == "Exception"
+        return error.code == 4 || error.type == "Exception"
     }
 
     // MARK: - Parsing responses
 
     static func candidates(fromSearch data: Data) -> [Candidate] {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let items = json["data"] as? [[String: Any]] else {
+        guard let payload = try? JSONDecoder().decode(SearchResponse.self, from: data) else {
             return []
         }
-        return items.compactMap { item in
-            guard let id = item["id"] as? Int,
-                  let name = item["name"] as? String else { return nil }
-            let rawURL = (item["picture_xl"] as? String) ?? (item["picture_big"] as? String)
+        return (payload.data ?? []).compactMap { entry in
+            guard let item = entry.value else { return nil }
+            let rawURL = item.pictureXL ?? item.pictureBig
             let url = rawURL.flatMap(URL.init(string:)).flatMap { imageHash(from: $0) != nil ? $0 : nil }
-            return Candidate(id: id, name: name, pictureURL: url)
+            return Candidate(id: item.id, name: item.name, pictureURL: url)
         }
     }
 
     static func albums(fromResponse data: Data) -> [Album] {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let items = json["data"] as? [[String: Any]] else {
+        guard let payload = try? JSONDecoder().decode(AlbumsResponse.self, from: data) else {
             return []
         }
-        return items.compactMap { item in
-            guard let title = item["title"] as? String else { return nil }
-            let rawCover = (item["cover_xl"] as? String) ?? (item["cover_big"] as? String)
+        return (payload.data ?? []).compactMap { entry in
+            guard let item = entry.value else { return nil }
+            let rawCover = item.coverXL ?? item.coverBig
             let coverHash = rawCover.flatMap(URL.init(string:)).flatMap(imageHash(from:))
-            return Album(title: title, coverHash: coverHash)
+            return Album(title: item.title, coverHash: coverHash)
         }
     }
 
