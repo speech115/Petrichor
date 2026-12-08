@@ -9,6 +9,7 @@
 //
 
 import AVFoundation
+import PetrichorCore
 
 @MainActor
 final class AudioSessionController {

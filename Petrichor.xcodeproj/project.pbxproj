@@ -14,6 +14,10 @@
 		55A000000000000000000040 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 55B0DEC02DE3A58400A41ED9 /* GRDB */; };
 		55A000000000000000000051 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 55B0DEC02DE3A58400A41ED9 /* GRDB */; };
 		55A000000000000000000205 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 55B0DEC02DE3A58400A41ED9 /* GRDB */; };
+		55A000000000000000000302 /* PetrichorCore in Frameworks */ = {isa = PBXBuildFile; productRef = 55A000000000000000000301 /* PetrichorCore */; };
+		55A000000000000000000303 /* PetrichorCore in Frameworks */ = {isa = PBXBuildFile; productRef = 55A000000000000000000301 /* PetrichorCore */; };
+		55A000000000000000000304 /* PetrichorCore in Frameworks */ = {isa = PBXBuildFile; productRef = 55A000000000000000000301 /* PetrichorCore */; };
+		55A000000000000000000305 /* PetrichorCore in Frameworks */ = {isa = PBXBuildFile; productRef = 55A000000000000000000301 /* PetrichorCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -88,6 +92,8 @@
 			membershipExceptions = (
 				"build-installer.sh",
 				"deploy-mac.sh",
+				"refactor-manifest.py",
+				"xc.sh",
 			);
 			target = 550F4A0D2DB45B1A005F794E /* Petrichor */;
 		};
@@ -202,9 +208,7 @@
 				CrashResumeTests.swift,
 				FolderScanTests.swift,
 				LibraryPathStoreTests.swift,
-				M3UImportTests.swift,
 				MalformedMP3Tests.swift,
-				PlayCountSyncTests.swift,
 				PlaybackErrorMappingTests.swift,
 				PlaybackRestorationTests.swift,
 				PlaybackStartTests.swift,
@@ -325,6 +329,7 @@
 			files = (
 				55B0DEC12DE3A58400A41ED9 /* GRDB in Frameworks */,
 				552CE3E52FE3263900A5C93D /* Crescendo in Frameworks */,
+				55A000000000000000000302 /* PetrichorCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -334,6 +339,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				55A000000000000000000040 /* GRDB in Frameworks */,
+				55A000000000000000000303 /* PetrichorCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -342,6 +348,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				55A000000000000000000051 /* GRDB in Frameworks */,
+				55A000000000000000000304 /* PetrichorCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -357,6 +364,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				55A000000000000000000205 /* GRDB in Frameworks */,
+				55A000000000000000000305 /* PetrichorCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -439,6 +447,7 @@
 			packageProductDependencies = (
 				55B0DEC02DE3A58400A41ED9 /* GRDB */,
 				552CE3E42FE3263900A5C93D /* Crescendo */,
+				55A000000000000000000301 /* PetrichorCore */,
 			);
 			productName = Petrichor;
 			productReference = 550F4A0E2DB45B1A005F794E /* Petrichor Dev.app */;
@@ -473,6 +482,7 @@
 			name = PetrichoriOS;
 			packageProductDependencies = (
 				55B0DEC02DE3A58400A41ED9 /* GRDB */,
+				55A000000000000000000301 /* PetrichorCore */,
 			);
 			productName = PetrichoriOS;
 			productReference = 55A000000000000000000021 /* Petrichor.app */;
@@ -498,6 +508,7 @@
 			name = PetrichoriOSTests;
 			packageProductDependencies = (
 				55B0DEC02DE3A58400A41ED9 /* GRDB */,
+				55A000000000000000000301 /* PetrichorCore */,
 			);
 			productName = PetrichoriOSTests;
 			productReference = 55A000000000000000000041 /* PetrichoriOSTests.xctest */;
@@ -543,6 +554,7 @@
 			name = PetrichorTests;
 			packageProductDependencies = (
 				55B0DEC02DE3A58400A41ED9 /* GRDB */,
+				55A000000000000000000301 /* PetrichorCore */,
 			);
 			productName = PetrichorTests;
 			productReference = 55A000000000000000000201 /* PetrichorTests.xctest */;
@@ -594,6 +606,7 @@
 			packageReferences = (
 				55B0DEBF2DE3A58400A41ED9 /* XCRemoteSwiftPackageReference "GRDB" */,
 				552CE3E32FE3263900A5C93D /* XCRemoteSwiftPackageReference "CrescendoKit" */,
+				55A000000000000000000300 /* XCLocalSwiftPackageReference "Packages/PetrichorCore" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 550F4A052DB45B1A005F794E;
@@ -1496,6 +1509,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		55A000000000000000000300 /* XCLocalSwiftPackageReference "Packages/PetrichorCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/PetrichorCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		552CE3E32FE3263900A5C93D /* XCRemoteSwiftPackageReference "CrescendoKit" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -1516,6 +1536,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		55A000000000000000000301 /* PetrichorCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 55A000000000000000000300 /* XCLocalSwiftPackageReference "Packages/PetrichorCore" */;
+			productName = PetrichorCore;
+		};
 		552CE3E42FE3263900A5C93D /* Crescendo */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 552CE3E32FE3263900A5C93D /* XCRemoteSwiftPackageReference "CrescendoKit" */;

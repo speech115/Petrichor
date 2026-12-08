@@ -8,13 +8,13 @@
 
 import Foundation
 
-enum LyricsTimeline {
+public enum LyricsTimeline {
     /// Index of the line active at `time`, or -1 when no line covers it.
     ///
     /// A line with an `endTime` covers `startTime <= time < endTime`; a line
     /// with `nil` endTime (the last line) covers `startTime <= time` for the
     /// rest of the track.
-    static func activeLineIndex(in lines: [LyricLine], at time: TimeInterval) -> Int {
+    public static func activeLineIndex(in lines: [LyricLine], at time: TimeInterval) -> Int {
         lines.firstIndex { line in
             if let end = line.endTime {
                 return time >= line.startTime && time < end
@@ -27,7 +27,7 @@ enum LyricsTimeline {
     /// How far through line `index` the playhead is at `time`, 0...1 — what
     /// the active line's fill follows. A last line without an `endTime` is
     /// given `lastLineDuration`, since the track's end is no sung boundary.
-    static func lineProgress(
+    public static func lineProgress(
         in lines: [LyricLine],
         index: Int,
         at time: TimeInterval,

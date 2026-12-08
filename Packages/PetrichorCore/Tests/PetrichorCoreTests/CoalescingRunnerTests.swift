@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import Petrichor
+import PetrichorCore
 
 // Property and example tests for the single-flight gates behind the scan,
 // reconciliation and Spotlight sync (docs/state-machines.md, I-5.1, I-5.2,

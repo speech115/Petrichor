@@ -18,7 +18,7 @@
 
 import Foundation
 
-enum M3UFilenameNormalizer {
+public enum M3UFilenameNormalizer {
     /// The filename with transfer-rename noise removed:
     /// 1. whitespace runs collapse to one space and the ends are trimmed;
     /// 2. a leading `NNNN - ` numeric prefix is stripped;
@@ -29,7 +29,7 @@ enum M3UFilenameNormalizer {
     /// Whitespace collapses first so the later steps see single spaces: done
     /// last, `Foo;  Bar` kept a space after its comma that `Foo, Bar` lost,
     /// and the two never met on one key.
-    static func normalize(_ filename: String) -> String {
+    public static func normalize(_ filename: String) -> String {
         var name = filename.components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")

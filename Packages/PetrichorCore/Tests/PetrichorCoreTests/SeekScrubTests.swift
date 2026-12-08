@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import Petrichor
+import PetrichorCore
 
 /// Seam test for the shared seek math (design spec: seek-математика в
 /// `Core/NowPlaying`). `SeekScrub` is the exact computation the macOS main
@@ -49,7 +49,6 @@ import Testing
     #expect(SeekScrub.fillFraction(currentTime: 60, duration: -240, scrubbing: false, scrubTime: 0) == 0)
     #expect(SeekScrub.fillFraction(currentTime: 60, duration: .nan, scrubbing: false, scrubTime: 0) == 0)
 }
-
 
 @Test func dragMovesRelativeToPlayheadWithoutJumpingToTheTouch() {
     #expect(SeekScrub.dragTime(startTime: 60, translation: 0, width: 300, duration: 180) == 60)
