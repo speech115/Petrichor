@@ -55,7 +55,7 @@ extension PlaylistManager {
         // Read after the dedupe removal, which can shift the cursor down by one.
         let position = min(currentQueueIndex + 1, currentQueue.count)
         let lightTrack = track.withoutArtwork()
-        insertCurrentQueueEntry(track, at: position)
+        currentQueue.insert(lightTrack, at: position)
         audioPlayer?.queueDidInsert(lightTrack, at: position)
         Logger.info("Added track to playback queue to play up next")
     }
@@ -69,7 +69,7 @@ extension PlaylistManager {
 
         if !currentQueue.contains(where: { $0.id == track.id }) {
             let lightTrack = track.withoutArtwork()
-            appendCurrentQueueEntry(track)
+            currentQueue.append(lightTrack)
             audioPlayer?.queueDidAppend(lightTrack)
             Logger.info("Added track to playback queue")
         }

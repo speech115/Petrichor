@@ -1,5 +1,54 @@
 import Foundation
 
+/// What one Discover load reads: the saved selection while any of it is
+/// still active, else a fresh draw that avoids the previous one.
+struct DiscoverDraw: Sendable {
+    let savedIDs: [Int64]?
+    let previousIDs: [Int64]
+    let lastUpdated: Date?
+    let count: Int
+    let populateArtwork: Bool
+    let now: Date
+
+    /// Runs off the main actor; a fresh draw is recorded as shown.
+    func read(from database: DatabaseManager) -> (tracks: [Track], drewFresh: Bool) {
+        var rows: [Track]
+        var drewFresh = false
+        if let savedIDs {
+            rows = database.getActiveDiscoverTracks(
+                byIds: savedIDs,
+                drawnAt: lastUpdated,
+                populateArtwork: populateArtwork
+            )
+            if rows.isEmpty {
+                rows = database.getDiscoverTracks(
+                    limit: count,
+                    excluding: previousIDs,
+                    populateArtwork: populateArtwork,
+                    now: now
+                )
+                drewFresh = true
+            }
+        } else {
+            rows = database.getDiscoverTracks(
+                limit: count,
+                excluding: previousIDs,
+                populateArtwork: populateArtwork,
+                now: now
+            )
+            drewFresh = true
+        }
+        if drewFresh {
+            let drawnIds = rows.compactMap(\.trackId)
+            database.recordDiscoverShown(trackIds: drawnIds, at: now)
+        }
+        if !populateArtwork {
+            database.populateAlbumArtworkThumbnailsForTracks(&rows, limit: 4)
+        }
+        return (rows, drewFresh)
+    }
+}
+
 extension LibraryManager {
     // MARK: - Constants
     private static let discoverTrackIdsKey = "discoverTrackIds"
@@ -29,49 +78,20 @@ extension LibraryManager {
             return
         }
         let storedIDs = userDefaults.array(forKey: Self.discoverTrackIdsKey) as? [Int64]
-        let lastUpdated = discoverLastUpdated
-        let savedIDs = shouldRefreshDiscover() || storedIDs?.isEmpty != false ? nil : storedIDs
-        let count = discoverTrackCount
-        let previousIDs = storedIDs ?? []
+        let draw = DiscoverDraw(
+            savedIDs: shouldRefreshDiscover() || storedIDs?.isEmpty != false ? nil : storedIDs,
+            previousIDs: storedIDs ?? [],
+            lastUpdated: discoverLastUpdated,
+            count: discoverTrackCount,
+            populateArtwork: populateArtwork,
+            now: Date()
+        )
         let database = databaseManager
-        let now = Date()
+        let now = draw.now
 
         let task = Task { @MainActor in
             let (tracks, drewFresh) = await Task.detached(priority: .userInitiated) {
-                var rows: [Track]
-                var drewFresh = false
-                if let savedIDs {
-                    rows = database.getActiveDiscoverTracks(
-                        byIds: savedIDs,
-                        drawnAt: lastUpdated,
-                        populateArtwork: populateArtwork
-                    )
-                    if rows.isEmpty {
-                        rows = database.getDiscoverTracks(
-                            limit: count,
-                            excluding: previousIDs,
-                            populateArtwork: populateArtwork,
-                            now: now
-                        )
-                        drewFresh = true
-                    }
-                } else {
-                    rows = database.getDiscoverTracks(
-                        limit: count,
-                        excluding: previousIDs,
-                        populateArtwork: populateArtwork,
-                        now: now
-                    )
-                    drewFresh = true
-                }
-                if drewFresh {
-                    let drawnIds = rows.compactMap(\.trackId)
-                    database.recordDiscoverShown(trackIds: drawnIds, at: now)
-                }
-                if !populateArtwork {
-                    database.populateAlbumArtworkThumbnailsForTracks(&rows, limit: 4)
-                }
-                return (rows, drewFresh)
+                draw.read(from: database)
             }.value
             guard !Task.isCancelled else { return }
             if drewFresh, !tracks.isEmpty {
