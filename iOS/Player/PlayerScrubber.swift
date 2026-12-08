@@ -21,13 +21,33 @@ struct PlayerScrubber: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    @State private var isScrubbing = false
-    @State private var scrubTime: Double = 0
-    @State private var dragAnchor: DragAnchor?
+    private enum ScrubPhase {
+        case idle
+        case dragging(anchor: DragAnchor, time: Double)
+        case settling(time: Double, releaseTask: Task<Void, Never>)
+
+        var isScrubbing: Bool {
+            if case .idle = self { return false }
+            return true
+        }
+
+        var time: Double? {
+            switch self {
+            case .idle: return nil
+            case .dragging(_, let time), .settling(let time, _): return time
+            }
+        }
+
+        var releaseTask: Task<Void, Never>? {
+            if case .settling(_, let task) = self { return task }
+            return nil
+        }
+    }
+
+    @State private var scrubPhase: ScrubPhase = .idle
     /// Resets on its own when the system cancels the drag, which skips
     /// `onEnded`; `endCancelledDrag` clears the scrub then.
     @GestureState private var isDragging = false
-    @State private var releaseTask: Task<Void, Never>?
     /// The fill's drawn fraction. Follows `fraction`, tweening only ordinary
     /// playback samples (see `followFraction`).
     @State private var shownFraction: Double = 0
@@ -52,8 +72,12 @@ struct PlayerScrubber: View {
         playbackPresentation.currentTrack?.duration ?? 0
     }
 
+    private var isScrubbing: Bool {
+        scrubPhase.isScrubbing
+    }
+
     private var elapsed: Double {
-        isScrubbing ? scrubTime : playbackProgressState.currentTime
+        scrubPhase.time ?? playbackProgressState.currentTime
     }
 
     /// The scrubber reads to VoiceOver as one element: "Playback position,
@@ -108,11 +132,10 @@ struct PlayerScrubber: View {
             @unknown default:
                 return
             }
-            scrubTime = target
             playbackManager.seekTo(time: target)
         }
         .onDisappear {
-            releaseTask?.cancel()
+            scrubPhase.releaseTask?.cancel()
         }
     }
 
@@ -179,7 +202,7 @@ struct PlayerScrubber: View {
             currentTime: playbackProgressState.currentTime,
             duration: duration,
             scrubbing: isScrubbing,
-            scrubTime: scrubTime
+            scrubTime: scrubPhase.time ?? playbackProgressState.currentTime
         )
     }
 
@@ -187,62 +210,61 @@ struct PlayerScrubber: View {
         // The standard movement threshold ignores taps and stationary touches.
         DragGesture()
             .updating($isDragging) { _, dragging, _ in dragging = true }
-            .onChanged { value in
-                releaseTask?.cancel()
-                let entryID = playbackManager.currentEntryId
-                if dragAnchor == nil {
-                    dragAnchor = DragAnchor(entryID: entryID, startTime: elapsed)
-                    isScrubbing = true
-                }
-                guard let dragAnchor, dragAnchor.entryID == entryID else {
-                    isScrubbing = false
-                    return
-                }
-                let time = SeekScrub.dragTime(
-                    startTime: dragAnchor.startTime,
-                    translation: Double(value.translation.width),
-                    width: Double(width),
-                    duration: duration
-                )
-                // Only the bar follows the finger; the audio seeks once on
-                // release, as on the lock screen. Seeking while dragging
-                // replayed audio fragments.
-                scrubTime = time
-            }
-            .onEnded { value in
-                guard let dragAnchor else { return }
-                self.dragAnchor = nil
-                guard dragAnchor.entryID == playbackManager.currentEntryId else {
-                    isScrubbing = false
-                    return
-                }
-                let time = SeekScrub.dragTime(
-                    startTime: dragAnchor.startTime,
-                    translation: Double(value.translation.width),
-                    width: Double(width),
-                    duration: duration
-                )
-                scrubTime = time
-                playbackManager.seekTo(time: time)
-                // The playhead needs a beat to catch up with the seek; ending
-                // the scrub immediately would snap the bar back to the old
-                // position for one frame.
-                releaseTask?.cancel()
-                releaseTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(Int(Self.releaseDelay * 1000)))
-                    guard !Task.isCancelled else { return }
-                    isScrubbing = false
-                }
-            }
+            .onChanged { value in handleScrubChanged(value, width: width) }
+            .onEnded { value in handleScrubEnded(value, width: width) }
+    }
+
+    private func handleScrubChanged(_ value: DragGesture.Value, width: CGFloat) {
+        scrubPhase.releaseTask?.cancel()
+        let entryID = playbackManager.currentEntryId
+        let anchor: DragAnchor
+        switch scrubPhase {
+        case .dragging(let existing, _):
+            anchor = existing
+        case .idle, .settling:
+            anchor = DragAnchor(entryID: entryID, startTime: elapsed)
+        }
+        guard anchor.entryID == entryID else {
+            scrubPhase = .idle
+            return
+        }
+        let time = SeekScrub.dragTime(
+            startTime: anchor.startTime,
+            translation: Double(value.translation.width),
+            width: Double(width),
+            duration: duration
+        )
+        // Only the bar follows the finger; the audio seeks once on release.
+        scrubPhase = .dragging(anchor: anchor, time: time)
+    }
+
+    private func handleScrubEnded(_ value: DragGesture.Value, width: CGFloat) {
+        guard case .dragging(let anchor, _) = scrubPhase else { return }
+        guard anchor.entryID == playbackManager.currentEntryId else {
+            scrubPhase = .idle
+            return
+        }
+        let time = SeekScrub.dragTime(
+            startTime: anchor.startTime,
+            translation: Double(value.translation.width),
+            width: Double(width),
+            duration: duration
+        )
+        playbackManager.seekTo(time: time)
+        // Give the playhead a beat to catch up before leaving scrubbing state.
+        let task = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(Self.releaseDelay * 1000)))
+            guard !Task.isCancelled else { return }
+            scrubPhase = .idle
+        }
+        scrubPhase = .settling(time: time, releaseTask: task)
     }
 
     /// A drag that ended normally has already cleared its anchor in `onEnded`.
     /// One still anchored was cancelled: the bar returns to the playhead and
     /// the audio stays where it is.
     private func endCancelledDrag() {
-        guard dragAnchor != nil else { return }
-        dragAnchor = nil
-        releaseTask?.cancel()
-        isScrubbing = false
+        guard case .dragging = scrubPhase else { return }
+        scrubPhase = .idle
     }
 }
