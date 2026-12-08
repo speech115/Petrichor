@@ -11,6 +11,13 @@ import PetrichorCore
 
 extension DatabaseManager {
     func applyMetadataToTrack(_ track: inout FullTrack, from metadata: TrackMetadata, at fileURL: URL) {
+        applyCoreMetadata(&track, from: metadata, at: fileURL)
+        applyAdditionalAndAudioMetadata(&track, from: metadata)
+        _ = updateFileProperties(&track, at: fileURL)
+        track.extendedMetadata = metadata.extended
+    }
+
+    private func applyCoreMetadata(_ track: inout FullTrack, from metadata: TrackMetadata, at fileURL: URL) {
         // Core fields. Filename fallback for whatever the tags left empty,
         // from the shared layer so both targets apply the same
         // `#### - Artist - Title` rule.
@@ -22,16 +29,14 @@ extension DatabaseManager {
         track.composer = metadata.composer?.nilIfEmpty ?? "Unknown Composer"
         track.year = metadata.year?.nilIfEmpty ?? ""
         track.duration = HelperUtils.sanitizedDuration(metadata.duration)
-        
+
         // Avoid storing album art in track table for tracks with albums
         // as we'll store it in albums table instead.
-        if track.album == "Unknown Album" || track.album.isEmpty {
-            track.trackArtworkData = metadata.artworkData
-        } else {
-            track.trackArtworkData = nil
-        }
+        let storesTrackArtwork = track.album == "Unknown Album" || track.album.isEmpty
+        track.trackArtworkData = storesTrackArtwork ? metadata.artworkData : nil
+    }
 
-        // Additional metadata
+    private func applyAdditionalAndAudioMetadata(_ track: inout FullTrack, from metadata: TrackMetadata) {
         track.albumArtist = metadata.albumArtist
         track.trackNumber = metadata.trackNumber
         track.totalTracks = metadata.totalTracks
@@ -44,455 +49,132 @@ extension DatabaseManager {
         track.bpm = metadata.bpm
         track.mediaType = metadata.mediaType
 
-        // Sort fields
         track.sortTitle = metadata.sortTitle
         track.sortArtist = metadata.sortArtist
         track.sortAlbum = metadata.sortAlbum
         track.sortAlbumArtist = metadata.sortAlbumArtist
 
-        // Audio properties
         track.bitrate = metadata.bitrate
         track.sampleRate = metadata.sampleRate
         track.channels = metadata.channels
         track.codec = metadata.codec
         track.bitDepth = metadata.bitDepth
         track.lossless = metadata.lossless
-
-        // File properties
-        if let attributes = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) {
-            track.fileSize = attributes.fileSize.map { Int64($0) }
-            track.dateModified = attributes.contentModificationDate
-        }
-
-        // Extended metadata
-        track.extendedMetadata = metadata.extended
     }
 
     func updateTrackIfNeeded(_ track: inout FullTrack, with metadata: TrackMetadata, at fileURL: URL) -> Bool {
         var hasChanges = false
-
-        // Update core metadata
-        hasChanges = updateCoreMetadata(&track, with: metadata) || hasChanges
-
-        // Update additional metadata
-        hasChanges = updateAdditionalMetadata(&track, with: metadata) || hasChanges
-
-        // Update audio properties
-        hasChanges = updateAudioProperties(&track, with: metadata) || hasChanges
-
-        // Update file properties
-        hasChanges = updateFileProperties(&track, at: fileURL) || hasChanges
-
-        // Always update extended metadata
+        merge(updateCoreMetadata(&track, with: metadata), into: &hasChanges)
+        merge(updateAdditionalMetadata(&track, with: metadata), into: &hasChanges)
+        merge(updateAudioProperties(&track, with: metadata), into: &hasChanges)
+        merge(updateFileProperties(&track, at: fileURL), into: &hasChanges)
         track.extendedMetadata = metadata.extended
-        hasChanges = true
-
-        return hasChanges
+        return true
     }
 
     func updateCoreMetadata(_ track: inout FullTrack, with metadata: TrackMetadata) -> Bool {
         var hasChanges = false
-
-        if let newTitle = metadata.title, !newTitle.isEmpty && newTitle != track.title {
-            track.title = newTitle
-            hasChanges = true
-        }
-
-        if let newArtist = metadata.artist, !newArtist.isEmpty && newArtist != track.artist {
-            track.artist = newArtist
-            hasChanges = true
-        }
-
-        if let newAlbum = metadata.album, !newAlbum.isEmpty && newAlbum != track.album {
-            track.album = newAlbum
-            hasChanges = true
-        }
-
-        if let newGenre = metadata.genre,
-           !newGenre.isEmpty,
-           track.genre == "Unknown Genre" || track.genre != newGenre {
-            track.genre = newGenre
-            hasChanges = true
-        }
-
-        if let newComposer = metadata.composer,
-           !newComposer.isEmpty,
-           track.composer == "Unknown Composer" || track.composer.isEmpty || track.composer != newComposer {
-            track.composer = newComposer
-            hasChanges = true
-        }
-
-        if let newYear = metadata.year,
-           !newYear.isEmpty,
-           track.year.isEmpty || track.year == "Unknown Year" || track.year != newYear {
-            track.year = newYear
-            hasChanges = true
-        }
+        merge(assignIfNonEmpty(&track.title, metadata.title), into: &hasChanges)
+        merge(assignIfNonEmpty(&track.artist, metadata.artist), into: &hasChanges)
+        merge(assignIfNonEmpty(&track.album, metadata.album), into: &hasChanges)
+        merge(assignTagField(&track.genre, metadata.genre, placeholders: ["Unknown Genre"]), into: &hasChanges)
+        merge(assignTagField(&track.composer, metadata.composer, placeholders: ["", "Unknown Composer"]), into: &hasChanges)
+        merge(assignTagField(&track.year, metadata.year, placeholders: ["", "Unknown Year"]), into: &hasChanges)
 
         let newDuration = HelperUtils.sanitizedDuration(metadata.duration)
         if newDuration > 0 && abs(newDuration - track.duration) > 0.1 {
             track.duration = newDuration
             hasChanges = true
         }
-
-        if let newArtworkData = metadata.artworkData {
-            let shouldStoreInTrack = (track.album == "Unknown Album" || track.album.isEmpty)
-            
-            if shouldStoreInTrack && track.trackArtworkData != newArtworkData {
-                // Store artwork for tracks without albums
-                track.trackArtworkData = newArtworkData
-                hasChanges = true
-            } else if !shouldStoreInTrack && track.trackArtworkData != nil {
-                // Clear artwork for tracks with albums
-                track.trackArtworkData = nil
-                hasChanges = true
-            }
-        }
-
+        merge(updateTrackArtwork(&track, newArtworkData: metadata.artworkData), into: &hasChanges)
         return hasChanges
+    }
+
+    private func updateTrackArtwork(_ track: inout FullTrack, newArtworkData: Data?) -> Bool {
+        guard let newArtworkData else { return false }
+        let shouldStoreInTrack = track.album == "Unknown Album" || track.album.isEmpty
+        if shouldStoreInTrack && track.trackArtworkData != newArtworkData {
+            track.trackArtworkData = newArtworkData
+            return true
+        }
+        if !shouldStoreInTrack && track.trackArtworkData != nil {
+            track.trackArtworkData = nil
+            return true
+        }
+        return false
     }
 
     func updateAdditionalMetadata(_ track: inout FullTrack, with metadata: TrackMetadata) -> Bool {
         var hasChanges = false
-
-        // Album metadata
-        if let newAlbumArtist = metadata.albumArtist, !newAlbumArtist.isEmpty && newAlbumArtist != track.albumArtist {
-            track.albumArtist = newAlbumArtist
-            hasChanges = true
-        }
-
-        // Track/Disc numbers
-        if let newTrackNumber = metadata.trackNumber, newTrackNumber != track.trackNumber {
-            track.trackNumber = newTrackNumber
-            hasChanges = true
-        }
-
-        if let newTotalTracks = metadata.totalTracks, newTotalTracks != track.totalTracks {
-            track.totalTracks = newTotalTracks
-            hasChanges = true
-        }
-
-        if let newDiscNumber = metadata.discNumber, newDiscNumber != track.discNumber {
-            track.discNumber = newDiscNumber
-            hasChanges = true
-        }
-
-        if let newTotalDiscs = metadata.totalDiscs, newTotalDiscs != track.totalDiscs {
-            track.totalDiscs = newTotalDiscs
-            hasChanges = true
-        }
-
-        // Other metadata
-        if let newRating = metadata.rating, newRating != track.rating {
-            track.rating = newRating
-            hasChanges = true
-        }
-
+        merge(assignIfNonEmpty(&track.albumArtist, metadata.albumArtist), into: &hasChanges)
+        merge(assignIfChanged(&track.trackNumber, metadata.trackNumber), into: &hasChanges)
+        merge(assignIfChanged(&track.totalTracks, metadata.totalTracks), into: &hasChanges)
+        merge(assignIfChanged(&track.discNumber, metadata.discNumber), into: &hasChanges)
+        merge(assignIfChanged(&track.totalDiscs, metadata.totalDiscs), into: &hasChanges)
+        merge(assignIfChanged(&track.rating, metadata.rating), into: &hasChanges)
         if metadata.compilation != track.compilation {
             track.compilation = metadata.compilation
             hasChanges = true
         }
-
-        if let newReleaseDate = metadata.releaseDate, !newReleaseDate.isEmpty && newReleaseDate != track.releaseDate {
-            track.releaseDate = newReleaseDate
-            hasChanges = true
-        }
-
-        if let newOriginalReleaseDate = metadata.originalReleaseDate,
-           !newOriginalReleaseDate.isEmpty,
-           newOriginalReleaseDate != track.originalReleaseDate {
-            track.originalReleaseDate = newOriginalReleaseDate
-            hasChanges = true
-        }
-
-        if let newBpm = metadata.bpm, newBpm != track.bpm {
-            track.bpm = newBpm
-            hasChanges = true
-        }
-
-        if let newMediaType = metadata.mediaType, !newMediaType.isEmpty && newMediaType != track.mediaType {
-            track.mediaType = newMediaType
-            hasChanges = true
-        }
-
-        // Sort fields
-        if let newSortTitle = metadata.sortTitle, !newSortTitle.isEmpty && newSortTitle != track.sortTitle {
-            track.sortTitle = newSortTitle
-            hasChanges = true
-        }
-
-        if let newSortArtist = metadata.sortArtist, !newSortArtist.isEmpty && newSortArtist != track.sortArtist {
-            track.sortArtist = newSortArtist
-            hasChanges = true
-        }
-
-        if let newSortAlbum = metadata.sortAlbum, !newSortAlbum.isEmpty && newSortAlbum != track.sortAlbum {
-            track.sortAlbum = newSortAlbum
-            hasChanges = true
-        }
-
-        if let newSortAlbumArtist = metadata.sortAlbumArtist, !newSortAlbumArtist.isEmpty && newSortAlbumArtist != track.sortAlbumArtist {
-            track.sortAlbumArtist = newSortAlbumArtist
-            hasChanges = true
-        }
-
+        merge(assignIfNonEmpty(&track.releaseDate, metadata.releaseDate), into: &hasChanges)
+        merge(assignIfNonEmpty(&track.originalReleaseDate, metadata.originalReleaseDate), into: &hasChanges)
+        merge(assignIfChanged(&track.bpm, metadata.bpm), into: &hasChanges)
+        merge(assignIfNonEmpty(&track.mediaType, metadata.mediaType), into: &hasChanges)
+        merge(assignIfNonEmpty(&track.sortTitle, metadata.sortTitle), into: &hasChanges)
+        merge(assignIfNonEmpty(&track.sortArtist, metadata.sortArtist), into: &hasChanges)
+        merge(assignIfNonEmpty(&track.sortAlbum, metadata.sortAlbum), into: &hasChanges)
+        merge(assignIfNonEmpty(&track.sortAlbumArtist, metadata.sortAlbumArtist), into: &hasChanges)
         return hasChanges
     }
 
     func updateAudioProperties(_ track: inout FullTrack, with metadata: TrackMetadata) -> Bool {
         var hasChanges = false
-
-        if let newBitrate = metadata.bitrate, newBitrate != track.bitrate {
-            track.bitrate = newBitrate
-            hasChanges = true
-        }
-
-        if let newSampleRate = metadata.sampleRate, newSampleRate != track.sampleRate {
-            track.sampleRate = newSampleRate
-            hasChanges = true
-        }
-
-        if let newChannels = metadata.channels, newChannels != track.channels {
-            track.channels = newChannels
-            hasChanges = true
-        }
-
-        if let newCodec = metadata.codec, !newCodec.isEmpty && newCodec != track.codec {
-            track.codec = newCodec
-            hasChanges = true
-        }
-
-        if let newBitDepth = metadata.bitDepth, newBitDepth != track.bitDepth {
-            track.bitDepth = newBitDepth
-            hasChanges = true
-        }
-        
-        if let newLossless = metadata.lossless, newLossless != track.lossless {
-            track.lossless = newLossless
-            hasChanges = true
-        }
-
+        merge(assignIfChanged(&track.bitrate, metadata.bitrate), into: &hasChanges)
+        merge(assignIfChanged(&track.sampleRate, metadata.sampleRate), into: &hasChanges)
+        merge(assignIfChanged(&track.channels, metadata.channels), into: &hasChanges)
+        merge(assignIfNonEmpty(&track.codec, metadata.codec), into: &hasChanges)
+        merge(assignIfChanged(&track.bitDepth, metadata.bitDepth), into: &hasChanges)
+        merge(assignIfChanged(&track.lossless, metadata.lossless), into: &hasChanges)
         return hasChanges
-    }
-
-    // MARK: - Artist Info Updates
-
-    func updateArtistInfo(
-        artistId: Int64,
-        imageData: Data? = nil,
-        imageUrl: String? = nil,
-        imageSource: String? = nil,
-        bio: String? = nil,
-        bioSource: String? = nil
-    ) {
-        do {
-            _ = try dbQueue.write { db in
-                var assignments: [ColumnAssignment] = []
-
-                if let imageData {
-                    assignments.append(Artist.Columns.artworkData.set(to: imageData))
-                    // The thumbnail seam: every artwork write generates the
-                    // display thumbnail alongside the full-size BLOB.
-                    assignments.append(
-                        Artist.Columns.artworkThumbnail.set(to: ImageUtils.makeThumbnail(
-                            from: imageData,
-                            source: "artist: id=\(artistId)"
-                        ))
-                    )
-                }
-                if let imageUrl { assignments.append(Artist.Columns.imageUrl.set(to: imageUrl)) }
-                if let imageSource {
-                    assignments.append(Artist.Columns.imageSource.set(to: imageSource))
-                    assignments.append(Artist.Columns.imageUpdatedAt.set(to: Date()))
-                }
-                if let bio { assignments.append(Artist.Columns.bio.set(to: bio)) }
-                if let bioSource {
-                    assignments.append(Artist.Columns.bioSource.set(to: bioSource))
-                    assignments.append(Artist.Columns.bioUpdatedAt.set(to: Date()))
-                }
-
-                guard !assignments.isEmpty else { return }
-                assignments.append(Artist.Columns.updatedAt.set(to: Date()))
-
-                try Artist
-                    .filter(Artist.Columns.id == artistId)
-                    .updateAll(db, assignments)
-            }
-            if imageData != nil { NotificationCenter.default.post(name: .artistArtworkDidChange, object: nil) }
-        } catch {
-            Logger.error("Failed to update artist info for ID \(artistId): \(error)")
-        }
-    }
-
-    func deleteArtistImage(artistId: Int64) {
-        do {
-            _ = try dbQueue.write { db in
-                try Artist
-                    .filter(Artist.Columns.id == artistId)
-                    .updateAll(
-                        db,
-                        Artist.Columns.artworkData.set(to: nil),
-                        Artist.Columns.artworkThumbnail.set(to: nil),
-                        Artist.Columns.imageUrl.set(to: nil),
-                        Artist.Columns.imageSource.set(to: "deleted"),
-                        Artist.Columns.imageUpdatedAt.set(to: Date()),
-                        Artist.Columns.updatedAt.set(to: Date())
-                    )
-            }
-            NotificationCenter.default.post(name: .artistArtworkDidChange, object: nil)
-        } catch {
-            Logger.error("Failed to delete artist image for ID \(artistId): \(error)")
-        }
-    }
-
-    func markArtistImageFetchFailed(artistId: Int64) {
-        do {
-            _ = try dbQueue.write { db in
-                try Artist
-                    .filter(Artist.Columns.id == artistId)
-                    .updateAll(
-                        db,
-                        Artist.Columns.imageUpdatedAt.set(to: Date()),
-                        Artist.Columns.updatedAt.set(to: Date())
-                    )
-            }
-        } catch {
-            Logger.error("Failed to mark artist image fetch failed for ID \(artistId): \(error)")
-        }
-    }
-
-    func markArtistBioFetchFailed(artistId: Int64) {
-        do {
-            _ = try dbQueue.write { db in
-                try Artist
-                    .filter(Artist.Columns.id == artistId)
-                    .updateAll(
-                        db,
-                        Artist.Columns.bioUpdatedAt.set(to: Date()),
-                        Artist.Columns.updatedAt.set(to: Date())
-                    )
-            }
-        } catch {
-            Logger.error("Failed to mark artist bio fetch failed for ID \(artistId): \(error)")
-        }
-    }
-
-    struct ArtistFetchInfo {
-        let id: Int64
-        let name: String
-        let imageSource: String?
-        let bioSource: String?
-        let hasBio: Bool
-
-        var hasImage: Bool { imageSource != nil }
-        /// Apple Music is the source of record: anything else (MusicBrainz,
-        /// TMDB, Last.fm) is a fallback that an Apple Music photo or bio
-        /// replaces. A photo the user deleted stays deleted.
-        var wantsImage: Bool { imageSource != ArtistInfoSource.appleMusic && imageSource != "deleted" }
-        var wantsBio: Bool { bioSource != ArtistInfoSource.appleMusic }
-    }
-
-    /// Artists to ask about: those without an Apple Music photo or bio whose
-    /// last attempt is older than a month. Rows stamped before Apple Music
-    /// became a source are due at once, found by the old sources or not, so
-    /// the first run upgrades the whole library; each attempt restamps the
-    /// row, so that happens once and later runs only see new artists and
-    /// monthly retries.
-    func getArtistsNeedingImageOrBio() -> [ArtistFetchInfo] {
-        do {
-            return try dbQueue.read { db in
-                let retryBefore = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
-                let appleMusic = ArtistInfoSource.appleMusic
-                let appleMusicSince = ArtistInfoSource.appleMusicSince
-                let deezerSince = ArtistInfoSource.deezerSince
-
-                func isDue(_ updatedAt: Column) -> SQLExpression {
-                    updatedAt == nil
-                        || updatedAt < retryBefore.databaseValue
-                        || updatedAt < appleMusicSince.databaseValue
-                }
-                let missingImageDue = Artist.Columns.imageSource == nil
-                    && (isDue(Artist.Columns.imageUpdatedAt)
-                        || Artist.Columns.imageUpdatedAt < deezerSince.databaseValue)
-                let fallbackUpgradeDue = ![appleMusic, "deleted"].contains(Artist.Columns.imageSource)
-                    && isDue(Artist.Columns.imageUpdatedAt)
-                let needsImage = missingImageDue || fallbackUpgradeDue
-                let needsBio = (Artist.Columns.bioSource == nil || Artist.Columns.bioSource != appleMusic)
-                    && isDue(Artist.Columns.bioUpdatedAt)
-
-                let rows = try Artist
-                    .select(
-                        Artist.Columns.id,
-                        Artist.Columns.name,
-                        Artist.Columns.imageSource,
-                        Artist.Columns.bioSource,
-                        Artist.Columns.bio
-                    )
-                    // INNER JOIN to require >=1 track; .distinct() collapses the
-                    // per-(artist, track) rows it emits (artist with N tracks -> N rows).
-                    .joining(required: Artist.tracks)
-                    .distinct()
-                    .filter(needsImage || needsBio)
-                    .order(Artist.Columns.totalTracks.desc)
-                    .asRequest(of: Row.self)
-                    .fetchAll(db)
-
-                return rows.compactMap { row in
-                    guard let id: Int64 = row["id"],
-                          let name: String = row["name"] else { return nil }
-                    let bio: String? = row["bio"]
-                    return ArtistFetchInfo(
-                        id: id,
-                        name: name,
-                        imageSource: row["image_source"],
-                        bioSource: row["bio_source"],
-                        hasBio: bio != nil
-                    )
-                }
-            }
-        } catch {
-            Logger.error("Failed to get artists needing image or bio: \(error)")
-            return []
-        }
-    }
-
-    /// Titles of the albums the artist has tracks on, to tell same-named
-    /// catalog artists apart.
-    func getAlbumTitles(artistId: Int64) -> [String] {
-        do {
-            return try dbQueue.read { db in
-                try String.fetchAll(
-                    db,
-                    sql: """
-                        SELECT DISTINCT albums.title FROM albums
-                        JOIN tracks ON tracks.album_id = albums.id
-                        JOIN track_artists ON track_artists.track_id = tracks.id
-                        WHERE track_artists.artist_id = ?
-                        """,
-                    arguments: [artistId]
-                )
-            }
-        } catch {
-            Logger.error("Failed to get album titles for artist \(artistId): \(error)")
-            return []
-        }
     }
 
     func updateFileProperties(_ track: inout FullTrack, at fileURL: URL) -> Bool {
-        var hasChanges = false
-
-        if let attributes = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) {
-            if let newFileSize = attributes.fileSize.map({ Int64($0) }), newFileSize != track.fileSize {
-                track.fileSize = newFileSize
-                hasChanges = true
-            }
-
-            if let newDateModified = attributes.contentModificationDate, newDateModified != track.dateModified {
-                track.dateModified = newDateModified
-                hasChanges = true
-            }
+        guard let attributes = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else {
+            return false
         }
-
+        var hasChanges = false
+        merge(assignIfChanged(&track.fileSize, attributes.fileSize.map { Int64($0) }), into: &hasChanges)
+        merge(assignIfChanged(&track.dateModified, attributes.contentModificationDate), into: &hasChanges)
         return hasChanges
+    }
+
+    private func merge(_ changed: Bool, into hasChanges: inout Bool) {
+        if changed { hasChanges = true }
+    }
+
+    private func assignIfNonEmpty(_ target: inout String, _ candidate: String?) -> Bool {
+        guard let candidate, !candidate.isEmpty, candidate != target else { return false }
+        target = candidate
+        return true
+    }
+
+    private func assignIfNonEmpty(_ target: inout String?, _ candidate: String?) -> Bool {
+        guard let candidate, !candidate.isEmpty, candidate != target else { return false }
+        target = candidate
+        return true
+    }
+
+    private func assignTagField(_ target: inout String, _ candidate: String?, placeholders: [String]) -> Bool {
+        guard let candidate, !candidate.isEmpty, placeholders.contains(target) || target != candidate else {
+            return false
+        }
+        target = candidate
+        return true
+    }
+
+    private func assignIfChanged<T: Equatable>(_ target: inout T?, _ candidate: T?) -> Bool {
+        guard let candidate, candidate != target else { return false }
+        target = candidate
+        return true
     }
 }
