@@ -102,6 +102,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				AppDelegate.swift,
+				MacLibraryReconciliation.swift,
 				PetrichorFileAndHelpCommands.swift,
 				PetrichorPlaybackCommands.swift,
 				WindowDelegate.swift,

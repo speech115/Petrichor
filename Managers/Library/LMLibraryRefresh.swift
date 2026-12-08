@@ -43,6 +43,20 @@ extension LibraryManager {
         }
     }
 
+    /// Silent incremental refresh used by automatic macOS reconciliation.
+    /// Returns `true` when at least one changed folder was scanned.
+    @discardableResult
+    internal func refreshChangedFoldersIfNeeded() async -> Bool {
+        let refreshPlan = await determineFoldersToRefresh(hardRefresh: false)
+        guard !refreshPlan.folders.isEmpty else { return false }
+        await executeFolderRefreshes(
+            refreshPlan.folders,
+            hardRefresh: false,
+            errorTracker: RefreshErrorTracker()
+        )
+        return true
+    }
+
     private func handleEmptyRefreshPlan(unavailableFolderNames: [String]) async {
         Logger.info("No folders need refreshing")
         if !unavailableFolderNames.isEmpty {
