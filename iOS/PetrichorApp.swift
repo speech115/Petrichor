@@ -41,9 +41,7 @@ struct PetrichorApp: App {
     // has already kicked off reconciliation; only later transitions back to
     // .active (return from background) are a reconciliation trigger.
     @State private var hasAppearedActiveOnce = false
-    @State private var playbackSaveTask: Task<Void, Never>?
-    @State private var needsPlaybackSave = false
-    @State private var backgroundSaveID = UIBackgroundTaskIdentifier.invalid
+    @State private var playbackSaver = BackgroundPlaybackSaver()
     private let launchStart = ContinuousClock.now
     /// Launch phases as Instruments intervals (Points of Interest); the log
     /// line below carries the same numbers off a device without Instruments.
@@ -196,33 +194,67 @@ struct PetrichorApp: App {
                         }
                     }
                 case .background, .inactive:
-                    saveInBackground(appCoordinator)
+                    playbackSaver.save(appCoordinator)
                 @unknown default:
                     break
                 }
             }
     }
+}
 
-    private func saveInBackground(_ appCoordinator: AppCoordinator) {
-        needsPlaybackSave = true
-        guard playbackSaveTask == nil else { return }
-        backgroundSaveID = UIApplication.shared.beginBackgroundTask(withName: "Save playback state") {
-            endBackgroundSave()
+@MainActor
+private final class BackgroundPlaybackSaver {
+    private enum SaveState {
+        case idle
+        case saving(taskID: UIBackgroundTaskIdentifier)
+        case rerunPending(taskID: UIBackgroundTaskIdentifier)
+
+        var taskID: UIBackgroundTaskIdentifier {
+            switch self {
+            case .idle: return .invalid
+            case .saving(let id), .rerunPending(let id): return id
+            }
         }
-        playbackSaveTask = Task {
-            repeat {
-                needsPlaybackSave = false
-                await appCoordinator.savePlaybackStateInBackground()
-            } while needsPlaybackSave
-            endBackgroundSave()
-            playbackSaveTask = nil
+    }
+
+    private var state: SaveState = .idle
+
+    func save(_ appCoordinator: AppCoordinator) {
+        switch state {
+        case .idle:
+            let taskID = UIApplication.shared.beginBackgroundTask(withName: "Save playback state") { [weak self] in
+                Task { @MainActor in
+                    self?.endBackgroundSave()
+                }
+            }
+            state = .saving(taskID: taskID)
+            Task {
+                await runSaveLoop(appCoordinator)
+            }
+        case .saving(let taskID):
+            state = .rerunPending(taskID: taskID)
+        case .rerunPending:
+            break
+        }
+    }
+
+    private func runSaveLoop(_ appCoordinator: AppCoordinator) async {
+        while true {
+            await appCoordinator.savePlaybackStateInBackground()
+            switch state {
+            case .rerunPending(let taskID):
+                state = .saving(taskID: taskID)
+            case .saving, .idle:
+                endBackgroundSave()
+                return
+            }
         }
     }
 
     private func endBackgroundSave() {
-        guard backgroundSaveID != .invalid else { return }
-        let identifier = backgroundSaveID
-        backgroundSaveID = .invalid
+        let identifier = state.taskID
+        state = .idle
+        guard identifier != .invalid else { return }
         UIApplication.shared.endBackgroundTask(identifier)
     }
 }
