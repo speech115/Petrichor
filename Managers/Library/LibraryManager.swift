@@ -44,28 +44,28 @@ class LibraryManager: ObservableObject {
     /// Set by `startLaunchWork()`; screens hold back their own
     /// background warming until then.
     @Published private(set) var launchWorkStarted = false
-    
+
     static let initialScanTrackThreshold = 100
 
     var shouldShowMainUI: Bool {
         guard !folders.isEmpty else { return false }
-        
+
         // If we're in initial onboarding scan, only show UI after threshold is reached
         if isInitialOnboardingScan {
             return hasReachedInitialScanThreshold
         }
-        
+
         return true
     }
 
     // MARK: - Private/Internal Properties
-    private var lastThresholdCheckTime: Date = .distantPast
+    internal var lastThresholdCheckTime: Date = .distantPast
     internal var cachedLibraryCategories: [LibraryFilterType: [LibraryFilterItem]] = [:]
     internal var libraryCategoriesLoaded = false
     internal let userDefaults = UserDefaults.standard
     internal var securityScopedFolderURLs: [Int64: URL] = [:]
     internal let securityScopedFolderURLsLock = NSLock()
-    private var pendingLibraryReload: DispatchWorkItem?
+    internal var pendingLibraryReload: DispatchWorkItem?
     /// Serializes launch/foreground reconciliation. Scene-phase transitions can
     /// arrive again while the filesystem walk is still running; the runner
     /// keeps them to one pass at a time plus one follow-up.
@@ -92,7 +92,22 @@ class LibraryManager: ObservableObject {
     ///     `startLaunchWork()`, once its first screen is up.
     init(databaseManager: DatabaseManager, deferLaunchWork: Bool = false) {
         self.databaseManager = databaseManager
+        observeScanActivity()
 
+        loadMusicLibrary()
+
+        if !deferLaunchWork {
+            startLaunchWork()
+        }
+
+        registerInitialScanObservers()
+    }
+
+    isolated deinit {
+        releaseSecurityScopedAccess { _ in true }
+    }
+
+    private func observeScanActivity() {
         // Observe database manager scanning state (mirrored from its
         // main-actor `ScanActivityObservation`).
         databaseManager.scanActivity.$isScanning
@@ -102,47 +117,20 @@ class LibraryManager: ObservableObject {
         databaseManager.scanActivity.$scanStatusMessage
             .receive(on: DispatchQueue.main)
             .assign(to: &$scanStatusMessage)
+    }
 
-        loadMusicLibrary()
-
-        if !deferLaunchWork {
-            startLaunchWork()
+    private func registerInitialScanObservers() {
+        let observers: [(Notification.Name, Selector)] = [
+            (.initialScanStarted, #selector(handleInitialScanStarted)),
+            (.checkInitialScanThreshold, #selector(handleCheckInitialScanThreshold)),
+            (.initialScanCompleted, #selector(handleInitialScanCompleted)),
+            (.foldersAddedToDatabase, #selector(handleFoldersAddedToDatabase)),
+        ]
+        for (name, selector) in observers {
+            NotificationCenter.default.addObserver(self, selector: selector, name: name, object: nil)
         }
-
-        // Observe initial scan events
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleInitialScanStarted),
-            name: .initialScanStarted,
-            object: nil
-        )
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleCheckInitialScanThreshold),
-            name: .checkInitialScanThreshold,
-            object: nil
-        )
-        
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleInitialScanCompleted),
-            name: .initialScanCompleted,
-            object: nil
-        )
-        
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleFoldersAddedToDatabase),
-            name: .foldersAddedToDatabase,
-            object: nil
-        )
     }
 
-    isolated deinit {
-        releaseSecurityScopedAccess { _ in true }
-    }
-    
     internal func updateTotalCounts(notify: Bool = true) {
         totalTrackCount = databaseManager.getTotalTrackCount()
         artistCount = databaseManager.getArtistCount()
@@ -159,123 +147,6 @@ class LibraryManager: ObservableObject {
         artistCount = artists
         albumCount = albums
         countsLoaded = true
-    }
-
-    /// Debounced library reload to coalesce rapid completion events
-    func scheduleLibraryReload(delay: TimeInterval = 0.3) {
-        pendingLibraryReload?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self = self else { return }
-            self.refreshLibraryCategories()
-            self.loadMusicLibrary()
-            self.updateTotalCounts()
-        }
-        pendingLibraryReload = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
-    }
-
-    /// Check if we've reached the track threshold during initial onboarding scan
-    func checkInitialScanThreshold() {
-        guard isInitialOnboardingScan else { return }
-        
-        // Check threshold only if not already reached
-        if !hasReachedInitialScanThreshold {
-            updateTotalCounts(notify: false)
-
-            let currentCount = totalTrackCount
-            if currentCount >= Self.initialScanTrackThreshold {
-                Logger.info("Initial scan threshold reached: \(currentCount) tracks")
-                hasReachedInitialScanThreshold = true
-                
-                // Refresh library data so UI can populate (debounced to coalesce with scan completion)
-                scheduleLibraryReload()
-                Task { await refreshDiscoverTracks() }
-            }
-        }
-    }
-
-    // MARK: - Library Categories Cache Management
-
-    /// Load library categories into cache
-    func loadLibraryCategories() {
-        guard !libraryCategoriesLoaded else { return }
-        
-        Logger.info("Loading library categories")
-        let startTime = Date()
-        
-        Task.detached(priority: .userInitiated) { [weak self] in
-            guard let self else { return }
-            let categories = LibraryFilterType.allCases
-            let results = await withTaskGroup(
-                of: (LibraryFilterType, [LibraryFilterItem]).self,
-                returning: [LibraryFilterType: [LibraryFilterItem]].self
-            ) { group in
-                for category in categories {
-                    group.addTask {
-                        let items = self.getLibraryFilterItemsFromDatabase(for: category)
-                        return (category, items)
-                    }
-                }
-                
-                var collectedResults: [LibraryFilterType: [LibraryFilterItem]] = [:]
-                for await (category, items) in group {
-                    collectedResults[category] = items
-                }
-                return collectedResults
-            }
-            
-            await MainActor.run {
-                for (category, items) in results {
-                    self.cachedLibraryCategories[category] = items
-                }
-                self.libraryCategoriesLoaded = true
-                
-                let elapsed = Date().timeIntervalSince(startTime)
-                let itemCounts = self.cachedLibraryCategories.values.map { $0.count }
-                Logger.info(
-                    "Loaded library categories in \(String(format: "%.2f", elapsed))s: \(itemCounts) items total"
-                )
-            }
-        }
-    }
-
-    /// Refresh library categories cache
-    func refreshLibraryCategories() {
-        Logger.info("Refreshing library categories cache")
-        
-        // Clear existing cache
-        cachedLibraryCategories.removeAll()
-        libraryCategoriesLoaded = false
-        
-        // Reload categories
-        loadLibraryCategories()
-        
-        // Notify UI of changes
-        objectWillChange.send()
-    }
-
-    /// Helper method to fetch items from database. `nonisolated`: it only
-    /// touches `databaseManager` (`Sendable`, GRDB pool-backed), which is
-    /// exactly why `loadLibraryCategories()` above fans this out across a
-    /// detached task group instead of doing all seven categories serially
-    /// on the main actor.
-    internal nonisolated func getLibraryFilterItemsFromDatabase(for filterType: LibraryFilterType) -> [LibraryFilterItem] {
-        switch filterType {
-        case .artists:
-            return databaseManager.getArtistFilterItems()
-        case .albumArtists:
-            return databaseManager.getAlbumArtistFilterItems()
-        case .composers:
-            return databaseManager.getComposerFilterItems()
-        case .albums:
-            return databaseManager.getAlbumFilterItems()
-        case .genres:
-            return databaseManager.getGenreFilterItems()
-        case .decades:
-            return databaseManager.getDecadeFilterItems()
-        case .years:
-            return databaseManager.getYearFilterItems()
-        }
     }
 
     // MARK: - Launch Work
@@ -319,56 +190,5 @@ class LibraryManager: ObservableObject {
         // anything keyed by id elsewhere (the iOS search index) needs to know
         // its old bookkeeping no longer applies. See `.libraryDataDidReset`.
         NotificationCenter.default.post(name: .libraryDataDidReset, object: nil)
-    }
-
-    @objc
-    private func handleInitialScanStarted() {
-        DispatchQueue.main.async {
-            self.isInitialOnboardingScan = true
-            self.hasReachedInitialScanThreshold = false
-            Logger.info("Initial onboarding scan started")
-        }
-    }
-
-    @objc
-    private func handleCheckInitialScanThreshold() {
-        DispatchQueue.main.async {
-            let now = Date()
-            
-            guard now.timeIntervalSince(self.lastThresholdCheckTime) >= 1 else {
-                return
-            }
-            self.lastThresholdCheckTime = now
-            
-            self.checkInitialScanThreshold()
-        }
-    }
-    
-    @objc
-    private func handleInitialScanCompleted() {
-        DispatchQueue.main.async {
-            // Only process if we were actually in an initial scan
-            guard self.isInitialOnboardingScan else { return }
-            
-            self.isInitialOnboardingScan = false
-            self.hasReachedInitialScanThreshold = false
-            
-            // Debounced final refresh of all data
-            self.scheduleLibraryReload()
-
-            Logger.info("Initial scan completed, library fully loaded")
-
-            // Fetch artist images after scan
-            ArtistBioManager.shared.fetchMissingArtistImages(using: self)
-        }
-    }
-    
-    @objc
-    private func handleFoldersAddedToDatabase() {
-        DispatchQueue.main.async {
-            // Immediately load folders so UI knows folders exist
-            self.folders = self.databaseManager.getAllFolders()
-            Logger.info("Folders loaded immediately after database insert: \(self.folders.count) folders")
-        }
     }
 }

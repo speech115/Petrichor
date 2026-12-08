@@ -8,45 +8,6 @@
 import Foundation
 import GRDB
 
-actor ScanState {
-    var processedCount = 0
-    var failedFiles: [(url: URL, error: Error)] = []
-    var skippedFiles: [(url: URL, extension: String)] = []
-
-    func incrementProcessed(by count: Int) { processedCount += count }
-    func addFailedFiles(_ files: [(url: URL, error: Error)]) { failedFiles.append(contentsOf: files) }
-    func addSkippedFiles(_ files: [(url: URL, extension: String)]) { skippedFiles.append(contentsOf: files) }
-    func getProcessedCount() -> Int { processedCount }
-    func getFailedFiles() -> [(url: URL, error: Error)] { failedFiles }
-    func getSkippedFiles() -> [(url: URL, extension: String)] { skippedFiles }
-}
-
-struct GlobalScanProgress {
-    let processed: Int
-    let total: Int
-    let added: Int
-    let isInitial: Bool
-}
-
-actor GlobalScanState {
-    let totalFiles: Int
-    let isInitialScan: Bool
-    var processedFiles = 0
-    var tracksAdded = 0
-
-    init(totalFiles: Int, isInitialScan: Bool = false) {
-        self.totalFiles = totalFiles
-        self.isInitialScan = isInitialScan
-    }
-
-    func incrementProcessed(by count: Int) { processedFiles += count }
-    func incrementTracksAdded(by count: Int) { tracksAdded += count }
-
-    func getProgress() -> GlobalScanProgress {
-        GlobalScanProgress(processed: processedFiles, total: totalFiles, added: tracksAdded, isInitial: isInitialScan)
-    }
-}
-
 extension DatabaseManager {
     func scanFoldersForTracks(
         _ folders: [Folder],
@@ -147,18 +108,35 @@ extension DatabaseManager {
             supportedExtensions: supportedExtensions,
             deferArtworkLoading: isSlowFS
         )
-        logAndRecordEnumeration(enumeration, for: folder, scanState: scanState)
+        logEnumeration(enumeration, for: folder)
         await scanState.addSkippedFiles(enumeration.unsupportedFiles)
-        let (existingTracksByPath, albumIdsMissingArtwork) = try await loadFolderScanContext(
-            folderId: folderId,
-            folderName: folder.name
-        )
+
         // Tracks absent from disk survive on purpose (ADR-0001).
         if enumeration.musicFiles.isEmpty {
             try await updateFolderTrackCount(folder)
             return
         }
 
+        try await scanEnumeratedFiles(
+            enumeration,
+            folder: folder,
+            folderId: folderId,
+            hardRefresh: hardRefresh,
+            scanState: scanState,
+            globalScanState: globalScanState
+        )
+        try await finalizeScan(folderId: folderId, folder: folder, scanState: scanState)
+    }
+
+    private func scanEnumeratedFiles(
+        _ enumeration: FolderEnumerationResult,
+        folder: Folder,
+        folderId: Int64,
+        hardRefresh: Bool,
+        scanState: ScanState,
+        globalScanState: GlobalScanState?
+    ) async throws {
+        let context = try await loadFolderScanContext(folderId: folderId, folderName: folder.name)
         try await processMusicFilesInBatches(
             musicFiles: enumeration.musicFiles,
             folderId: folderId,
@@ -166,15 +144,14 @@ extension DatabaseManager {
             artworkPaths: enumeration.artworkPaths,
             folderName: folder.name,
             hardRefresh: hardRefresh,
-            existingTracksByPath: existingTracksByPath,
-            albumIdsMissingArtwork: albumIdsMissingArtwork,
+            existingTracksByPath: context.0,
+            albumIdsMissingArtwork: context.1,
             scanState: scanState,
             globalScanState: globalScanState
         )
-        try await finalizeScan(folderId: folderId, folder: folder, scanState: scanState)
     }
 
-    private func logAndRecordEnumeration(_ enumeration: FolderEnumerationResult, for folder: Folder, scanState: ScanState) {
+    private func logEnumeration(_ enumeration: FolderEnumerationResult, for folder: Folder) {
         if !enumeration.failedPaths.isEmpty {
             let sample = enumeration.failedPaths.prefix(3).joined(separator: ", ")
             Logger.warning("Incomplete scan of \(folder.name); skipped unreadable paths: \(sample)")

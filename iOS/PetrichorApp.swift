@@ -30,7 +30,8 @@ extension Color {
 @main
 struct PetrichorApp: App {
     @StateObject private var launch: AppLaunch<AppCoordinator>
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.scenePhase)
+    private var scenePhase
 
     // Home, the tab on screen at launch, has its first frame ready before the
     // tab interface appears. Discover and playlist covers follow right after,
@@ -48,6 +49,29 @@ struct PetrichorApp: App {
     private static let signposter = OSSignposter(subsystem: "org.Petrichor.ios", category: .pointsOfInterest)
 
     init() {
+        Self.seedDebugFixturesIfNeeded()
+
+        // Settings shows this toggle on by default; without the registered
+        // default, track queries read it as off and list duplicates.
+        UserDefaults.standard.register(defaults: ["hideDuplicateTracks": true])
+        GestureTips.configure()
+
+        _launch = StateObject(wrappedValue: AppLaunch { databaseManager in
+            let coordinator = AppCoordinator(databaseManager: databaseManager, deferLaunchWork: true)
+            // Control Center buttons run their intents here, in the app's process.
+            PlaybackControlActions.playPause = { [playbackManager = coordinator.playbackManager] in
+                playbackManager.togglePlayPause()
+            }
+            PlaybackControlActions.nextTrack = { [playlistManager = coordinator.playlistManager] in
+                playlistManager.playNextTrack()
+            }
+            return coordinator
+        } didReset: { coordinator in
+            SpotlightIndexer.scheduleReset(with: coordinator.libraryManager.databaseManager)
+        })
+    }
+
+    private static func seedDebugFixturesIfNeeded() {
         #if DEBUG
         // UI tests are self-sufficient: launched with `--uitest-seed-fixtures`,
         // the app seeds Documents/Music with the smoke-test fixtures before
@@ -72,25 +96,6 @@ struct PetrichorApp: App {
         }
         PerfFrameMonitor.startIfEnabled()
         #endif
-
-        // Settings shows this toggle on by default; without the registered
-        // default, track queries read it as off and list duplicates.
-        UserDefaults.standard.register(defaults: ["hideDuplicateTracks": true])
-        GestureTips.configure()
-
-        _launch = StateObject(wrappedValue: AppLaunch { databaseManager in
-            let coordinator = AppCoordinator(databaseManager: databaseManager, deferLaunchWork: true)
-            // Control Center buttons run their intents here, in the app's process.
-            PlaybackControlActions.playPause = { [playbackManager = coordinator.playbackManager] in
-                playbackManager.togglePlayPause()
-            }
-            PlaybackControlActions.nextTrack = { [playlistManager = coordinator.playlistManager] in
-                playlistManager.playNextTrack()
-            }
-            return coordinator
-        } didReset: { coordinator in
-            SpotlightIndexer.scheduleReset(with: coordinator.libraryManager.databaseManager)
-        })
     }
 
     var body: some Scene {
@@ -117,48 +122,7 @@ struct PetrichorApp: App {
                 Color(uiColor: .systemBackground).ignoresSafeArea()
             }
         }
-            .task {
-                guard !isInterfacePrepared else { return }
-                let library = appCoordinator.libraryManager
-                let cache = LibraryScreenCache.shared
-                let homeInterval = Self.signposter.beginInterval("Prepare Home")
-                _ = await cache.prepareRecentAlbums(library)
-                Self.signposter.endInterval("Prepare Home", homeInterval)
-                guard !Task.isCancelled else { return }
-                let homeReady = ContinuousClock.now
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { isInterfacePrepared = true }
-
-                // The other tabs are prepared before one can realistically be
-                // tapped; ContentView's own tasks join these same runs.
-                async let discover: Void = cache.prepareDiscover(library)
-                async let previews: Void = cache.preparePlaylistPreviews(
-                    appCoordinator.playlistManager.playlists,
-                    library: library
-                )
-                let tabsInterval = Self.signposter.beginInterval("Prepare other tabs")
-                _ = await (discover, previews)
-                Self.signposter.endInterval("Prepare other tabs", tabsInterval)
-                Logger.info(
-                    "Launch: Home ready \((homeReady - launchStart).formatted(.units(allowed: [.milliseconds]))) after app init, "
-                        + "other tabs \((ContinuousClock.now - homeReady).formatted(.units(allowed: [.milliseconds]))) later"
-                )
-
-                // Only now the work no screen waits on: it competes for the
-                // database readers and CPU the preparation above needs. The
-                // iOS library is the app's own Documents folder, registered
-                // and reconciled on every launch; it has no folder watcher.
-                // Catches the search-index deletions reconciliation never
-                // causes on its own: folder removal and entity merges, both
-                // of which post `.libraryDataDidChange`. Registered only
-                // now: launch's own entity load posts it too, and checking
-                // the index then read every album and artist row cold while
-                // Home was preparing. See `SpotlightIndexer.observeLibraryChanges()`.
-                SpotlightIndexer.observeLibraryChanges()
-                library.startLaunchWork()
-                library.reconcileInBackground()
-            }
+            .task { await prepareLaunchInterface(appCoordinator) }
             .environmentObject(appCoordinator.playbackManager)
             .environmentObject(appCoordinator.playbackManager.playbackProgressState)
             .environmentObject(appCoordinator.libraryManager)
@@ -174,31 +138,82 @@ struct PetrichorApp: App {
                 if scenePhase == .active { hasAppearedActiveOnce = true }
             }
             .onChange(of: scenePhase) { _, phase in
-                switch phase {
-                case .active:
-                    // Whatever happened in the background (a call, a lock-screen
-                    // button, a missed engine event), the buttons show what the
-                    // player does now.
-                    appCoordinator.playbackManager.refreshAfterReturningToForeground()
-                    guard hasAppearedActiveOnce else {
-                        hasAppearedActiveOnce = true
-                        return
-                    }
-                    // Reconciliation applies the other device's journal
-                    // once the files it names are scanned.
-                    Task(priority: .utility) {
-                        do {
-                            try await appCoordinator.libraryManager.reconcileLibrary()
-                        } catch {
-                            Logger.error("Failed to reconcile the library after returning to foreground: \(error)")
-                        }
-                    }
-                case .background, .inactive:
-                    playbackSaver.save(appCoordinator)
-                @unknown default:
-                    break
-                }
+                handleScenePhaseChange(phase, appCoordinator: appCoordinator)
             }
+    }
+
+    private func prepareLaunchInterface(_ appCoordinator: AppCoordinator) async {
+        guard !isInterfacePrepared else { return }
+        let library = appCoordinator.libraryManager
+        let cache = LibraryScreenCache.shared
+        let homeInterval = Self.signposter.beginInterval("Prepare Home")
+        _ = await cache.prepareRecentAlbums(library)
+        Self.signposter.endInterval("Prepare Home", homeInterval)
+        guard !Task.isCancelled else { return }
+        let homeReady = ContinuousClock.now
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { isInterfacePrepared = true }
+
+        // The other tabs are prepared before one can realistically be
+        // tapped; ContentView's own tasks join these same runs.
+        async let discover: Void = cache.prepareDiscover(library)
+        async let previews: Void = cache.preparePlaylistPreviews(
+            appCoordinator.playlistManager.playlists,
+            library: library
+        )
+        let tabsInterval = Self.signposter.beginInterval("Prepare other tabs")
+        _ = await (discover, previews)
+        Self.signposter.endInterval("Prepare other tabs", tabsInterval)
+        Logger.info(
+            "Launch: Home ready \((homeReady - launchStart).formatted(.units(allowed: [.milliseconds]))) after app init, "
+                + "other tabs \((ContinuousClock.now - homeReady).formatted(.units(allowed: [.milliseconds]))) later"
+        )
+
+        // Only now the work no screen waits on: it competes for the
+        // database readers and CPU the preparation above needs. The
+        // iOS library is the app's own Documents folder, registered
+        // and reconciled on every launch; it has no folder watcher.
+        // Catches the search-index deletions reconciliation never
+        // causes on its own: folder removal and entity merges, both
+        // of which post `.libraryDataDidChange`. Registered only
+        // now: launch's own entity load posts it too, and checking
+        // the index then read every album and artist row cold while
+        // Home was preparing. See `SpotlightIndexer.observeLibraryChanges()`.
+        SpotlightIndexer.observeLibraryChanges()
+        library.startLaunchWork()
+        library.reconcileInBackground()
+    }
+
+    private func handleScenePhaseChange(_ phase: ScenePhase, appCoordinator: AppCoordinator) {
+        switch phase {
+        case .active:
+            // Whatever happened in the background (a call, a lock-screen
+            // button, a missed engine event), the buttons show what the
+            // player does now.
+            appCoordinator.playbackManager.refreshAfterReturningToForeground()
+            guard hasAppearedActiveOnce else {
+                hasAppearedActiveOnce = true
+                return
+            }
+            reconcileAfterForeground(appCoordinator.libraryManager)
+        case .background, .inactive:
+            playbackSaver.save(appCoordinator)
+        @unknown default:
+            break
+        }
+    }
+
+    private func reconcileAfterForeground(_ libraryManager: LibraryManager) {
+        // Reconciliation applies the other device's journal
+        // once the files it names are scanned.
+        Task(priority: .utility) {
+            do {
+                try await libraryManager.reconcileLibrary()
+            } catch {
+                Logger.error("Failed to reconcile the library after returning to foreground: \(error)")
+            }
+        }
     }
 }
 

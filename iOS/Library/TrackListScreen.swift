@@ -20,39 +20,40 @@ struct TrackListScreen<Header: View, Row: View>: View {
     let sectioner: @Sendable ([Track]) -> [IndexedSection<Track>]
     /// Live manager-owned rows, when available, remain authoritative for
     /// playlists whose membership can change without a library revision.
-    var initialRows: [Track]? = nil
+    var initialRows: [Track]?
     /// Whether the alphabet index bar is shown (multi-section lists only).
     var isIndexed = false
     /// `.plain` for single-section lists, `.insetGrouped` otherwise.
     var usesPlainStyle = false
     /// Optional title of the header section (e.g. "Folders").
-    var headerTitle: String? = nil
+    var headerTitle: String?
     /// Whether the header section can appear; hosts with conditional headers
     /// (a folder with no subfolders) pass a computed flag.
     var showsHeader = true
     /// Whether the empty state can appear; hosts with their own empty logic
     /// (a folder that still has subfolders) pass `false`.
     var showEmptyState = true
-    var emptyTitle: String = String(localized: "No Tracks")
+    var emptyTitle = String(localized: "No Tracks")
     var emptyIcon: String = Icons.musicNote
     /// Called with the loaded rows after every (re)load, so hosts can derive
     /// state from rows without re-querying (e.g. a toolbar action's
     /// disabled flag).
-    var onRowsChange: (([Track]) -> Void)? = nil
+    var onRowsChange: (([Track]) -> Void)?
     /// Drag-to-reorder and swipe-to-delete for single-section hosts that own
     /// their order (a regular playlist). Offsets are positions in that
     /// section's rows.
-    var onMove: ((IndexSet, Int) -> Void)? = nil
-    var onDelete: ((IndexSet) -> Void)? = nil
+    var onMove: ((IndexSet, Int) -> Void)?
+    var onDelete: ((IndexSet) -> Void)?
     /// Sections after the tracks (an album's credits and shelf). Type-erased
     /// so the other hosts need not name a footer type; plain lists only.
-    var footer: (([Track]) -> AnyView)? = nil
+    var footer: (([Track]) -> AnyView)?
 
     @ViewBuilder var header: ([Track]) -> Header?
     @ViewBuilder var row: (Track, [Track]) -> Row
 
     @EnvironmentObject private var libraryManager: LibraryManager
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.dynamicTypeSize)
+    private var dynamicTypeSize
 
     @ObservedObject private var screenCache = LibraryScreenCache.shared
 

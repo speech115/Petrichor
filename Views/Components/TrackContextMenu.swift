@@ -50,16 +50,7 @@ enum TrackContextMenu {
         }
 
         let allFavorited = tracks.allSatisfy { $0.isFavorite }
-        var items: [ContextMenuItem] = [
-            .button(title: String(localized: "Play"), icon: "play") {
-                if let firstTrack = tracks.first {
-                    playlistManager.playTrack(firstTrack, fromTracks: tracks)
-                }
-            },
-            .divider,
-            playlistMenu(adding: tracks, playlistManager: playlistManager),
-            .divider
-        ]
+        var items = playbackAndPlaylistPrefix(for: tracks, playlistManager: playlistManager)
         items += queueItems(for: tracks, playlistManager: playlistManager)
         items += [
             .divider,
@@ -70,12 +61,26 @@ enum TrackContextMenu {
         if case .playlist(let playlist) = currentContext, playlist.type == .regular {
             items.append(.divider)
             items.append(.button(title: String(localized: "Remove from Playlist"), role: .destructive) {
-                Task {
-                    await playlistManager.removeTracksFromPlaylist(tracks: tracks, playlistID: playlist.id)
-                }
+                Task { await playlistManager.removeTracksFromPlaylist(tracks: tracks, playlistID: playlist.id) }
             })
         }
         return items
+    }
+
+    private static func playbackAndPlaylistPrefix(
+        for tracks: [Track],
+        playlistManager: PlaylistManager
+    ) -> [ContextMenuItem] {
+        [
+            .button(title: String(localized: "Play"), icon: "play") {
+                if let firstTrack = tracks.first {
+                    playlistManager.playTrack(firstTrack, fromTracks: tracks)
+                }
+            },
+            .divider,
+            playlistMenu(adding: tracks, playlistManager: playlistManager),
+            .divider
+        ]
     }
 
     /// The player's "…" menu: the song's own groups, without playback.
@@ -180,7 +185,7 @@ enum TrackContextMenu {
     }
 
     private static func postGoToNotification(filterType: LibraryFilterType, filterValue: String, albumId: Int64? = nil) {
-        var userInfo: [String: Any] = [
+        var userInfo: [AnyHashable: Any] = [
             "filterType": filterType,
             "filterValue": filterValue
         ]

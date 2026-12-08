@@ -11,64 +11,26 @@ import PetrichorCore
 import SwiftUI
 import TipKit
 
-private enum LyricsLoadState {
-    case loading
-    case loaded(lines: [LyricLine], hasTimed: Bool)
-    case empty(error: NSError?)
-
-    init(lines: [LyricLine], hasTimed: Bool) {
-        if lines.isEmpty {
-            self = .empty(error: nil)
-        } else {
-            self = .loaded(lines: lines, hasTimed: hasTimed)
-        }
-    }
-
-    var lines: [LyricLine] {
-        if case .loaded(let lines, _) = self { return lines }
-        return []
-    }
-
-    var hasTimedLyrics: Bool {
-        if case .loaded(_, let hasTimed) = self { return hasTimed }
-        return false
-    }
-}
-
-private enum PlayheadFollowMode {
-    case following
-    case pausedByReader(Task<Void, Never>?)
-
-    var isFollowing: Bool {
-        if case .following = self { return true }
-        return false
-    }
-
-    func cancelTask() {
-        if case .pausedByReader(let task) = self {
-            task?.cancel()
-        }
-    }
-}
-
 struct NowPlayingLyricsPanel: View {
-    @EnvironmentObject private var libraryManager: LibraryManager
+    @EnvironmentObject var libraryManager: LibraryManager
     let playbackManager: PlaybackManager
-    @ObservedObject private var playbackPresentation: PlaybackPresentationObservation
-    private let playbackProgressState: PlaybackProgressState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject var playbackPresentation: PlaybackPresentationObservation
+    let playbackProgressState: PlaybackProgressState
+    @Environment(\.accessibilityReduceMotion)
+    private var reduceMotion
 
-    @State private var loadState: LyricsLoadState = .loading
-    @AppStorage("onlineLyricsEnabled") private var onlineLyricsEnabled = false
-    @State private var currentLineIndex = -1
+    @State var loadState: LyricsLoadState = .loading
+    @AppStorage("onlineLyricsEnabled")
+    private var onlineLyricsEnabled = false
+    @State var currentLineIndex = -1
     /// Off while the reader scrolls the lyrics by hand, so the next line
     /// change doesn't yank the text out from under the finger.
-    @State private var followMode: PlayheadFollowMode = .following
+    @State var followMode: PlayheadFollowMode = .following
     /// Where the singing is: the active line's index plus how far through it
     /// the playhead is. One value for the whole text, so crossing into the
     /// next line keeps moving forward instead of sweeping the fill back from
     /// the previous line's 1 to the new line's 0.
-    @State private var sungPosition: Double = -1
+    @State var sungPosition: Double = -1
     private let tapTip = LyricsTapTip()
 
     /// How long the lyrics stay where the reader left them before following
@@ -81,7 +43,7 @@ struct NowPlayingLyricsPanel: View {
         playbackProgressState = playbackManager.playbackProgressState
     }
 
-    private var currentTrack: Track? {
+    var currentTrack: Track? {
         playbackPresentation.currentTrack
     }
 
@@ -235,80 +197,5 @@ struct NowPlayingLyricsPanel: View {
 
     private var scrollAnimation: Animation? {
         reduceMotion ? nil : .easeInOut(duration: 0.32)
-    }
-
-    // MARK: - Helper Methods
-
-    private func loadLyricsForCurrentTrack(forceReload: Bool = false) {
-        guard let track = currentTrack else {
-            loadState = .empty(error: nil)
-            return
-        }
-
-        currentLineIndex = -1
-        sungPosition = -1
-        followMode.cancelTask()
-        followMode = .following
-        let loadedTrackId = track.id
-
-        if !forceReload, let cached = libraryManager.cachedLyrics(for: loadedTrackId) {
-            loadState = LyricsLoadState(lines: cached.lines, hasTimed: cached.hasTimed)
-            updateCurrentLine(for: playbackProgressState.currentTime)
-            return
-        }
-
-        loadState = .loading
-
-        Task {
-            do {
-                // Shared cache + single-flight: concurrent lyrics views (main window,
-                // mini player, immersive) for the same track load only once.
-                let result = try await libraryManager.lyrics(
-                    for: track,
-                    forceReload: forceReload
-                )
-
-                await MainActor.run {
-                    guard currentTrack?.id == loadedTrackId else { return }
-                    loadState = LyricsLoadState(lines: result.lines, hasTimed: result.hasTimed)
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                await MainActor.run {
-                    guard currentTrack?.id == loadedTrackId else { return }
-                    loadState = .empty(error: error as NSError)
-                }
-            }
-        }
-    }
-
-    /// Determine the current lyric line based on playback time.
-    /// Only executed for timed lyrics; for untimed lyrics this does nothing.
-    private func updateCurrentLine(for time: TimeInterval) {
-        let lines = loadState.lines
-        guard loadState.hasTimedLyrics, !lines.isEmpty else { return }
-
-        let newIndex = LyricsTimeline.activeLineIndex(in: lines, at: time)
-
-        // Written plainly: the highlight and the scroll each declare their own
-        // animation. Wrapping the index change here layered a third transaction
-        // over both and drove them at different speeds.
-        if newIndex != currentLineIndex {
-            currentLineIndex = newIndex
-        }
-
-        // The playhead arrives once per sample. The fill heads for where the
-        // song will be by the next one, so it sweeps on time; paused, it stops.
-        let interval = playbackProgressState.sampleInterval
-        let isPlaying = playbackPresentation.isPlaying
-        let queryTime = isPlaying ? time + interval : time
-        let position = newIndex < 0
-            ? -1
-            : Double(newIndex) + LyricsTimeline.lineProgress(in: lines, index: newIndex, at: queryTime)
-        let isSweep = isPlaying && position >= sungPosition && position - sungPosition < 2
-        withAnimation(isSweep ? .linear(duration: interval) : nil) {
-            sungPosition = position
-        }
     }
 }

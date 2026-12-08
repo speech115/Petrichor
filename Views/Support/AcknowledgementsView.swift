@@ -99,30 +99,31 @@ enum MarkdownBlock {
         return parse(contents)
     }
 
+    private static let prefixMappings: [(prefix: String, makeBlock: (String) -> MarkdownBlock)] = [
+        ("#### ", MarkdownBlock.minorHeading),
+        ("### ", MarkdownBlock.subheading),
+        ("## ", MarkdownBlock.heading),
+        ("# ", MarkdownBlock.title),
+        ("- ", MarkdownBlock.bullet),
+    ]
+
     /// Splits the document line-by-line into blocks. Paragraphs in the source are
     /// expected to be single (unwrapped) lines.
     static func parse(_ markdown: String) -> [MarkdownBlock] {
-        markdown.components(separatedBy: .newlines).map { rawLine in
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
+        markdown.components(separatedBy: .newlines).map(parseLine)
+    }
 
-            if line.isEmpty {
-                return .spacer
-            } else if line == "---" {
-                return .divider
-            } else if let rest = line.dropPrefix("#### ") {
-                return .minorHeading(rest)
-            } else if let rest = line.dropPrefix("### ") {
-                return .subheading(rest)
-            } else if let rest = line.dropPrefix("## ") {
-                return .heading(rest)
-            } else if let rest = line.dropPrefix("# ") {
-                return .title(rest)
-            } else if let rest = line.dropPrefix("- ") {
-                return .bullet(rest)
-            } else {
-                return .paragraph(line)
+    private static func parseLine(_ rawLine: String) -> MarkdownBlock {
+        let line = rawLine.trimmingCharacters(in: .whitespaces)
+        if line.isEmpty { return .spacer }
+        if line == "---" { return .divider }
+
+        for mapping in prefixMappings {
+            if let rest = line.dropPrefix(mapping.prefix) {
+                return mapping.makeBlock(rest)
             }
         }
+        return .paragraph(line)
     }
 }
 

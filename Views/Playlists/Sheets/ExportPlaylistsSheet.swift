@@ -4,10 +4,10 @@ struct ExportPlaylistsSheet: View {
     @EnvironmentObject var playlistManager: PlaylistManager
     @Binding var isPresented: Bool
 
-    @State private var selectedPlaylistIds: Set<UUID> = []
-    @State private var selectAll: Bool = false
+    @State var selectedPlaylistIds: Set<UUID> = []
+    @State var selectAll: Bool = false
 
-    private var exportablePlaylists: [Playlist] {
+    var exportablePlaylists: [Playlist] {
         playlistManager.playlists
     }
 
@@ -127,21 +127,9 @@ struct ExportPlaylistsSheet: View {
 
     private func playlistRow(_ playlist: Playlist) -> some View {
         HStack(spacing: 12) {
-            Toggle(isOn: Binding(
-                get: { selectedPlaylistIds.contains(playlist.id) },
-                set: { isSelected in
-                    if isSelected {
-                        selectedPlaylistIds.insert(playlist.id)
-                    } else {
-                        selectedPlaylistIds.remove(playlist.id)
-                        selectAll = false
-                    }
-                    updateSelectAllState()
-                }
-            )) {
-                EmptyView()
-            }
-            .toggleStyle(.checkbox)
+            Toggle("", isOn: playlistRowBinding(for: playlist.id))
+                .labelsHidden()
+                .toggleStyle(.checkbox)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(DefaultPlaylists.displayName(for: playlist))
@@ -163,6 +151,21 @@ struct ExportPlaylistsSheet: View {
         }
     }
 
+    private func playlistRowBinding(for playlistId: UUID) -> Binding<Bool> {
+        Binding(
+            get: { selectedPlaylistIds.contains(playlistId) },
+            set: { isSelected in
+                if isSelected {
+                    selectedPlaylistIds.insert(playlistId)
+                } else {
+                    selectedPlaylistIds.remove(playlistId)
+                    selectAll = false
+                }
+                updateSelectAllState()
+            }
+        )
+    }
+
     // MARK: - Footer
 
     private var sheetFooter: some View {
@@ -181,86 +184,6 @@ struct ExportPlaylistsSheet: View {
             .disabled(selectedCount == 0)
         }
         .padding()
-    }
-
-    // MARK: - Actions
-
-    private func selectAllPlaylists() {
-        selectedPlaylistIds = Set(exportablePlaylists.map { $0.id })
-        selectAll = true
-    }
-
-    private func deselectAllPlaylists() {
-        selectedPlaylistIds.removeAll()
-        selectAll = false
-    }
-
-    private func toggleSelection(for playlistId: UUID) {
-        if selectedPlaylistIds.contains(playlistId) {
-            selectedPlaylistIds.remove(playlistId)
-            selectAll = false
-        } else {
-            selectedPlaylistIds.insert(playlistId)
-        }
-        updateSelectAllState()
-    }
-
-    private func updateSelectAllState() {
-        selectAll = selectedPlaylistIds.count == exportablePlaylists.count
-    }
-
-    private func exportSelectedPlaylists() {
-        guard !selectedPlaylistIds.isEmpty else { return }
-
-        let playlistsToExport = exportablePlaylists.filter { selectedPlaylistIds.contains($0.id) }
-
-        let panel = NSOpenPanel()
-        panel.title = String(localized: "Export Playlists")
-        panel.message = String(localized: "Choose where to save \(playlistsToExport.count) playlist files")
-        panel.prompt = String(localized: "Export")
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-
-        panel.begin { response in
-            guard response == .OK, let directoryURL = panel.url else { return }
-
-            isPresented = false
-            NotificationManager.shared.startActivity(String(localized: "Exporting playlists..."))
-
-            Task {
-                let result = await playlistManager.exportPlaylists(playlistsToExport, to: directoryURL)
-
-                await MainActor.run {
-                    NotificationManager.shared.stopActivity()
-                    showExportNotifications(result: result, directory: directoryURL)
-                }
-            }
-        }
-
-    }
-
-    private func showExportNotifications(result: BulkExportResult, directory: URL) {
-        var notifications: [(type: NotificationType, message: String)] = []
-
-        for (playlistName, error) in result.failed {
-            notifications.append((.error, String(localized: "Failed to export '\(playlistName)': \(error.localizedDescription)")))
-        }
-
-        if result.successful > 0 {
-            let message = String(localized: "Exported \(result.successful) playlists to \(directory.lastPathComponent)")
-            notifications.append((.info, message))
-        }
-
-        if result.totalPlaylists > 0 && result.successful == 0 {
-            let message = String(localized: "Failed to export all \(result.totalPlaylists) playlists")
-            notifications.append((.error, message))
-        }
-
-        for notification in notifications {
-            NotificationManager.shared.addMessage(notification.type, notification.message)
-        }
     }
 }
 

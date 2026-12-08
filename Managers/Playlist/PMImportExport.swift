@@ -6,80 +6,6 @@
 
 import Foundation
 
-// MARK: - Import/Export Result Types
-
-enum M3UImportError: Error, LocalizedError {
-    case fileReadFailed(filename: String)
-    case emptyFile(filename: String)
-    
-    var errorDescription: String? {
-        switch self {
-        case .fileReadFailed(let filename):
-            return "Could not read file '\(filename)'"
-        case .emptyFile(let filename):
-            return "File '\(filename)' contains no tracks"
-        }
-    }
-}
-
-struct PlaylistImportResult {
-    let playlistName: String
-    let totalTracksInFile: Int
-    let tracksAdded: Int
-    let tracksMissing: [String]
-    let error: Error?
-    
-    var isSuccess: Bool {
-        error == nil && tracksAdded > 0
-    }
-    
-    var hasWarnings: Bool {
-        error == nil && !tracksMissing.isEmpty && tracksAdded > 0
-    }
-    
-    var isCompleteFailure: Bool {
-        error != nil || (tracksAdded == 0 && totalTracksInFile > 0)
-    }
-}
-
-struct BulkImportResult {
-    let results: [PlaylistImportResult]
-    
-    var totalFiles: Int { results.count }
-    var successful: Int { results.filter { $0.isSuccess && !$0.hasWarnings }.count }
-    var withWarnings: Int { results.filter { $0.hasWarnings }.count }
-    var failed: Int { results.filter { $0.isCompleteFailure }.count }
-    var totalTracksImported: Int { results.reduce(0) { $0 + $1.tracksAdded } }
-    var totalTracksMissing: Int { results.reduce(0) { $0 + $1.tracksMissing.count } }
-}
-
-struct PlaylistExportResult {
-    let playlistName: String
-    let error: Error?
-    
-    var isSuccess: Bool { error == nil }
-}
-
-struct BulkExportResult {
-    let results: [PlaylistExportResult]
-    
-    var totalPlaylists: Int { results.count }
-    var successful: Int { results.filter { $0.isSuccess }.count }
-    var failed: [(playlist: String, error: Error)] {
-        results.filter { !$0.isSuccess }.compactMap { result in
-            guard let error = result.error else { return nil }
-            return (result.playlistName, error)
-        }
-    }
-}
-
-private enum M3UFormat {
-    static let header = "#EXTM3U"
-    static let infoPrefix = "#EXTINF:"
-    static let commentPrefix = "#"
-    static let lineEnding = "\r\n"
-}
-
 // MARK: - PlaylistManager Extension
 
 extension PlaylistManager {
@@ -153,7 +79,6 @@ extension PlaylistManager {
         replacingExisting: Bool = false
     ) async -> PlaylistImportResult {
         let trackPaths = parseM3UContent(content)
-        
         guard !trackPaths.isEmpty else {
             Logger.error("Empty M3U file: \(playlistName)")
             return PlaylistImportResult(
@@ -164,7 +89,6 @@ extension PlaylistManager {
                 error: M3UImportError.emptyFile(filename: "\(playlistName).m3u")
             )
         }
-        
         guard let dbManager = libraryManager?.databaseManager else {
             Logger.error("Import failed - '\(playlistName)': no database manager")
             return PlaylistImportResult(
@@ -175,61 +99,87 @@ extension PlaylistManager {
                 error: nil
             )
         }
-
-        let resolved = await M3UTrackResolver.resolveTracks(
-            for: trackPaths,
+        return await resolveAndSaveImportedPlaylist(
+            trackPaths: trackPaths,
+            playlistName: playlistName,
+            usedNames: usedNames,
             sourceDirectory: sourceDirectory,
-            using: dbManager.m3uQuery()
+            replacingExisting: replacingExisting,
+            using: dbManager
         )
-        // One result per entry, in M3U order: matched tracks and the entries
-        // that stayed unmatched (missing file, refused ambiguity).
-        let matchedTracks = resolved.compactMap { $0 }
-        let unmatchedPaths = zip(trackPaths, resolved).compactMap { path, track in
-            track == nil ? path : nil
-        }
+    }
 
-        guard !matchedTracks.isEmpty else {
+    private func resolveAndSaveImportedPlaylist(
+        trackPaths: [String],
+        playlistName: String,
+        usedNames: Set<String>,
+        sourceDirectory: URL?,
+        replacingExisting: Bool,
+        using dbManager: DatabaseManager
+    ) async -> PlaylistImportResult {
+        let resolved = await M3UTrackResolver.resolveTracks(for: trackPaths, sourceDirectory: sourceDirectory, using: dbManager.m3uQuery())
+        let matched = resolved.compactMap { $0 }
+        let unmatched = zip(trackPaths, resolved).compactMap { $1 == nil ? $0 : nil }
+        guard !matched.isEmpty else {
             Logger.error("Import failed - '\(playlistName)': 0/\(trackPaths.count) tracks found in library")
             return PlaylistImportResult(
                 playlistName: playlistName,
                 totalTracksInFile: trackPaths.count,
                 tracksAdded: 0,
-                tracksMissing: unmatchedPaths,
+                tracksMissing: unmatched,
                 error: nil
             )
         }
+        logPartialImport(playlistName: playlistName, matchedCount: matched.count, totalCount: trackPaths.count, unmatchedPaths: unmatched)
+        let finalName = await persistImportedPlaylist(
+            baseName: playlistName,
+            usedNames: usedNames,
+            tracks: matched,
+            replacingExisting: replacingExisting
+        )
+        return PlaylistImportResult(
+            playlistName: finalName,
+            totalTracksInFile: trackPaths.count,
+            tracksAdded: matched.count,
+            tracksMissing: unmatched,
+            error: nil
+        )
+    }
 
-        if !unmatchedPaths.isEmpty {
-            let sample = unmatchedPaths.prefix(3).joined(separator: ", ")
-            let more = unmatchedPaths.count > 3 ? " (+\(unmatchedPaths.count - 3) more)" : ""
-            let message = """
-                Partial import - '\(playlistName)': \(matchedTracks.count)/\(trackPaths.count) \
-                tracks. Missing: \(sample)\(more)
-                """
-            Logger.warning(message)
-        }
+    private func logPartialImport(
+        playlistName: String,
+        matchedCount: Int,
+        totalCount: Int,
+        unmatchedPaths: [String]
+    ) {
+        guard !unmatchedPaths.isEmpty else { return }
+        let sample = unmatchedPaths.prefix(3).joined(separator: ", ")
+        let more = unmatchedPaths.count > 3 ? " (+\(unmatchedPaths.count - 3) more)" : ""
+        Logger.warning(
+            "Partial import - '\(playlistName)': \(matchedCount)/\(totalCount) tracks. Missing: \(sample)\(more)"
+        )
+    }
 
+    private func persistImportedPlaylist(
+        baseName: String,
+        usedNames: Set<String>,
+        tracks: [Track],
+        replacingExisting: Bool
+    ) async -> String {
         let existingPlaylist = replacingExisting
-            ? await findExistingRegularPlaylist(named: playlistName)
+            ? await findExistingRegularPlaylist(named: baseName)
             : nil
-        let finalPlaylistName = existingPlaylist?.name
-            ?? generateUniquePlaylistName(baseName: playlistName, existingNames: usedNames)
+        let finalName = existingPlaylist?.name
+            ?? generateUniquePlaylistName(baseName: baseName, existingNames: usedNames)
 
         await MainActor.run {
             if let existing = existingPlaylist {
-                replaceImportedPlaylist(existing, with: matchedTracks)
+                replaceImportedPlaylist(existing, with: tracks)
             } else {
-                _ = createPlaylist(name: finalPlaylistName, tracks: matchedTracks)
+                _ = createPlaylist(name: finalName, tracks: tracks)
             }
         }
-        
-        return PlaylistImportResult(
-            playlistName: finalPlaylistName,
-            totalTracksInFile: trackPaths.count,
-            tracksAdded: matchedTracks.count,
-            tracksMissing: unmatchedPaths,
-            error: nil
-        )
+        return finalName
     }
     
     /// The text of an M3U file. A UTF-16 byte order mark is unambiguous and
@@ -305,59 +255,5 @@ extension PlaylistManager {
                 Logger.error("Failed to update imported playlist '\(updated.name)': \(error)")
             }
         }
-    }
-    
-    // MARK: - Export
-    
-    func exportPlaylists(_ playlists: [Playlist], to directoryURL: URL) async -> BulkExportResult {
-        var results: [PlaylistExportResult] = []
-        
-        for playlist in playlists {
-            let filename = FilesystemUtils.sanitizeFilename(playlist.name) + ".m3u"
-            let fileURL = directoryURL.appendingPathComponent(filename)
-            let result = await exportSinglePlaylist(playlist, to: fileURL)
-            results.append(result)
-        }
-        
-        return BulkExportResult(results: results)
-    }
-    
-    private func exportSinglePlaylist(_ playlist: Playlist, to fileURL: URL) async -> PlaylistExportResult {
-        let tracks = playlist.tracks.isEmpty
-            ? await getPlaylistTracks(playlist)
-            : playlist.tracks
-        
-        let m3uContent = generateM3UContent(for: tracks)
-        
-        do {
-            try FilesystemUtils.writeM3UFile(content: m3uContent, to: fileURL)
-            return PlaylistExportResult(
-                playlistName: playlist.name,
-                error: nil
-            )
-        } catch {
-            Logger.error("Failed to export '\(playlist.name)': \(error)")
-            return PlaylistExportResult(
-                playlistName: playlist.name,
-                error: error
-            )
-        }
-    }
-    
-    func generateM3UContent(for tracks: [Track]) -> String {
-        var lines = [M3UFormat.header]
-        
-        for track in tracks {
-            let durationSeconds = Int(track.duration)
-            // A line break inside a tag would end the `#EXTINF` line and turn
-            // the rest of the title into a track entry on the next import.
-            let artistTitle = "\(track.artist) - \(track.title)"
-                .components(separatedBy: .newlines)
-                .joined(separator: " ")
-            lines.append("\(M3UFormat.infoPrefix)\(durationSeconds),\(artistTitle)")
-            lines.append(track.url.path)
-        }
-        
-        return lines.joined(separator: M3UFormat.lineEnding)
     }
 }

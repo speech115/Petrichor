@@ -14,7 +14,8 @@ struct PlayShuffleRow: View {
     let onPlay: () -> Void
     let onShuffle: () -> Void
     var playDisabled = false
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.dynamicTypeSize)
+    private var dynamicTypeSize
 
     var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize

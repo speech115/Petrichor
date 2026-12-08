@@ -7,20 +7,17 @@ struct SearchInputField: NSViewRepresentable {
     @Binding var text: String
     var placeholder: String
     var fontSize: CGFloat
-    var shouldFocus: Bool = false
     var controlSize: NSControl.ControlSize?
     
     init(
         text: Binding<String>,
         placeholder: String = "Search...",
         fontSize: CGFloat = 12,
-        shouldFocus: Bool = false,
         controlSize: NSControl.ControlSize? = nil
     ) {
         self._text = text
         self.placeholder = placeholder
         self.fontSize = fontSize
-        self.shouldFocus = shouldFocus
         self.controlSize = controlSize
     }
     
@@ -41,16 +38,7 @@ struct SearchInputField: NSViewRepresentable {
     func updateNSView(_ nsView: NSSearchField, context: Context) {
         nsView.stringValue = text
         nsView.placeholderString = placeholder
-        
-        if shouldFocus != context.coordinator.lastFocusState {
-            context.coordinator.lastFocusState = shouldFocus
-            if shouldFocus {
-                DispatchQueue.main.async {
-                    nsView.window?.makeFirstResponder(nsView)
-                }
-            }
-        }
-        
+
         // Handle focus resignation
         if context.coordinator.shouldResignFirstResponder {
             nsView.window?.makeFirstResponder(nil)
@@ -65,7 +53,6 @@ struct SearchInputField: NSViewRepresentable {
     class Coordinator: NSObject, NSSearchFieldDelegate {
         var parent: SearchInputField
         var shouldResignFirstResponder = false
-        var lastFocusState = false
         
         init(_ parent: SearchInputField) {
             self.parent = parent
@@ -113,20 +100,17 @@ struct SearchInputField: View {
     @Binding var text: String
     var placeholder: String
     var fontSize: CGFloat
-    var shouldFocus: Bool = false
-    
+
     @FocusState private var isFocused: Bool
-    
+
     init(
         text: Binding<String>,
         placeholder: String = "Search...",
-        fontSize: CGFloat = 12,
-        shouldFocus: Bool = false
+        fontSize: CGFloat = 12
     ) {
         self._text = text
         self.placeholder = placeholder
         self.fontSize = fontSize
-        self.shouldFocus = shouldFocus
     }
     
     var body: some View {
@@ -159,11 +143,6 @@ struct SearchInputField: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(Color.secondary.opacity(0.12))
         )
-        .onChange(of: shouldFocus) { _, should in
-            if should {
-                isFocused = true
-            }
-        }
     }
 }
 #endif

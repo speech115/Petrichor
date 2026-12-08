@@ -122,8 +122,13 @@ final class PerfFrameMonitor {
         let deltaMs = (now - lastTimestamp) * 1000.0
         // Ignore idle gaps when the app was backgrounded or static > 250 ms.
         guard deltaMs < 250 else { return }
-        frameCount += 1
         let targetMs = max(8.33, (link.targetTimestamp - now) * 1000.0)
+        recordFrame(deltaMs: deltaMs, targetMs: targetMs)
+        flushWindowIfNeeded(at: now)
+    }
+
+    private func recordFrame(deltaMs: Double, targetMs: Double) {
+        frameCount += 1
         if deltaMs > worstFrameMs { worstFrameMs = deltaMs }
         if deltaMs > targetMs * 1.5 {
             hitchCount += 1
@@ -132,23 +137,25 @@ final class PerfFrameMonitor {
         if deltaMs > 24.0 {
             severeHitchCount += 1
         }
+    }
+
+    private func flushWindowIfNeeded(at now: CFTimeInterval) {
         let elapsed = now - windowStart
-        if elapsed >= 5.0 {
-            let ratio = elapsed > 0 ? hitchDurationMs / elapsed : 0
-            if hitchCount > 0 {
-                let worst = String(format: "%.1f", self.worstFrameMs)
-                let hitchRatio = String(format: "%.1f", ratio)
-                Self.logger.notice(
-                    "PerfFrames 5s: frames=\(self.frameCount) hitches=\(self.hitchCount) severe=\(self.severeHitchCount) worst=\(worst)ms ratio=\(hitchRatio)ms/s"
-                )
-            }
-            windowStart = now
-            frameCount = 0
-            hitchCount = 0
-            severeHitchCount = 0
-            hitchDurationMs = 0
-            worstFrameMs = 0
+        guard elapsed >= 5.0 else { return }
+        let ratio = elapsed > 0 ? hitchDurationMs / elapsed : 0
+        if hitchCount > 0 {
+            let worst = String(format: "%.1f", self.worstFrameMs)
+            let hitchRatio = String(format: "%.1f", ratio)
+            let summary = "PerfFrames 5s: frames=\(self.frameCount) hitches=\(self.hitchCount) "
+                + "severe=\(self.severeHitchCount) worst=\(worst)ms ratio=\(hitchRatio)ms/s"
+            Self.logger.notice("\(summary, privacy: .public)")
         }
+        windowStart = now
+        frameCount = 0
+        hitchCount = 0
+        severeHitchCount = 0
+        hitchDurationMs = 0
+        worstFrameMs = 0
     }
 }
 #endif

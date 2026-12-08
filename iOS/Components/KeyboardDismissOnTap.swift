@@ -67,13 +67,14 @@ private struct KeyboardDismissOnTap: UIViewRepresentable {
             installedWindow = target
         }
 
-        @objc private func tapped() {
+        @objc
+        private func tapped() {
             installedWindow?.endEditing(true)
             onDismiss()
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            !sequence(first: touch.view, next: { $0?.superview }).contains {
+            !sequence(first: touch.view) { $0?.superview }.contains {
                 $0 is UITextField || $0 is UITextView
             }
         }

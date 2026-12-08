@@ -3,7 +3,6 @@ import SwiftUI
 import AppKit
 
 struct VerticalSlider: View {
-
     @Binding var value: Float
     let label: String
     @State private var isDragging = false

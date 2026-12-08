@@ -34,7 +34,8 @@ extension View {
 }
 
 private struct SettingsZoomSourceModifier: ViewModifier {
-    @Environment(\.settingsZoomNamespace) private var settingsZoomNamespace
+    @Environment(\.settingsZoomNamespace)
+    private var settingsZoomNamespace
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -47,7 +48,8 @@ private struct SettingsZoomSourceModifier: ViewModifier {
 }
 
 private struct SettingsZoomDestinationModifier: ViewModifier {
-    @Environment(\.settingsZoomNamespace) private var settingsZoomNamespace
+    @Environment(\.settingsZoomNamespace)
+    private var settingsZoomNamespace
 
     @ViewBuilder
     func body(content: Content) -> some View {

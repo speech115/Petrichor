@@ -27,57 +27,13 @@ struct TrackTable: NSViewRepresentable {
     /// Text under the last row that scrolls with the page.
     var pageFooter: AnyView?
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> TrackScrollView {
         let coordinator = context.coordinator
-        let table = TrackNSTableView()
-        // Edge to edge, as the Music app's song list: a square selection
-        // across the whole page, the margins kept by the outer columns.
-        table.style = .fullWidth
-        table.backgroundColor = .clear
-        // The table's own horizontal grid instead of zebra stripes; each row
-        // view starts its line at the title's text, as the Music app's lists.
-        table.usesAlternatingRowBackgroundColors = false
-        table.gridStyleMask = .solidHorizontalGridLineMask
-        table.gridColor = .separatorColor
-        // Columns sit nearly edge to edge, as the Music app's: the gaps live
-        // inside the star and "…" columns.
-        table.intercellSpacing = NSSize(width: 3, height: table.intercellSpacing.height)
-        table.allowsMultipleSelection = true
-        table.allowsColumnReordering = layout == .standard
-        table.columnAutoresizingStyle = .noColumnAutoresizing
-        table.rowHeight = rowSize.rowHeight
-        table.target = coordinator
-        table.doubleAction = #selector(Coordinator.doubleClicked)
-        table.onReturn = { [weak coordinator] in coordinator?.performPrimaryAction() }
+        let table = makeTableView(coordinator: coordinator)
+        let header = makeHeaderView(for: table, coordinator: coordinator)
 
-        let menu = NSMenu()
-        menu.delegate = coordinator
-        table.menu = menu
-
-        for column in TrackColumn.all {
-            table.addTableColumn(column.makeTableColumn(sortable: layout == .standard))
-        }
-
-        // The column titles scroll inside `TrackScrollView.contentView` right above
-        // row 0 (no floating system header bar), matching Apple Music. It is still
-        // AppKit's header view, so sorting, column dragging and its menu work natively.
-        table.headerView = nil
-        var header: NSTableHeaderView?
-        if layout == .standard {
-            table.autosaveName = "TrackTableSongs"
-            table.autosaveTableColumns = true
-            let headerView = TrackHeaderView()
-            headerView.tableView = table
-            let headerMenu = NSMenu()
-            headerMenu.delegate = coordinator
-            headerView.menu = headerMenu
-            coordinator.headerMenu = headerMenu
-            header = headerView
-        }
         coordinator.applyColumnVisibility(to: table)
         // Connected after the autosave name: restoring the saved columns also
         // restores a saved sort, which must not reach the app's sort state.
@@ -99,7 +55,45 @@ struct TrackTable: NSViewRepresentable {
         context.coordinator.update(with: self)
     }
 
-    // MARK: - Coordinator
+    private func makeTableView(coordinator: Coordinator) -> TrackNSTableView {
+        let table = TrackNSTableView()
+        table.style = .fullWidth
+        table.backgroundColor = .clear
+        table.usesAlternatingRowBackgroundColors = false
+        table.gridStyleMask = .solidHorizontalGridLineMask
+        table.gridColor = .separatorColor
+        table.intercellSpacing = NSSize(width: 3, height: table.intercellSpacing.height)
+        table.allowsMultipleSelection = true
+        table.allowsColumnReordering = layout == .standard
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        table.rowHeight = rowSize.rowHeight
+        table.target = coordinator
+        table.doubleAction = #selector(Coordinator.doubleClicked)
+        table.onReturn = { [weak coordinator] in coordinator?.performPrimaryAction() }
+
+        let menu = NSMenu()
+        menu.delegate = coordinator
+        table.menu = menu
+
+        for column in TrackColumn.all {
+            table.addTableColumn(column.makeTableColumn(sortable: layout == .standard))
+        }
+        table.headerView = nil
+        return table
+    }
+
+    private func makeHeaderView(for table: TrackNSTableView, coordinator: Coordinator) -> NSTableHeaderView? {
+        guard layout == .standard else { return nil }
+        table.autosaveName = "TrackTableSongs"
+        table.autosaveTableColumns = true
+        let headerView = TrackHeaderView()
+        headerView.tableView = table
+        let headerMenu = NSMenu()
+        headerMenu.delegate = coordinator
+        headerView.menu = headerMenu
+        coordinator.headerMenu = headerMenu
+        return headerView
+    }
 
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
@@ -109,9 +103,9 @@ struct TrackTable: NSViewRepresentable {
         weak var headerMenu: NSMenu?
         var tracks: [Track]
         var appliedRowSize: TableRowSize
-        private var isApplyingState = false
+        var isApplyingState = false
         /// A new list opens at its first row once its tracks arrive.
-        private var scrollsToTopOnLoad = true
+        var scrollsToTopOnLoad = true
 
         init(_ parent: TrackTable) {
             self.parent = parent
@@ -126,42 +120,40 @@ struct TrackTable: NSViewRepresentable {
             tracks = parent.tracks
             guard let table else { return }
 
-            if oldParent.listID != parent.listID {
-                scrollsToTopOnLoad = true
-            }
+            if oldParent.listID != parent.listID { scrollsToTopOnLoad = true }
+            applyTableChanges(table: table, oldParent: oldParent, oldTracks: oldTracks)
 
+            if parent.selection != selectedIDs() { applySelection() }
+            applySortIndicator()
+        }
+
+        private func applyTableChanges(table: NSTableView, oldParent: TrackTable, oldTracks: [Track]) {
             if appliedRowSize != parent.rowSize {
                 appliedRowSize = parent.rowSize
                 table.rowHeight = parent.rowSize.rowHeight
                 reloadAll()
-            } else if oldTracks.count != tracks.count || !oldTracks.elementsEqual(tracks, by: { $0.id == $1.id }) {
+            } else if didTrackIdentityOrNumberingChange(oldParent: oldParent, oldTracks: oldTracks) {
                 if parent.layout == .album {
                     applyColumnVisibility(to: table)
-                    (table as? TrackNSTableView)?.fitColumns(to: table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width)
-                }
-                reloadAll()
-            } else if oldParent.showsTrackNumbers != parent.showsTrackNumbers {
-                if parent.layout == .album {
-                    applyColumnVisibility(to: table)
-                    (table as? TrackNSTableView)?.fitColumns(to: table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width)
+                    let width = table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width
+                    (table as? TrackNSTableView)?.fitColumns(to: width)
                 }
                 reloadAll()
             } else {
-                // Same rows: refresh what is on screen (playing state, favorites).
                 reloadVisibleRows()
             }
+        }
 
-            if parent.selection != selectedIDs() {
-                applySelection()
-            }
-            applySortIndicator()
+        private func didTrackIdentityOrNumberingChange(oldParent: TrackTable, oldTracks: [Track]) -> Bool {
+            oldParent.showsTrackNumbers != parent.showsTrackNumbers
+                || oldTracks.count != tracks.count
+                || !oldTracks.elementsEqual(tracks) { $0.id == $1.id }
         }
 
         /// Keeps the existing row views and refills them: a full `reloadData`
         /// tears every row down and rebuilds it, which is most of a list switch.
-        private func reloadAll() {
+        func reloadAll() {
             guard let table else { return }
-            // Rows dropped past the new end must not report a selection change.
             isApplyingState = true
             table.noteNumberOfRowsChanged()
             isApplyingState = false
@@ -175,7 +167,7 @@ struct TrackTable: NSViewRepresentable {
 
         /// Refills every row that has a view, including the ones prepared just
         /// outside the visible area for scrolling.
-        private func reloadVisibleRows(columns: IndexSet? = nil) {
+        func reloadVisibleRows(columns: IndexSet? = nil) {
             guard let table else { return }
             let visible = table.rows(in: table.preparedContentRect.union(table.visibleRect))
             guard visible.length > 0 else { return }
@@ -185,12 +177,12 @@ struct TrackTable: NSViewRepresentable {
             )
         }
 
-        private func selectedIDs() -> Set<Track.ID> {
+        func selectedIDs() -> Set<Track.ID> {
             guard let table else { return [] }
             return Set(table.selectedRowIndexes.compactMap { tracks.indices.contains($0) ? tracks[$0].id : nil })
         }
 
-        private func applySelection() {
+        func applySelection() {
             guard let table else { return }
             let selection = parent.selection
             let rows = selection.isEmpty
@@ -215,22 +207,14 @@ struct TrackTable: NSViewRepresentable {
             isApplyingState = false
         }
 
-        // MARK: Column visibility
-
         private var visibleColumnIDs: Set<String> {
             switch parent.layout {
             case .standard:
                 return Set(TrackColumn.storedVisibleIDs())
             case .album:
-                // Match Apple Music's album tracklist: favorite gutter, optional track #,
-                // title, time and "…"; show Artist only on multi-artist albums.
                 var ids: Set<String> = ["favorite", "title", "duration", "more"]
-                if parent.showsTrackNumbers {
-                    ids.insert("trackNumber")
-                }
-                if Set(tracks.map(\.displayArtist)).count > 1 {
-                    ids.insert("artist")
-                }
+                if parent.showsTrackNumbers { ids.insert("trackNumber") }
+                if Set(tracks.map(\.displayArtist)).count > 1 { ids.insert("artist") }
                 return ids
             }
         }
@@ -243,689 +227,15 @@ struct TrackTable: NSViewRepresentable {
         }
 
         @objc
-        private func toggleColumn(_ sender: NSMenuItem) {
+        func toggleColumn(_ sender: NSMenuItem) {
             guard let table, let id = sender.representedObject as? String,
                   let column = table.tableColumns.first(where: { $0.identifier.rawValue == id }) else { return }
             column.isHidden.toggle()
             TrackColumn.storeVisibleIDs(table.tableColumns.filter { !$0.isHidden }.map(\.identifier.rawValue))
-            (table as? TrackNSTableView)?.fitColumns(to: table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width)
-            // The subtitle drops what a visible column shows; the separators follow the title.
+            let width = table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width
+            (table as? TrackNSTableView)?.fitColumns(to: width)
             table.reloadData()
-            // The header lives inside `TrackScrollView.contentView`.
             table.enclosingScrollView?.needsLayout = true
         }
-
-        // MARK: Data source and delegate
-
-        func numberOfRows(in tableView: NSTableView) -> Int {
-            tracks.count
-        }
-
-        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-            guard let tableColumn, tracks.indices.contains(row) else { return nil }
-            let track = tracks[row]
-            let isCurrent = isCurrentTrack(track)
-            let font = NSFont.systemFont(ofSize: 13, weight: isCurrent ? .medium : .regular)
-            let digitFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: isCurrent ? .medium : .regular)
-
-            switch tableColumn.identifier.rawValue {
-            case "title":
-                let cell = tableView.reusableCell(TrackTitleCellView.self, id: "title")
-                cell.configure(
-                    track: track,
-                    rowSize: parent.layout == .album ? .compact : parent.rowSize,
-                    isCurrent: isCurrent,
-                    isPlaying: isCurrent && parent.isPlaying,
-                    isSelected: tableView.isRowSelected(row),
-                    subtitle: subtitle(for: track),
-                    database: parent.database
-                ) { [weak self] in
-                    guard let self else { return }
-                    if self.isCurrentTrack(track) {
-                        self.parent.onTogglePlayPause()
-                    } else {
-                        self.parent.onPlayTrack(track)
-                    }
-                }
-                return cell
-            case "favorite":
-                let cell = tableView.reusableCell(FavoriteCellView.self, id: "favorite")
-                let isFavorite = parent.isFavorite(track)
-                cell.configure(isFavorite: isFavorite) { [weak self] in
-                    self?.parent.onToggleFavorite(track, isFavorite)
-                }
-                return cell
-            case "more":
-                let cell = tableView.reusableCell(MoreCellView.self, id: "more")
-                cell.configure { [weak self] button in
-                    self?.showMenu(forRow: row, from: button)
-                }
-                return cell
-            case "artist":
-                let cell = tableView.reusableCell(LinkCellView.self, id: "artist")
-                cell.configure(text: track.displayArtist, font: font) { TrackContextMenu.goToArtist(of: track) }
-                return cell
-            case "album":
-                let cell = tableView.reusableCell(LinkCellView.self, id: "album")
-                cell.configure(text: track.displayAlbum, font: font) { TrackContextMenu.goToAlbum(of: track) }
-                return cell
-            case "trackNumber":
-                let text = parent.showsTrackNumbers ? track.trackNumber.map(String.init) ?? "" : ""
-                return textCell(tableView, "trackNumber", text, digitFont, .secondaryLabelColor, .right)
-            case "discNumber":
-                return textCell(tableView, "discNumber", track.discNumber.map(String.init) ?? "", digitFont, .secondaryLabelColor)
-            case "genre":
-                return textCell(tableView, "genre", track.displayGenre, font, .labelColor)
-            case "year":
-                return textCell(tableView, "year", track.displayYear, font, .labelColor)
-            case "composer":
-                return textCell(tableView, "composer", track.displayComposer, font, .labelColor)
-            case "filename":
-                return textCell(tableView, "filename", track.filename, font, .secondaryLabelColor)
-            case "dateAdded":
-                let text = track.dateAdded.map { Self.dateFormatter.string(from: $0) } ?? ""
-                return textCell(tableView, "dateAdded", text, font, .secondaryLabelColor)
-            case "duration":
-                let text = HelperUtils.formattedDuration(track.duration)
-                return textCell(tableView, "duration", text, digitFont, .secondaryLabelColor, .right)
-            default:
-                return nil
-            }
-        }
-
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-            let rowView = tableView.makeView(withIdentifier: TrackRowView.identifier, owner: nil) as? TrackRowView
-                ?? TrackRowView()
-            rowView.identifier = TrackRowView.identifier
-            (rowView.titleColumn, rowView.textOffset) = separatorInset(in: tableView)
-            rowView.isLastRow = row == tracks.count - 1
-            return rowView
-        }
-
-        /// The separator starts where the title's text does: past the artwork
-        /// or the play button, as in the Music app.
-        private func separatorInset(in tableView: NSTableView) -> (column: Int, offset: CGFloat) {
-            let rowSize = parent.layout == .album ? TableRowSize.compact : parent.rowSize
-            // The label's own inset puts the glyphs 2 pt past its frame.
-            return (
-                tableView.column(withIdentifier: NSUserInterfaceItemIdentifier("title")),
-                TrackTitleCellView.textOffset(for: rowSize) + 2
-            )
-        }
-
-        /// "Album — Artist" under the title, as in the Music app's song lists,
-        /// leaving out what a visible column already shows.
-        private func subtitle(for track: Track) -> String? {
-            guard parent.layout == .standard, parent.rowSize == .expanded, let table else { return nil }
-            let shows = { (id: String) in
-                table.tableColumns.contains { $0.identifier.rawValue == id && !$0.isHidden }
-            }
-            let parts = [
-                shows("album") ? nil : track.displayAlbum,
-                shows("artist") ? nil : track.displayArtist,
-            ].compactMap { $0 }.filter { !$0.isEmpty }
-            return parts.isEmpty ? nil : parts.joined(separator: " — ")
-        }
-
-        /// The "…" button's menu: the row's own, or the selection's when the row is part of it.
-        private func showMenu(forRow row: Int, from button: NSView) {
-            guard let table, tracks.indices.contains(row) else { return }
-            let rows = table.selectedRowIndexes.contains(row) ? table.selectedRowIndexes : [row]
-            let menu = NSMenu()
-            for item in parent.contextMenuItems(rows.map { tracks[$0] }) {
-                menu.addItem(Self.menuItem(item))
-            }
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
-        }
-
-        private func textCell(
-            _ tableView: NSTableView,
-            _ id: String,
-            _ text: String,
-            _ font: NSFont,
-            _ color: NSColor,
-            _ alignment: NSTextAlignment = .left
-        ) -> NSView {
-            let cell = tableView.reusableCell(TextCellView.self, id: id)
-            cell.label.stringValue = text
-            cell.label.font = font
-            cell.label.textColor = color
-            cell.label.alignment = alignment
-            return cell
-        }
-
-        func tableViewSelectionDidChange(_ notification: Notification) {
-            guard let table else { return }
-            // Title cells show a play button on selected rows.
-            if let titleIndex = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "title" }) {
-                reloadVisibleRows(columns: [titleIndex])
-            }
-            guard !isApplyingState else { return }
-            parent.selection = selectedIDs()
-        }
-
-        func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-            guard !isApplyingState,
-                  let descriptor = tableView.sortDescriptors.first,
-                  let key = descriptor.key,
-                  let field = TrackSortField(rawValue: key) else { return }
-            parent.sortOrder = [field.getComparator(ascending: descriptor.ascending)]
-        }
-
-        // MARK: Actions
-
-        @objc
-        func doubleClicked() {
-            guard let table, tracks.indices.contains(table.clickedRow) else { return }
-            parent.onPrimaryAction(tracks[table.clickedRow])
-        }
-
-        func performPrimaryAction() {
-            guard let table, let row = table.selectedRowIndexes.first, tracks.indices.contains(row) else { return }
-            parent.onPrimaryAction(tracks[row])
-        }
-
-        // MARK: Menus
-
-        func menuNeedsUpdate(_ menu: NSMenu) {
-            menu.removeAllItems()
-            guard let table else { return }
-            if menu === headerMenu {
-                for column in table.tableColumns where !TrackColumn.fixedIDs.contains(column.identifier.rawValue) {
-                    let item = NSMenuItem(title: column.title, action: #selector(toggleColumn(_:)), keyEquivalent: "")
-                    item.target = self
-                    item.representedObject = column.identifier.rawValue
-                    item.state = column.isHidden ? .off : .on
-                    menu.addItem(item)
-                }
-                return
-            }
-            // A right click acts on the clicked row, or on the selection it belongs to;
-            // a menu opened from the keyboard or VoiceOver acts on the selection.
-            let clicked = table.clickedRow
-            let rows = tracks.indices.contains(clicked) && !table.selectedRowIndexes.contains(clicked)
-                ? [clicked]
-                : table.selectedRowIndexes
-            guard !rows.isEmpty else { return }
-            for item in parent.contextMenuItems(rows.map { tracks[$0] }) {
-                menu.addItem(Self.menuItem(item))
-            }
-        }
-
-        private static func menuItem(_ item: ContextMenuItem) -> NSMenuItem {
-            switch item {
-            case let .button(title, _, _, action):
-                let menuItem = ClosureMenuItem(title: title, action: action)
-                if let icon = item.icon {
-                    // macOS hides menu images by default; the Music app shows its few.
-                    menuItem.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
-                    menuItem.preferredImageVisibility = .visible
-                }
-                return menuItem
-            case let .menu(title, _, items):
-                let menuItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                menuItem.image = item.icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-                let submenu = NSMenu(title: title)
-                items.forEach { submenu.addItem(Self.menuItem($0)) }
-                menuItem.submenu = submenu
-                return menuItem
-            case .divider:
-                return .separator()
-            }
-        }
-
-        // MARK: Helpers
-
-        private func isCurrentTrack(_ track: Track) -> Bool {
-            guard let current = parent.currentTrack else { return false }
-            if let currentID = current.trackId, let trackID = track.trackId {
-                return currentID == trackID
-            }
-            return current.url.path == track.url.path
-        }
-
-        private static let dateFormatter: DateFormatter = {
-            let formatter = DateFormatter()
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
-            return formatter
-        }()
-    }
-}
-
-// MARK: - Columns
-
-/// The columns open as the Music app's song list: a favorite star in the
-/// gutter, Song (title over "Album — Artist"), Time and a "…" button. The
-/// rest can be turned on from the header's menu.
-private struct TrackColumn {
-    let id: String
-    let title: String
-    /// Nil for a column that does not sort (the "…" button).
-    let field: TrackSortField?
-    let minWidth: CGFloat
-    var width: CGFloat?
-    var maxWidth: CGFloat?
-    let isVisibleByDefault: Bool
-
-    /// Always shown and left out of the header's column menu.
-    static let fixedIDs: Set<String> = ["title", "more"]
-
-    static let all: [TrackColumn] = [
-        TrackColumn(id: "trackNumber", title: "#", field: .trackNumber, minWidth: 20, width: 28, maxWidth: 44, isVisibleByDefault: false),
-        TrackColumn(id: "favorite", title: "", field: .favorite, minWidth: 37, width: 37, maxWidth: 37, isVisibleByDefault: true),
-        TrackColumn(id: "discNumber", title: String(localized: "Disc"), field: .discNumber, minWidth: 20, isVisibleByDefault: false),
-        TrackColumn(id: "title", title: String(localized: "Song"), field: .title, minWidth: 200, width: 600, isVisibleByDefault: true),
-        TrackColumn(id: "artist", title: String(localized: "Artist"), field: .artist, minWidth: 100, isVisibleByDefault: false),
-        TrackColumn(id: "album", title: String(localized: "Album"), field: .album, minWidth: 100, isVisibleByDefault: false),
-        TrackColumn(id: "genre", title: String(localized: "Genre"), field: .genre, minWidth: 80, isVisibleByDefault: false),
-        TrackColumn(id: "year", title: String(localized: "Year"), field: .year, minWidth: 40, isVisibleByDefault: false),
-        TrackColumn(id: "composer", title: String(localized: "Composer"), field: .composer, minWidth: 100, isVisibleByDefault: false),
-        TrackColumn(id: "filename", title: String(localized: "Filename"), field: .filename, minWidth: 200, isVisibleByDefault: false),
-        TrackColumn(id: "dateAdded", title: String(localized: "Date Added"), field: .dateAdded, minWidth: 100, isVisibleByDefault: false),
-        TrackColumn(
-            id: "duration",
-            title: String(localized: "Time"),
-            field: .duration,
-            minWidth: 56,
-            width: 56,
-            maxWidth: 56,
-            isVisibleByDefault: true
-        ),
-        // The "…" and the page's right margin after it.
-        TrackColumn(id: "more", title: "", field: nil, minWidth: 85, width: 85, maxWidth: 85, isVisibleByDefault: true),
-    ]
-
-    func makeTableColumn(sortable: Bool) -> NSTableColumn {
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
-        let headerCell = TrackHeaderCell(textCell: title)
-        headerCell.drawsLeadingDivider = id == "duration"
-        column.headerCell = headerCell
-        column.title = title
-        column.minWidth = minWidth
-        column.width = width ?? minWidth * 1.5
-        if let maxWidth { column.maxWidth = maxWidth }
-        // Fixed-width columns stay put; the table's width goes to the others.
-        if let maxWidth, maxWidth <= column.width { column.resizingMask = [] }
-        if id == "duration" { column.headerCell.alignment = .right }
-        if sortable, let field {
-            column.sortDescriptorPrototype = NSSortDescriptor(key: field.rawValue, ascending: true)
-        }
-        return column
-    }
-
-    private static let visibleKey = "trackTableSongColumns"
-
-    static func storedVisibleIDs() -> [String] {
-        let stored = UserDefaults.standard.stringArray(forKey: visibleKey) ?? all.filter(\.isVisibleByDefault).map(\.id)
-        return stored + fixedIDs
-    }
-
-    static func storeVisibleIDs(_ ids: [String]) {
-        UserDefaults.standard.set(ids, forKey: visibleKey)
-    }
-}
-
-// MARK: - Table and rows
-
-private final class TrackNSTableView: NSTableView {
-    var onReturn: (() -> Void)?
-
-    private var fittedWidth: CGFloat = 0
-
-    override func layout() {
-        super.layout()
-        // Columns are added before the table has a width; fit them once it
-        // does, and again whenever the window changes it.
-        guard let width = enclosingScrollView?.contentView.bounds.width, width > 0, width != fittedWidth else { return }
-        fittedWidth = width
-        fitColumns(to: width)
-    }
-
-    /// Song takes whatever the other visible columns leave, as in the Music
-    /// app, so the "…" column never falls off the right edge.
-    func fitColumns(to width: CGFloat) {
-        let visible = tableColumns.filter { !$0.isHidden }
-        guard let title = visible.first(where: { $0.identifier.rawValue == "title" }) else { return }
-        let spacing = intercellSpacing.width * CGFloat(visible.count)
-        let others = visible.filter { $0 !== title }.reduce(0) { $0 + $1.width }
-        title.width = max(title.minWidth, width - spacing - others)
-    }
-
-    /// Rows draw their own lines (`TrackRowView.drawSeparator`). The table's
-    /// grid would also rule the empty space above the first row, where the
-    /// page header scrolls, and below the last one.
-    override func drawGrid(inClipRect clipRect: NSRect) {}
-
-    /// Lets a click on an artist or album name reach its cell instead of selecting the row.
-    override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
-        if let link = responder as? LinkCellView, let event, event.type == .leftMouseDown {
-            return link.isOverText(event)
-        }
-        return super.validateProposedFirstResponder(responder, for: event)
-    }
-
-    override func keyDown(with event: NSEvent) {
-        // Return and Enter play the selection, as the SwiftUI table's primary action did.
-        if event.keyCode == 36 || event.keyCode == 76 {
-            onReturn?()
-        } else {
-            super.keyDown(with: event)
-        }
-    }
-}
-
-private extension NSTableView {
-    func reusableCell<Cell: NSTableCellView>(_ type: Cell.Type, id: String) -> Cell {
-        let identifier = NSUserInterfaceItemIdentifier(id)
-        if let cell = makeView(withIdentifier: identifier, owner: nil) as? Cell {
-            return cell
-        }
-        let cell = Cell()
-        cell.identifier = identifier
-        return cell
-    }
-}
-
-private extension NSImage {
-    /// Configured symbols are looked up once: resolving one per cell shows up when a list opens.
-    @MainActor private static var symbols: [String: NSImage] = [:]
-
-    @MainActor
-    static func symbol(_ name: String, size: CGFloat) -> NSImage? {
-        let key = "\(name)-\(size)"
-        if let image = symbols[key] { return image }
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: size, weight: .regular))
-        symbols[key] = image
-        return image
-    }
-}
-
-private final class ClosureMenuItem: NSMenuItem {
-    private let handler: @MainActor () -> Void
-
-    init(title: String, action handler: @escaping @MainActor () -> Void) {
-        self.handler = handler
-        super.init(title: title, action: #selector(run), keyEquivalent: "")
-        target = self
-    }
-
-    @available(*, unavailable)
-    required init(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    @MainActor
-    @objc
-    private func run() {
-        handler()
-    }
-}
-
-// MARK: - Cells
-
-private class TextCellView: NSTableCellView {
-    let label = NSTextField(labelWithString: "")
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        label.lineBreakMode = .byTruncatingTail
-        label.cell?.truncatesLastVisibleLine = true
-        label.maximumNumberOfLines = 1
-        addSubview(label)
-        textField = label
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    override func layout() {
-        super.layout()
-        let height = label.intrinsicContentSize.height
-        label.frame = NSRect(x: 2, y: (bounds.height - height) / 2, width: bounds.width - 4, height: height)
-    }
-}
-
-/// Artist and album names: underlined with a pointing hand on hover, as in Apple Music.
-private final class LinkCellView: TextCellView {
-    private var action: (() -> Void)?
-    private var text = ""
-    private var font = NSFont.systemFont(ofSize: 13)
-    private var isHovered = false {
-        didSet { if oldValue != isHovered { render() } }
-    }
-    private var trackingArea: NSTrackingArea?
-    /// Measured once per configure: AppKit asks for tracking areas and cursor
-    /// rects on every scroll step, and laying out the text each time showed
-    /// up in scrolling profiles.
-    private var textWidth: CGFloat = 0
-
-    func configure(text: String, font: NSFont, action: @escaping () -> Void) {
-        self.text = text
-        self.font = font
-        self.action = action
-        textWidth = NSAttributedString(string: text, attributes: [.font: font]).size().width
-        isHovered = false
-        render()
-        needsLayout = true
-        window?.invalidateCursorRects(for: self)
-    }
-
-    private func render() {
-        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
-        if isHovered { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-        label.attributedStringValue = NSAttributedString(string: text, attributes: attributes)
-    }
-
-    private var textRect: NSRect {
-        let width = min(textWidth + 4, label.frame.width)
-        return NSRect(x: label.frame.minX, y: label.frame.minY, width: width, height: label.frame.height)
-    }
-
-    override func layout() {
-        super.layout()
-        updateTrackingAreas()
-        window?.invalidateCursorRects(for: self)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: textRect, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func resetCursorRects() {
-        addCursorRect(textRect, cursor: .pointingHand)
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-    }
-
-    func isOverText(_ event: NSEvent) -> Bool {
-        textRect.contains(convert(event.locationInWindow, from: nil))
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        // The cell, not its label, takes the click, so the table asks the cell.
-        super.hitTest(point) == nil ? nil : self
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if isOverText(event) {
-            action?()
-        } else {
-            super.mouseDown(with: event)
-        }
-    }
-}
-
-/// Artwork with a play/pause overlay on the current or selected row, then the
-/// title over the "Album — Artist" line.
-private final class TrackTitleCellView: NSTableCellView {
-    private let artwork = NSImageView()
-    private let placeholder = NSImageView()
-    private let dimmer = NSView()
-    private let playButton = NSButton()
-    /// The Music app's "now playing" mark over the cover: bouncing bars.
-    private let equalizer = NowPlayingBarsView()
-    private let label = NSTextField(labelWithString: "")
-    private let subtitleLabel = NSTextField(labelWithString: "")
-    private var rowSize: TableRowSize = .expanded
-    private var trackKey: String?
-    private var artworkTask: Task<Void, Never>?
-    private var action: (() -> Void)?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        artwork.imageScaling = .scaleProportionallyUpOrDown
-        artwork.wantsLayer = true
-        artwork.layer?.cornerRadius = 4
-        artwork.layer?.masksToBounds = true
-        artwork.layer?.backgroundColor = NSColor.gray.withAlphaComponent(0.2).cgColor
-
-        placeholder.image = .symbol(Icons.musicNote, size: 18)
-        placeholder.contentTintColor = .secondaryLabelColor
-
-        dimmer.wantsLayer = true
-        dimmer.layer?.cornerRadius = 4
-        dimmer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.5).cgColor
-
-        playButton.isBordered = false
-        playButton.imagePosition = .imageOnly
-        playButton.target = self
-        playButton.action = #selector(tapped)
-
-        label.lineBreakMode = .byTruncatingTail
-        label.maximumNumberOfLines = 1
-        subtitleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.maximumNumberOfLines = 1
-        subtitleLabel.font = .systemFont(ofSize: 13)
-        subtitleLabel.textColor = .secondaryLabelColor
-
-        [artwork, placeholder, dimmer, equalizer, playButton, label, subtitleLabel].forEach(addSubview)
-        textField = label
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    // swiftlint:disable:next function_parameter_count
-    func configure(
-        track: Track,
-        rowSize: TableRowSize,
-        isCurrent: Bool,
-        isPlaying: Bool,
-        isSelected: Bool,
-        subtitle: String?,
-        database: DatabaseManager,
-        action: @escaping () -> Void
-    ) {
-        self.rowSize = rowSize
-        self.action = action
-        label.stringValue = track.title
-        label.font = .systemFont(ofSize: 13)
-        subtitleLabel.stringValue = subtitle ?? ""
-        subtitleLabel.isHidden = subtitle == nil
-
-        let expanded = rowSize == .expanded
-        let showsButton = isCurrent || isSelected
-        artwork.isHidden = !expanded
-        playButton.isHidden = !showsButton
-        // The playing row shows the bars over a dimmed cover; selected, it
-        // shows the pause glyph instead, as the Music app does.
-        let showsEqualizer = expanded && isCurrent && isPlaying && !isSelected
-        equalizer.isHidden = !showsEqualizer
-        equalizer.isAnimating = showsEqualizer
-        dimmer.isHidden = !(expanded && showsButton)
-        let symbol = isCurrent && isPlaying ? Icons.pauseFill : Icons.playFill
-        playButton.image = showsEqualizer ? nil : .symbol(symbol, size: expanded ? 20 : 14)
-        playButton.contentTintColor = expanded ? .white : .labelColor
-
-        if expanded {
-            loadArtwork(for: track, database: database)
-        } else {
-            placeholder.isHidden = true
-            artworkTask?.cancel()
-        }
-        needsLayout = true
-    }
-
-    private func loadArtwork(for track: Track, database: DatabaseManager) {
-        let key = track.id
-        let changed = key != trackKey
-        trackKey = key
-        if let cached = TrackArtworkCache.shared.getCachedImage(for: track) {
-            artworkTask?.cancel()
-            setArtwork(cached)
-            return
-        }
-        guard changed || artwork.image == nil else { return }
-        artworkTask?.cancel()
-        setArtwork(nil)
-        let albumId = track.albumId
-        let trackId = track.trackId
-        artworkTask = Task { [weak self] in
-            let image = await TrackArtworkCache.shared.loadImage(for: track) {
-                database.getArtworkData(albumId: albumId, trackId: trackId)
-            }
-            guard !Task.isCancelled, let self, self.trackKey == key else { return }
-            self.setArtwork(image)
-        }
-    }
-
-    private func setArtwork(_ image: PlatformImage?) {
-        artwork.image = image
-        placeholder.isHidden = image != nil || rowSize != .expanded
-    }
-
-    /// Where the title's text starts in the cell, for the row's separator.
-    static func textOffset(for rowSize: TableRowSize) -> CGFloat {
-        rowSize == .expanded ? ViewDefaults.listArtworkSize + 10 : 20 + 8
-    }
-
-    override func layout() {
-        super.layout()
-        let midY = bounds.midY
-        var x: CGFloat = 0
-        if rowSize == .expanded {
-            let size = ViewDefaults.listArtworkSize
-            let box = NSRect(x: x, y: midY - size / 2, width: size, height: size)
-            artwork.frame = box
-            dimmer.frame = box
-            placeholder.frame = box
-            equalizer.frame = box
-            playButton.frame = box
-        } else {
-            playButton.frame = NSRect(x: x, y: midY - 10, width: 20, height: 20)
-        }
-        x += Self.textOffset(for: rowSize)
-        let width = max(0, bounds.width - x - 2)
-        let height = label.intrinsicContentSize.height
-        if subtitleLabel.isHidden {
-            label.frame = NSRect(x: x, y: midY - height / 2, width: width, height: height)
-        } else {
-            // Two lines centered together; the cell is flipped-less, so y grows upward.
-            let subtitleHeight = subtitleLabel.intrinsicContentSize.height
-            let top = midY + (height + subtitleHeight) / 2
-            label.frame = NSRect(x: x, y: top - height, width: width, height: height)
-            subtitleLabel.frame = NSRect(x: x, y: top - height - subtitleHeight, width: width, height: subtitleHeight)
-        }
-    }
-
-    @objc
-    private func tapped() {
-        action?()
     }
 }

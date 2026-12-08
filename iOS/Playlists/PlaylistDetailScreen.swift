@@ -19,19 +19,20 @@ struct PlaylistDetailScreen: View {
     let playbackManager: PlaybackManager
     @StateObject private var playlistObservation: SinglePlaylistObservation
 
-    @EnvironmentObject private var libraryManager: LibraryManager
-    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var libraryManager: LibraryManager
+    @Environment(\.dismiss)
+    private var dismiss
 
     @State private var dialog: PlaylistDialog = .none
-    @State private var missingPaths: Set<String> = []
+    @State var missingPaths: Set<String> = []
     @State private var headerTint: Color?
-    @State private var heroScroll = FavoritesHeroScroll()
+    @State var heroScroll = FavoritesHeroScroll()
     @State private var headerScrolledAway = false
     /// Apple Music's Edit: handles for reordering and delete circles. Drag
     /// reorder and swipe delete also work outside it.
     @State private var editMode = EditMode.inactive
     /// Music's search in a playlist, pulled down from under the bar.
-    @State private var findText = ""
+    @State var findText = ""
 
     private static let headerScrollAway: CGFloat = 380
 
@@ -48,11 +49,11 @@ struct PlaylistDetailScreen: View {
         )
     }
 
-    private var isFinding: Bool {
+    var isFinding: Bool {
         !findText.allSatisfy(\.isWhitespace)
     }
 
-    private var playlist: Playlist? {
+    var playlist: Playlist? {
         playlistObservation.playlist
     }
 
@@ -193,153 +194,5 @@ struct PlaylistDetailScreen: View {
             }
         }
         .detailHeaderTint(cacheID: playlistID.uuidString, imageData: playlist?.coverArtworkData, tint: $headerTint)
-    }
-
-    // MARK: - Editing
-
-    private func canEditContent(_ playlist: Playlist) -> Bool {
-        playlist.type == .regular && playlist.isContentEditable
-    }
-
-    /// The manager persists positions and reorders its own rows, which this
-    /// screen renders through `initialRows`.
-    private func move(_ offsets: IndexSet, to destination: Int, in playlist: Playlist) {
-        var ordered = playlist.tracks
-        ordered.move(fromOffsets: offsets, toOffset: destination)
-        let orderedIDs = ordered.compactMap(\.trackId)
-        Task { await playlistManager.applyPlaylistTrackOrder(playlistID: playlist.id, orderedTrackIds: orderedIDs) }
-    }
-
-    private func remove(_ offsets: IndexSet, from playlist: Playlist) {
-        let removed = offsets.compactMap { playlist.tracks.indices.contains($0) ? playlist.tracks[$0] : nil }
-        guard !removed.isEmpty else { return }
-        Task { await playlistManager.removeTracksFromPlaylist(tracks: removed, playlistID: playlist.id) }
-    }
-
-    // MARK: - Track List
-
-    private func playlistTrackRow(_ track: Track, playlist: Playlist, isFavorites: Bool) -> some View {
-        Group {
-            if missingPaths.contains(track.url.path) {
-                MissingTrackRow(track: track)
-                    .songRowListStyle()
-            } else {
-                TrackRow(
-                    track: track,
-                    onPlay: { play(track, in: playlist) },
-                    playlistManager: playlistManager,
-                    libraryManager: libraryManager,
-                    playbackManager: playbackManager,
-                    menuContext: .playlist(playlist)
-                )
-                .equatable()
-                .songRowListStyle()
-            }
-        }
-        // Favorites keeps its page color under the songs, as in Music; other
-        // playlists keep the system row background over their wash.
-        .listRowBackground(isFavorites ? Color.clear : nil)
-    }
-
-    // MARK: - Header
-
-    private func header(_ playlist: Playlist, isFavorites: Bool, tracks: [Track]) -> some View {
-        PlaylistDetailHeaderView(
-            playlist: playlist,
-            isFavorites: isFavorites,
-            tracks: tracks,
-            subtitle: subtitle(playlist),
-            heroScroll: heroScroll,
-            onPlayAll: { playAll(playlist, tracks: tracks) },
-            onShuffleAll: { shuffleAll(playlist, tracks: tracks) }
-        )
-    }
-
-    /// The live playlist rows, narrowed to the find text. Nil until a
-    /// playlist that has songs has loaded them, so the screen loads first.
-    private func rows(_ playlist: Playlist) -> [Track]? {
-        if playlist.tracks.isEmpty && playlist.trackCount > 0 { return nil }
-        return isFinding ? PlaylistFind.filter(playlist.tracks, query: findText) : playlist.tracks
-    }
-
-    /// Favorites opens as Music's Favorite Songs page: the star alone, large,
-    /// on a page the color of its tile, instead of a framed cover.
-    /// Direct O(1) check — never runs `PlaylistSource` regex/string matching.
-    private func isFavorites(_ playlist: Playlist) -> Bool {
-        playlist.type == .smart && playlist.name == DefaultPlaylists.favorites
-    }
-
-    /// "N songs" plus the total duration once tracks are loaded, mirroring the macOS header.
-    private func subtitle(_ playlist: Playlist) -> String {
-        let count = TrackCountText.songs(playlist.trackCount)
-        if playlist.trackCount > 0, !playlist.tracks.isEmpty {
-            return "\(count) • \(playlist.formattedTotalDuration)"
-        }
-        return count
-    }
-
-    // MARK: - Loading
-
-    private func tracksTaskID(_ playlist: Playlist) -> String {
-        "\(playlistID)-\(playlist.dateModified.timeIntervalSince1970)"
-    }
-
-    private func loadTracks(_ playlist: Playlist) async -> [Track] {
-        if playlist.tracks.isEmpty {
-            if playlist.type == .smart {
-                await playlistManager.loadSmartPlaylistTracks(playlist)
-            } else {
-                await playlistManager.loadPlaylistTracks(for: playlist.id)
-            }
-        }
-        return playlistManager.playlists.first { $0.id == playlistID }?.tracks ?? []
-    }
-
-    /// Computes which track files are missing from disk. One cheap pass over
-    /// the list on open and on every track-set change, so a returned file
-    /// revives its row without any reordering. Path building happens inside
-    /// the detached task so the main thread never walks the track list.
-    private func refreshMissingFiles() async {
-        guard let playlist else {
-            if !missingPaths.isEmpty { missingPaths = [] }
-            return
-        }
-
-        let tracks = playlist.tracks
-        guard !tracks.isEmpty else {
-            if !missingPaths.isEmpty { missingPaths = [] }
-            return
-        }
-
-        // Wait past the navigation zoom transition so disk `stat()` calls never
-        // contend with first-frame layout and cell creation.
-        try? await Task.sleep(for: .milliseconds(450))
-        guard !Task.isCancelled else { return }
-
-        let missing = await Task.detached(priority: .background) {
-            Set(tracks.map(\.url.path).filter { !FileManager.default.fileExists(atPath: $0) })
-        }.value
-
-        guard !Task.isCancelled else { return }
-        if missingPaths != missing {
-            missingPaths = missing
-        }
-    }
-
-    // MARK: - Playback
-
-    private func play(_ track: Track, in playlist: Playlist) {
-        playlistManager.play(track, source: .playlist(playlist))
-    }
-
-    private func playAll(_ playlist: Playlist, tracks: [Track]) {
-        guard let first = tracks.first else { return }
-        playlistManager.play(first, source: .playlist(playlist))
-    }
-
-    private func shuffleAll(_ playlist: Playlist, tracks: [Track]) {
-        playlistManager.playTrackShuffled(tracks)
-        playlistManager.currentQueueSource = .playlist
-        playlistManager.queueSourceName = playlist.name
     }
 }

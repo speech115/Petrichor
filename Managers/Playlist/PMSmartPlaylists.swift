@@ -127,20 +127,8 @@ extension PlaylistManager {
             if let pending = smartPlaylistLoads[playlist.id] { return pending }
             guard let database = libraryManager?.databaseManager else { return nil }
             let task = Task { @MainActor in
-                let tracks = await Task.detached(priority: .userInitiated) { () -> [Track]? in
-                    do {
-                        var rows: [Track]
-                        if playlist.smartCriteria?.autoUpdate ?? true {
-                            rows = try await database.getTracksForSmartPlaylist(playlist, populateArtwork: false)
-                        } else {
-                            rows = database.loadTracksForPlaylist(playlist.id, populateArtwork: false)
-                        }
-                        database.populateAlbumArtworkThumbnailsForTracks(&rows, limit: 4)
-                        return rows
-                    } catch {
-                        Logger.error("Failed to load tracks for smart playlist '\(playlist.name)': \(error)")
-                        return nil
-                    }
+                let tracks = await Task.detached(priority: .userInitiated) {
+                    await Self.fetchSmartPlaylistTracks(playlist, using: database)
                 }.value
                 if let tracks, let index = playlists.firstIndex(where: { $0.id == playlist.id }),
                    playlists[index].dateModified == playlist.dateModified {
@@ -153,6 +141,25 @@ extension PlaylistManager {
             return task
         }
         await task?.value
+    }
+
+    nonisolated private static func fetchSmartPlaylistTracks(
+        _ playlist: Playlist,
+        using database: DatabaseManager
+    ) async -> [Track]? {
+        do {
+            var rows: [Track]
+            if playlist.smartCriteria?.autoUpdate ?? true {
+                rows = try await database.getTracksForSmartPlaylist(playlist, populateArtwork: false)
+            } else {
+                rows = database.loadTracksForPlaylist(playlist.id, populateArtwork: false)
+            }
+            database.populateAlbumArtworkThumbnailsForTracks(&rows, limit: 4)
+            return rows
+        } catch {
+            Logger.error("Failed to load tracks for smart playlist '\(playlist.name)': \(error)")
+            return nil
+        }
     }
 
     // MARK: - Library-Change Refresh
@@ -171,39 +178,37 @@ extension PlaylistManager {
         let autoSmart = playlists.filter { $0.type == .smart && ($0.smartCriteria?.autoUpdate ?? true) }
         guard !autoSmart.isEmpty else { return }
 
-        // Cold playlists (not currently loaded) only need a cheap count; hot playlists
-        // (already viewed this session) get a full in-place refresh so an open detail
-        // view stays current. Frozen playlists are excluded entirely above.
         let cold = autoSmart.filter { $0.tracks.isEmpty }
         let hot = autoSmart.filter { !$0.tracks.isEmpty }
-
         Logger.info("Refreshing smart playlists after library change (\(cold.count) cold, \(hot.count) hot)")
 
         Task {
-            // Cold: one batched read for all counts, no track/artwork materialization.
-            if !cold.isEmpty {
-                let counts = await dbManager.getSmartPlaylistTrackCounts(cold)
-                for (id, count) in counts {
-                    if let index = self.playlists.firstIndex(where: { $0.id == id }) {
-                        self.playlists[index].trackCount = count
-                    }
-                }
-            }
+            await refreshColdSmartPlaylists(cold, using: dbManager)
+            await refreshHotSmartPlaylists(hot, using: dbManager)
+        }
+    }
 
-            // Hot: full refresh (each query only loads normalized tables if its rules need them).
-            // List rows never read the display-size BLOB: thumbnails only, mirroring
-            // loadSmartPlaylistTracks (rows 137-141).
-            for playlist in hot {
-                var loaded = (try? await dbManager.getTracksForSmartPlaylist(
-                    playlist,
-                    populateArtwork: false
-                )) ?? []
-                dbManager.populateAlbumArtworkThumbnailsForTracks(&loaded, limit: 4)
-                let refreshed = loaded
-                if let index = self.playlists.firstIndex(where: { $0.id == playlist.id }) {
-                    self.playlists[index].tracks = refreshed
-                    self.playlists[index].trackCount = refreshed.count
-                }
+    private func refreshColdSmartPlaylists(_ cold: [Playlist], using dbManager: DatabaseManager) async {
+        guard !cold.isEmpty else { return }
+        let counts = await dbManager.getSmartPlaylistTrackCounts(cold)
+        for (id, count) in counts {
+            if let index = playlists.firstIndex(where: { $0.id == id }) {
+                playlists[index].trackCount = count
+            }
+        }
+    }
+
+    private func refreshHotSmartPlaylists(_ hot: [Playlist], using dbManager: DatabaseManager) async {
+        // List rows never read the display-size BLOB: thumbnails only, mirroring loadSmartPlaylistTracks.
+        for playlist in hot {
+            var loaded = (try? await dbManager.getTracksForSmartPlaylist(
+                playlist,
+                populateArtwork: false
+            )) ?? []
+            dbManager.populateAlbumArtworkThumbnailsForTracks(&loaded, limit: 4)
+            if let index = playlists.firstIndex(where: { $0.id == playlist.id }) {
+                playlists[index].tracks = loaded
+                playlists[index].trackCount = loaded.count
             }
         }
     }

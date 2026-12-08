@@ -15,9 +15,9 @@ struct DetailHeader<Artwork: View>: View {
     let onPlay: () -> Void
     let onShuffle: () -> Void
     var playDisabled = false
-    var title: String? = nil
-    var subtitle: String? = nil
-    var trailingAction: MusicActionRow.TrailingAction? = nil
+    var title: String?
+    var subtitle: String?
+    var trailingAction: MusicActionRow.TrailingAction?
     @ViewBuilder var artwork: () -> Artwork
 
     var body: some View {

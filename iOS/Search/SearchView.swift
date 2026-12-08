@@ -18,7 +18,7 @@
 import SwiftUI
 import UIKit
 
-private enum SearchScope: String, CaseIterable {
+enum SearchScope: String, CaseIterable {
     case all, songs, albums, artists
 
     var title: String {
@@ -39,45 +39,45 @@ struct SearchView: View {
     /// bump puts the keyboard back up without clearing what was typed.
     let focusRequest: Int
 
-    @EnvironmentObject private var libraryManager: LibraryManager
+    @EnvironmentObject var libraryManager: LibraryManager
 
     /// Newline-joined, newest first. Queries never contain a newline: the
     /// search field is single-line.
     @AppStorage("recentSearches")
-    private var recentSearchesRaw = ""
+    var recentSearchesRaw = ""
     @State private var isTabVisible = false
-    @State private var query = ""
+    @State var query = ""
     @State private var foundTracks: [Track] = []
     @State private var foundArtists: [ArtistEntity] = []
     @State private var foundAlbums: [AlbumEntity] = []
     @State private var isSearchPresented = false
-    @State private var scope = SearchScope.all
+    @State var scope = SearchScope.all
     @FocusState private var isSearchFieldFocused: Bool
-    @Namespace private var zoomNamespace
+    @Namespace var zoomNamespace
 
-    private var trimmedQuery: String {
+    var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// FTS5 requires at least two characters (LibrarySearch); artists and
     /// albums apply the same threshold so all sections agree.
-    private var isSearching: Bool {
+    var isSearching: Bool {
         trimmedQuery.count >= 2
     }
 
-    private var trackResults: [Track] {
+    var trackResults: [Track] {
         isSearching ? foundTracks : []
     }
 
-    private var artistResults: [ArtistEntity] {
+    var artistResults: [ArtistEntity] {
         isSearching ? foundArtists : []
     }
 
-    private var albumResults: [AlbumEntity] {
+    var albumResults: [AlbumEntity] {
         isSearching ? foundAlbums : []
     }
 
-    private var hasResults: Bool {
+    var hasResults: Bool {
         switch scope {
         case .all: !trackResults.isEmpty || !artistResults.isEmpty || !albumResults.isEmpty
         case .songs: !trackResults.isEmpty
@@ -90,7 +90,7 @@ struct SearchView: View {
     /// SALUKI), leads the results as in Apple Music; the one with more songs
     /// wins a tie. `localizedStandardCompare` is not used here: its forced
     /// ordering tells "Saluki" from "SALUKI".
-    private var topArtist: ArtistEntity? {
+    var topArtist: ArtistEntity? {
         guard scope == .all else { return nil }
         return artistResults.first { matches($0.name, exactly: true) }
             ?? artistResults
@@ -98,7 +98,7 @@ struct SearchView: View {
                 .max { $0.trackCount < $1.trackCount }
     }
 
-    private var topAlbum: AlbumEntity? {
+    var topAlbum: AlbumEntity? {
         guard scope == .all, topArtist == nil else { return nil }
         return albumResults.first { matches($0.name, exactly: true) }
     }
@@ -110,7 +110,7 @@ struct SearchView: View {
             : name.range(of: trimmedQuery, options: options.union(.anchored)) != nil
     }
 
-    private var topTrack: Track? {
+    var topTrack: Track? {
         guard scope == .all, topArtist == nil, topAlbum == nil else { return nil }
         return trackResults.first { $0.title.localizedCaseInsensitiveContains(trimmedQuery) } ?? trackResults.first
     }
@@ -201,7 +201,7 @@ struct SearchView: View {
 
     private static let recentSearchLimit = 8
 
-    private var recentSearches: [String] {
+    var recentSearches: [String] {
         recentSearchesRaw.split(separator: "\n").map(String.init)
     }
 
@@ -218,265 +218,7 @@ struct SearchView: View {
         if updated != recentSearchesRaw { recentSearchesRaw = updated }
     }
 
-    private func forgetRecentSearch(_ text: String) {
+    func forgetRecentSearch(_ text: String) {
         recentSearchesRaw = recentSearches.filter { $0 != text }.joined(separator: "\n")
-    }
-
-    private var resultsList: some View {
-        List {
-            if trimmedQuery.isEmpty {
-                Section("Library") {
-                    NavigationLink(value: LibraryDestination.allTracks) {
-                        Label("All Music", systemImage: "music.note")
-                    }
-                    .accessibilityIdentifier("library.allMusic")
-                    NavigationLink(value: LibraryDestination.category(.albums)) {
-                        Label("Albums", systemImage: "square.stack")
-                    }
-                    NavigationLink(value: LibraryDestination.category(.artists)) {
-                        Label("Artists", systemImage: "person.2")
-                    }
-                }
-                if !recentSearches.isEmpty {
-                    Section {
-                        ForEach(recentSearches, id: \.self) { text in
-                            Button {
-                                query = text
-                            } label: {
-                                Label {
-                                    Text(text).foregroundStyle(.primary)
-                                } icon: {
-                                    Image(systemName: "clock.arrow.circlepath")
-                                }
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    forgetRecentSearch(text)
-                                } label: {
-                                    Label(String(localized: "Delete"), systemImage: Icons.trash)
-                                }
-                            }
-                        }
-                    } header: {
-                        HStack {
-                            Text("Recent Searches")
-                            Spacer()
-                            Button("Clear") { recentSearchesRaw = "" }
-                                .textCase(nil)
-                        }
-                    }
-                }
-            }
-            if let topArtist {
-                Section("Top Result") { artistRow(topArtist, isTopResult: true) }
-            } else if let topAlbum {
-                Section("Top Result") { albumRow(topAlbum, isTopResult: true) }
-            } else if let topTrack {
-                Section("Top Result") { topResultRow(topTrack) }
-            }
-
-            if scope == .all || scope == .songs, !remainingTracks.isEmpty {
-                Section(String(localized: "Tracks")) {
-                    ForEach(remainingTracks) { track in
-                        TrackRow(
-                            track: track,
-                            onPlay: { play(track) },
-                            playlistManager: playlistManager,
-                            libraryManager: libraryManager,
-                            playbackManager: playbackManager
-                        )
-                        .equatable()
-                        .songRowListStyle()
-                    }
-                }
-            }
-
-            if scope == .all || scope == .artists, !remainingArtists.isEmpty {
-                Section(LibraryFilterType.artists.pluralDisplayName) {
-                    ForEach(remainingArtists) { artist in
-                        artistRow(artist)
-                    }
-                }
-            }
-
-            if scope == .all || scope == .albums, !remainingAlbums.isEmpty {
-                Section(LibraryFilterType.albums.pluralDisplayName) {
-                    ForEach(remainingAlbums) { album in
-                        albumRow(album)
-                    }
-                }
-            }
-        }
-        .listStyle(.plain)
-        .overlay {
-            if !trimmedQuery.isEmpty, !hasResults {
-                emptyState
-            }
-        }
-    }
-
-    private var remainingTracks: [Track] {
-        let topID = topTrack?.id
-        return trackResults.filter { $0.id != topID }
-    }
-
-    private var remainingArtists: [ArtistEntity] {
-        let topID = topArtist?.id
-        return artistResults.filter { $0.id != topID }
-    }
-
-    private var remainingAlbums: [AlbumEntity] {
-        let topID = topAlbum?.id
-        return albumResults.filter { $0.id != topID }
-    }
-
-    @ViewBuilder
-    private var emptyState: some View {
-        if !isSearching {
-            ContentUnavailableView(
-                String(localized: "Keep Typing"),
-                systemImage: Icons.magnifyingGlass,
-                description: Text(String(localized: "Enter at least two characters to search your library."))
-            )
-        } else {
-            ContentUnavailableView.search(text: trimmedQuery)
-        }
-    }
-
-    private func topResultRow(_ track: Track) -> some View {
-        Button {
-            play(track)
-        } label: {
-            HStack(spacing: 12) {
-                topResultArtwork(track)
-                    .frame(width: 56, height: 56)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(track.title)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Text(track.displayArtist)
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                Image(systemName: playlistManager.isCurrent(track) && playbackManager.isPlaying ? Icons.pauseFill : Icons.playFill)
-                    .font(.body)
-                    .foregroundColor(playlistManager.isCurrent(track) ? .accentColor : .secondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func topResultArtwork(_ track: Track) -> some View {
-        ArtworkTile(
-            data: track.displayArtwork,
-            cacheKey: ArtworkDataLoader.cacheKey(albumId: track.albumId, trackId: track.trackId),
-            cornerRadius: 8,
-            iconSize: 20,
-            loader: track.trackId.flatMap { trackId in
-                ArtworkDataLoader.trackListArtwork(
-                    database: libraryManager.databaseManager,
-                    albumId: track.albumId,
-                    trackId: trackId,
-                    hasDisplayArtwork: track.displayArtwork != nil
-                )
-            }
-        )
-            .frame(width: 56, height: 56)
-    }
-
-    /// The top result has no section naming its kind, so its subtitle
-    /// starts with it, as in Apple Music: "Artist · 12 songs".
-    private func artistRow(_ artist: ArtistEntity, isTopResult: Bool = false) -> some View {
-        NavigationLink(value: LibraryDestination.artist(name: artist.name)) {
-            entityRow(
-                title: artist.displayName,
-                subtitle: isTopResult
-                    ? [String(localized: "Artist"), artist.subtitle].compactMap { $0 }.joined(separator: " · ")
-                    : artist.subtitle,
-                artworkData: artist.displayArtwork,
-                cacheKey: ArtworkCacheKey.artist(artist.name),
-                icon: LibraryFilterType.artists.icon,
-                isCircular: true,
-                loader: artistArtworkLoader(for: artist.name)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func albumRow(_ album: AlbumEntity, isTopResult: Bool = false) -> some View {
-        NavigationLink(value: LibraryDestination.album(album)) {
-            entityRow(
-                title: album.displayName,
-                subtitle: isTopResult
-                    ? [String(localized: "Album"), album.artistName ?? album.subtitle].compactMap { $0 }.joined(separator: " · ")
-                    : album.artistName ?? album.subtitle,
-                artworkData: album.displayArtwork,
-                cacheKey: album.albumId.map(ArtworkCacheKey.album),
-                icon: LibraryFilterType.albums.icon,
-                loader: albumArtworkLoader(for: album.albumId)
-            )
-            // On the label, not the link: on the link matchedTransitionSource
-            // swallows the tap and the row stops navigating.
-            .detailZoomSource(.album(album.id), in: zoomNamespace, cornerRadius: 6)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func entityRow(
-        title: String,
-        subtitle: String?,
-        artworkData: Data?,
-        cacheKey: String?,
-        icon: String,
-        isCircular: Bool = false,
-        loader: ArtworkDataLoader?
-    ) -> some View {
-        HStack(spacing: 12) {
-            ArtworkTile(
-                data: artworkData,
-                cacheKey: cacheKey,
-                // Artists are people: round, as everywhere in Apple Music.
-                cornerRadius: isCircular ? 22 : 6,
-                placeholderIcon: icon,
-                loader: loader
-            )
-                .frame(width: 44, height: 44)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body)
-                    .lineLimit(1)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 8)
-        }
-        .contentShape(Rectangle())
-    }
-
-    private func play(_ track: Track) {
-        playlistManager.play(track, source: .library(context: trackResults))
-    }
-
-    private func artistArtworkLoader(for name: String) -> ArtworkDataLoader {
-        let database = libraryManager.databaseManager
-        return ArtworkDataLoader { database.getArtistArtworkThumbnail(name: name) }
-    }
-
-    private func albumArtworkLoader(for albumId: Int64?) -> ArtworkDataLoader? {
-        guard let albumId else { return nil }
-        let database = libraryManager.databaseManager
-        return ArtworkDataLoader { database.getAlbumArtworkThumbnail(albumId: albumId) }
     }
 }
