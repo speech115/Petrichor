@@ -49,13 +49,11 @@ extension PlaylistManager {
 
         Task {
             await persistSmartPlaylist(newPlaylist, criteria: criteria)
-            await MainActor.run {
-                NotificationCenter.default.post(
-                    name: .navigateToPlaylists,
-                    object: nil,
-                    userInfo: ["playlistID": newPlaylist.id]
-                )
-            }
+            NotificationCenter.default.post(
+                name: .navigateToPlaylists,
+                object: nil,
+                userInfo: ["playlistID": newPlaylist.id]
+            )
         }
 
         return newPlaylist
@@ -185,11 +183,9 @@ extension PlaylistManager {
             // Cold: one batched read for all counts, no track/artwork materialization.
             if !cold.isEmpty {
                 let counts = await dbManager.getSmartPlaylistTrackCounts(cold)
-                await MainActor.run {
-                    for (id, count) in counts {
-                        if let index = self.playlists.firstIndex(where: { $0.id == id }) {
-                            self.playlists[index].trackCount = count
-                        }
+                for (id, count) in counts {
+                    if let index = self.playlists.firstIndex(where: { $0.id == id }) {
+                        self.playlists[index].trackCount = count
                     }
                 }
             }
@@ -204,11 +200,9 @@ extension PlaylistManager {
                 )) ?? []
                 dbManager.populateAlbumArtworkThumbnailsForTracks(&loaded, limit: 4)
                 let refreshed = loaded
-                await MainActor.run {
-                    if let index = self.playlists.firstIndex(where: { $0.id == playlist.id }) {
-                        self.playlists[index].tracks = refreshed
-                        self.playlists[index].trackCount = refreshed.count
-                    }
+                if let index = self.playlists.firstIndex(where: { $0.id == playlist.id }) {
+                    self.playlists[index].tracks = refreshed
+                    self.playlists[index].trackCount = refreshed.count
                 }
             }
         }

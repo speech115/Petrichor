@@ -24,7 +24,6 @@ class NotificationManager: ObservableObject {
     static let shared = NotificationManager()
 
     @Published var isActivityInProgress = false
-    @Published var activityMessage = ""
     @Published var activityProgress: ActivityProgress?
 
     private var lastProgressUpdateTime: Date = .distantPast
@@ -48,16 +47,16 @@ class NotificationManager: ObservableObject {
 
     // MARK: - Activity Management
 
+    /// `message` names the activity for the caller; nothing shows it since
+    /// the macOS notifications popover was removed.
     func startActivity(_ message: String) {
         isActivityInProgress = true
-        activityMessage = message
         activityProgress = nil
         lastProgressUpdateTime = .distantPast
     }
 
     func stopActivity() {
         isActivityInProgress = false
-        activityMessage = ""
         activityProgress = nil
     }
 

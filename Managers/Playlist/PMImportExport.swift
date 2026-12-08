@@ -10,15 +10,12 @@ import Foundation
 
 enum M3UImportError: Error, LocalizedError {
     case fileReadFailed(filename: String)
-    case invalidFormat(filename: String)
     case emptyFile(filename: String)
     
     var errorDescription: String? {
         switch self {
         case .fileReadFailed(let filename):
             return "Could not read file '\(filename)'"
-        case .invalidFormat(let filename):
-            return "File '\(filename)' has invalid M3U format"
         case .emptyFile(let filename):
             return "File '\(filename)' contains no tracks"
         }
@@ -90,15 +87,12 @@ extension PlaylistManager {
 
     /// Manual import (the "Import Playlists" button): a file whose name
     /// already matches a playlist creates "Name 2" instead of touching it.
-    func importPlaylists(from urls: [URL]) async -> BulkImportResult {
-        await importPlaylists(from: urls, replacingExisting: false)
-    }
-
-    /// Auto-import (iOS reconciliation): an M3U whose name matches an existing
-    /// regular playlist replaces that playlist's order and composition instead
-    /// of creating a duplicate. Smart playlists are never matched — they
-    /// rebuild from their rules (ADR-0002).
-    func importPlaylists(from urls: [URL], replacingExisting: Bool) async -> BulkImportResult {
+    ///
+    /// Auto-import (iOS reconciliation, `replacingExisting`): an M3U whose
+    /// name matches an existing regular playlist replaces that playlist's
+    /// order and composition instead of creating a duplicate. Smart playlists
+    /// are never matched — they rebuild from their rules (ADR-0002).
+    func importPlaylists(from urls: [URL], replacingExisting: Bool = false) async -> BulkImportResult {
         let existingNames = await fetchExistingPlaylistNames()
         var usedNames = Set(existingNames.map { $0.lowercased() })
         var results: [PlaylistImportResult] = []

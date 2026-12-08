@@ -63,13 +63,11 @@ extension PlaylistManager {
                 
                 await handleTrackPropertyUpdate(updatedTrack)
                 
-                await MainActor.run {
-                    NotificationCenter.default.post(
-                        name: .trackFavoriteStatusChanged,
-                        object: nil,
-                        userInfo: ["track": updatedTrack]
-                    )
-                }
+                NotificationCenter.default.post(
+                    name: .trackFavoriteStatusChanged,
+                    object: nil,
+                    userInfo: ["track": updatedTrack]
+                )
                 
                 if let favoritesIndex = playlists.firstIndex(where: {
                     $0.name == DefaultPlaylists.favorites && $0.type == .smart
@@ -82,33 +80,6 @@ extension PlaylistManager {
             }
         } catch {
             Logger.error("Failed to update favorite status: \(error)")
-        }
-    }
-
-    /// Add or remove a track from any playlist (handles both regular and smart playlists)
-    func updateTrackInPlaylist(track: Track, playlist: Playlist, add: Bool) {
-        Task {
-            do {
-                guard libraryManager?.databaseManager != nil else { return }
-
-                // Handle smart playlists differently
-                if playlist.type == .smart {
-                    // For smart playlists, we update the track property that controls membership
-                    if playlist.name == DefaultPlaylists.favorites && !playlist.isUserEditable {
-                        // Update favorite status
-                        await updateTrackFavoriteStatus(track: track, isFavorite: add)
-                    }
-                    // Other smart playlists are read-only
-                    return
-                }
-
-                // For regular playlists, add/remove from playlist
-                if add {
-                    await addTrackToRegularPlaylist(track: track, playlistID: playlist.id)
-                } else {
-                    await removeTrackFromRegularPlaylist(track: track, playlistID: playlist.id)
-                }
-            }
         }
     }
 
@@ -168,10 +139,8 @@ extension PlaylistManager {
     /// Handle track property updates to refresh smart playlists and other dependent data
     internal func handleTrackPropertyUpdate(_ track: Track) async {
         // Update current queue if the track is in it
-        await MainActor.run {
-            if let queueIndex = self.currentQueue.firstIndex(where: { $0.trackId == track.trackId }) {
-                self.replaceCurrentQueueEntry(at: queueIndex, with: track)
-            }
+        if let queueIndex = self.currentQueue.firstIndex(where: { $0.trackId == track.trackId }) {
+            self.currentQueue[queueIndex] = track.withoutArtwork()
         }
 
         // Update current track if it's the one being updated
@@ -180,9 +149,7 @@ extension PlaylistManager {
             var updatedTrack = track
             updatedTrack.albumArtworkData = currentTrack.albumArtworkData
             updatedTrack.albumArtworkThumbnail = currentTrack.albumArtworkThumbnail
-            await MainActor.run {
-                self.audioPlayer?.currentTrack = updatedTrack
-            }
+            self.audioPlayer?.currentTrack = updatedTrack
         }
     }
 }

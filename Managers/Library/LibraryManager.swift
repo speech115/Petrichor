@@ -9,7 +9,6 @@
 import Foundation
 import PetrichorCore
 
-
 @MainActor
 class LibraryManager: ObservableObject {
     @Published var tracks: [Track] = []
@@ -34,8 +33,9 @@ class LibraryManager: ObservableObject {
     var discoverHeardSessionIds: Set<Int64> = []
     var searchTask: Task<Void, Never>?
     @Published var pendingMergeRequest: MergeRequest?
-    @Published internal var cachedArtistEntities: [ArtistEntity] = []
-    @Published internal var cachedAlbumEntities: [AlbumEntity] = []
+    /// Entity summaries without artwork, reloaded by `refreshEntities()`.
+    @Published var artistEntities: [ArtistEntity] = []
+    @Published var albumEntities: [AlbumEntity] = []
     @Published private(set) var totalTrackCount: Int = 0
     @Published private(set) var artistCount: Int = 0
     @Published private(set) var albumCount: Int = 0
@@ -47,15 +47,6 @@ class LibraryManager: ObservableObject {
     
     static let initialScanTrackThreshold = 100
 
-    // MARK: - Entity Properties
-    var artistEntities: [ArtistEntity] {
-        cachedArtistEntities
-    }
-
-    var albumEntities: [AlbumEntity] {
-        cachedAlbumEntities
-    }
-    
     var shouldShowMainUI: Bool {
         guard !folders.isEmpty else { return false }
         
@@ -69,12 +60,9 @@ class LibraryManager: ObservableObject {
 
     // MARK: - Private/Internal Properties
     private var lastThresholdCheckTime: Date = .distantPast
-    private let thresholdCheckInterval: TimeInterval = 1.0
     internal var cachedLibraryCategories: [LibraryFilterType: [LibraryFilterItem]] = [:]
     internal var libraryCategoriesLoaded = false
     internal let userDefaults = UserDefaults.standard
-    internal let fileManager = FileManager.default
-    internal var folderTrackCounts: [Int64: Int] = [:]
     internal var securityScopedFolderURLs: [Int64: URL] = [:]
     internal let securityScopedFolderURLsLock = NSLock()
     private var pendingLibraryReload: DispatchWorkItem?
@@ -152,7 +140,7 @@ class LibraryManager: ObservableObject {
     }
 
     isolated deinit {
-        releaseSecurityScopedFolderAccess()
+        releaseSecurityScopedAccess { _ in true }
     }
     
     internal func updateTotalCounts(notify: Bool = true) {
@@ -206,12 +194,6 @@ class LibraryManager: ObservableObject {
         }
     }
 
-    /// Reset initial scan state (called when scan completes or is cancelled)
-    func resetInitialScanState() {
-        isInitialOnboardingScan = false
-        hasReachedInitialScanThreshold = false
-    }
-    
     // MARK: - Library Categories Cache Management
 
     /// Load library categories into cache
@@ -308,17 +290,14 @@ class LibraryManager: ObservableObject {
 
         Task {
             try? await Task.sleep(nanoseconds: TimeConstants.fiftyMilliseconds)
-            let didRunMigration = await databaseManager.runPendingBackgroundMigrations()
-            await MainActor.run {
-                // `loadMusicLibrary()` in init already refreshed the entity caches;
-                // only redo it here when a background migration actually changed the
-                // data (e.g. the v12 album-artist backfill), so a normal launch does
-                // not pay for a second full artwork fetch.
-                if didRunMigration {
-                    refreshEntities()
-                    refreshLibraryCategories()
-                    NotificationCenter.default.post(name: .libraryDataDidChange, object: nil)
-                }
+            // `loadMusicLibrary()` in init already refreshed the entity caches;
+            // only redo it here when a background migration actually changed the
+            // data (e.g. the v12 album-artist backfill), so a normal launch does
+            // not pay for a second full artwork fetch.
+            if await databaseManager.runPendingBackgroundMigrations() {
+                refreshEntities()
+                refreshLibraryCategories()
+                NotificationCenter.default.post(name: .libraryDataDidChange, object: nil)
             }
             ArtistBioManager.shared.fetchMissingArtistImages(using: self)
         }
@@ -327,22 +306,14 @@ class LibraryManager: ObservableObject {
     // MARK: - Database Management
 
     func resetAllData() async throws {
-        releaseSecurityScopedFolderAccess()
-        // Use the existing resetDatabase method
+        releaseSecurityScopedAccess { _ in true }
         try databaseManager.resetDatabase()
-
-        // Ensure UI updates happen on main thread
-        await MainActor.run {
-            // Clear in-memory data
-            folders.removeAll()
-            tracks.removeAll()
-            libraryRevision += 1
-            // Static parser state outlives the database, so drop the deleted library's names
-            ArtistParser.setLibraryArtists([:])
-
-            // Clear UserDefaults (remove the security bookmarks reference)
-            UserDefaults.standard.removeObject(forKey: "LastScanDate")
-        }
+        folders.removeAll()
+        tracks.removeAll()
+        libraryRevision += 1
+        // Static parser state outlives the database, so drop the deleted library's names
+        ArtistParser.setLibraryArtists([:])
+        UserDefaults.standard.removeObject(forKey: "LastScanDate")
 
         // Row ids restart from 1 after `resetDatabase()`'s erase + re-migrate;
         // anything keyed by id elsewhere (the iOS search index) needs to know
@@ -364,7 +335,7 @@ class LibraryManager: ObservableObject {
         DispatchQueue.main.async {
             let now = Date()
             
-            guard now.timeIntervalSince(self.lastThresholdCheckTime) >= self.thresholdCheckInterval else {
+            guard now.timeIntervalSince(self.lastThresholdCheckTime) >= 1 else {
                 return
             }
             self.lastThresholdCheckTime = now
@@ -379,8 +350,8 @@ class LibraryManager: ObservableObject {
             // Only process if we were actually in an initial scan
             guard self.isInitialOnboardingScan else { return }
             
-            // Reset initial scan state
-            self.resetInitialScanState()
+            self.isInitialOnboardingScan = false
+            self.hasReachedInitialScanThreshold = false
             
             // Debounced final refresh of all data
             self.scheduleLibraryReload()

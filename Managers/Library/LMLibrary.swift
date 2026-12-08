@@ -11,9 +11,6 @@ extension LibraryManager {
     func loadMusicLibrary() {
         Logger.info("Loading music library from database...")
 
-        // Clear caches
-        folderTrackCounts.removeAll()
-
         // Load folders and resolve their bookmarks
         let dbFolders = databaseManager.getAllFolders()
         var resolvedFolders: [Folder] = []
@@ -51,7 +48,7 @@ extension LibraryManager {
                                 relocatedFolderNames.append(effectiveFolder.name)
                                 Logger.info("Relocated watched folder from \(storedPath) to \(resolvedPath)")
                             } catch {
-                                releaseSecurityScopedAccess(for: folder)
+                                releaseSecurityScopedAccess { $0 == folder.id }
                                 resolvedFolders.append(folder)
                                 Logger.error(
                                     "Failed to relocate watched folder from \(storedPath) " +
@@ -139,7 +136,8 @@ extension LibraryManager {
         }
 
         folders = resolvedFolders
-        releaseSecurityScopedAccess(except: Set(resolvedFolders.compactMap(\.id)))
+        let keptFolderIDs = Set(resolvedFolders.compactMap(\.id))
+        releaseSecurityScopedAccess { !keptFolderIDs.contains($0) }
         tracks = []
         libraryRevision += 1
 
@@ -226,8 +224,8 @@ extension LibraryManager {
             NotificationCenter.default.post(name: NSNotification.Name("LibraryDidLoad"), object: self)
 
             let loaded = await entityTask.value
-            self.cachedArtistEntities = loaded.0
-            self.cachedAlbumEntities = loaded.1
+            self.artistEntities = loaded.0
+            self.albumEntities = loaded.1
             if let artistNames = loaded.2 {
                 ArtistParser.setLibraryArtists(artistNames)
             }
@@ -244,13 +242,10 @@ extension LibraryManager {
         refreshLibraryCategories()
         updateTotalCounts()
         Task {
-            let loaded = await Task.detached { self.databaseManager.getAllTracks() }.value
-            await MainActor.run {
-                self.tracks = loaded
-                self.libraryRevision += 1
-                self.updateSearchResults()
-                NotificationCenter.default.post(name: .libraryDataDidChange, object: nil)
-            }
+            tracks = await Task.detached { self.databaseManager.getAllTracks() }.value
+            libraryRevision += 1
+            updateSearchResults()
+            NotificationCenter.default.post(name: .libraryDataDidChange, object: nil)
         }
     }
 
@@ -370,11 +365,8 @@ extension LibraryManager {
                 }
             }
 
-            // Now that all folders are done, process results
-            if !foldersToRefresh.isEmpty {
-                Logger.info("Detecting and marking duplicate tracks")
-                await databaseManager.detectAndMarkDuplicates()
-            }
+            Logger.info("Detecting and marking duplicate tracks")
+            await databaseManager.detectAndMarkDuplicates()
             
             // Reload the library
             await MainActor.run { [weak self] in
@@ -450,39 +442,7 @@ extension LibraryManager {
                 continue
             }
 
-            // Step 1: Check modification timestamp
-            let timestampChanged = FilesystemUtils.modificationTimestampChanged(
-                for: scanFolder.url,
-                comparedTo: scanFolder.dateUpdated
-            )
-
-            if timestampChanged {
-                Logger.info("Folder \(scanFolder.name): Timestamp changed, marking for refresh")
-                foldersToRefresh.append(scanFolder)
-                continue
-            }
-            
-            // Step 2: If timestamp hasn't changed, check content hash
-            Logger.info("Folder \(scanFolder.name): Timestamp unchanged, checking content hash...")
-
-            // If no hash stored yet, we need to scan
-            guard let storedHash = scanFolder.shasumHash else {
-                Logger.info("Folder \(scanFolder.name): No hash stored, marking for refresh")
-                foldersToRefresh.append(scanFolder)
-                continue
-            }
-
-            // Calculate current hash
-            if let currentHash = await FilesystemUtils.computeFolderHash(for: scanFolder.url) {
-                if currentHash != storedHash {
-                    Logger.info("Folder \(scanFolder.name): Content changed (hash mismatch), marking for refresh")
-                    foldersToRefresh.append(scanFolder)
-                } else {
-                    Logger.info("Folder \(scanFolder.name): No changes detected, skipping")
-                }
-            } else {
-                // If hash calculation fails, scan to be safe
-                Logger.warning("Folder \(scanFolder.name): Hash calculation failed, marking for refresh")
+            if await Self.folderChanged(scanFolder) {
                 foldersToRefresh.append(scanFolder)
             }
         }
@@ -492,5 +452,29 @@ extension LibraryManager {
         }
         Logger.info("Refresh check complete: \(foldersToRefresh.count)/\(folders.count) folders need refresh")
         return (foldersToRefresh, unavailableFolderNames)
+    }
+
+    /// Whether a folder changed since its last scan: its timestamp first, then
+    /// its content hash. Anything that cannot be checked counts as changed.
+    static func folderChanged(_ folder: Folder) async -> Bool {
+        if FilesystemUtils.modificationTimestampChanged(for: folder.url, comparedTo: folder.dateUpdated) {
+            Logger.info("Folder \(folder.name): Timestamp changed, marking for refresh")
+            return true
+        }
+        Logger.info("Folder \(folder.name): Timestamp unchanged, checking content hash...")
+        guard let storedHash = folder.shasumHash else {
+            Logger.info("Folder \(folder.name): No hash stored, marking for refresh")
+            return true
+        }
+        guard let currentHash = await FilesystemUtils.computeFolderHash(for: folder.url) else {
+            Logger.warning("Folder \(folder.name): Hash calculation failed, marking for refresh")
+            return true
+        }
+        if currentHash == storedHash {
+            Logger.info("Folder \(folder.name): No changes detected, skipping")
+        } else {
+            Logger.info("Folder \(folder.name): Content changed (hash mismatch), marking for refresh")
+        }
+        return currentHash != storedHash
     }
 }

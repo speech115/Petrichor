@@ -17,12 +17,6 @@ extension PlaylistManager {
         showingCreatePlaylistModal = true
     }
 
-    /// Present the unified editor (name + song selection) to create a new playlist.
-    func showCreateRegularPlaylistModal() {
-        regularPlaylistToEdit = nil
-        showingRegularPlaylistEditor = true
-    }
-
     /// Present the unified editor pre-filled to edit an existing regular playlist.
     func showEditRegularPlaylistModal(_ playlist: Playlist) {
         guard playlist.type == .regular, playlist.isUserEditable else { return }
@@ -131,51 +125,21 @@ extension PlaylistManager {
         }
     }
     
-    internal func addTrackToRegularPlaylist(track: Track, playlistID: UUID) async {
-        guard let index = playlists.firstIndex(where: { $0.id == playlistID }),
-              playlists[index].type == .regular,
-              playlists[index].isContentEditable else {
-            Logger.warning("Cannot add to this playlist")
-            return
-        }
-
-        await MainActor.run {
-            if self.playlists[index].tracks.isEmpty, let dbManager = libraryManager?.databaseManager {
-                self.playlists[index].tracks = dbManager.loadTracksForPlaylist(playlistID)
-            }
-        }
-
-        // Check if track already exists
-        let alreadyExists = await MainActor.run {
-            self.playlists[index].tracks.contains { $0.trackId == track.trackId }
-        }
-        
-        if alreadyExists {
-            Logger.info("Track already in playlist")
-            return
-        }
-
-        // Add track on main thread with playlist-specific dateAdded
-        await MainActor.run {
-            var playlistTrack = track
-            playlistTrack.dateAdded = Date()
-            self.playlists[index].addTrack(playlistTrack)
-            self.playlists[index].trackCount = self.playlists[index].tracks.count
-        }
-
-        // Save to database - use efficient single track method
-        if let dbManager = libraryManager?.databaseManager {
-            let success = await dbManager.addTrackToPlaylist(playlistId: playlistID, track: track)
-            if !success {
-                // Revert change on main thread
-                await MainActor.run {
-                    self.playlists[index].removeTrack(track)
-                }
+    /// Removes one track from a playlist: the row from a regular playlist, the
+    /// favorite flag from the built-in Favorites. Other smart playlists are read-only.
+    func removeTrackFromPlaylist(track: Track, playlistID: UUID) {
+        guard let playlist = playlists.first(where: { $0.id == playlistID }) else { return }
+        Task {
+            guard libraryManager?.databaseManager != nil else { return }
+            if playlist.type == .regular {
+                await removeTrackFromRegularPlaylist(track: track, playlistID: playlist.id)
+            } else if playlist.name == DefaultPlaylists.favorites && !playlist.isUserEditable {
+                await updateTrackFavoriteStatus(track: track, isFavorite: false)
             }
         }
     }
-    
-    internal func removeTrackFromRegularPlaylist(track: Track, playlistID: UUID) async {
+
+    private func removeTrackFromRegularPlaylist(track: Track, playlistID: UUID) async {
         guard let index = playlists.firstIndex(where: { $0.id == playlistID }),
               playlists[index].type == .regular,
               playlists[index].isContentEditable,
@@ -185,21 +149,16 @@ extension PlaylistManager {
             return
         }
 
-        // Perform the track removal on main thread
-        await MainActor.run {
-            self.playlists[index].removeTrack(track)
-            self.playlists[index].trackCount = self.playlists[index].tracks.count
-        }
+        self.playlists[index].removeTrack(track)
+        self.playlists[index].trackCount = self.playlists[index].tracks.count
 
         // Save to database (incremental delete + renumber)
         do {
             try await dbManager.removeTracksFromPlaylist(playlistId: playlistID, trackIds: [trackId])
         } catch {
             Logger.error("Failed to save playlist: \(error)")
-            await MainActor.run {
-                self.playlists[index].addTrack(track)
-                self.playlists[index].trackCount = self.playlists[index].tracks.count
-            }
+            self.playlists[index].addTrack(track)
+            self.playlists[index].trackCount = self.playlists[index].tracks.count
         }
     }
     
@@ -220,29 +179,27 @@ extension PlaylistManager {
             // track list isn't fully loaded.
             let inserted = try await dbManager.appendTracksToPlaylist(playlistId: playlistID, tracks: tracks)
 
-            await MainActor.run {
-                guard let index = self.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+            guard let index = self.playlists.firstIndex(where: { $0.id == playlistID }) else { return true }
 
-                if self.playlists[index].tracks.isEmpty {
-                    // Cold playlist: tracks reload lazily on view; keep the count accurate.
-                    self.playlists[index].trackCount += inserted
-                } else {
-                    let existingTrackIds = Set(self.playlists[index].tracks.compactMap { $0.trackId })
-                    let now = Date()
-                    let newTracks = tracks
-                        .filter { track in track.trackId.map { !existingTrackIds.contains($0) } ?? false }
-                        .map { track -> Track in
-                            var copy = track
-                            copy.dateAdded = now
-                            return copy
-                        }
-                    self.playlists[index].tracks.append(contentsOf: newTracks)
-                    self.playlists[index].trackCount = self.playlists[index].tracks.count
-                }
-
-                self.playlists[index].dateModified = Date()
-                Logger.info("Added \(inserted) tracks to playlist '\(self.playlists[index].name)'")
+            if self.playlists[index].tracks.isEmpty {
+                // Cold playlist: tracks reload lazily on view; keep the count accurate.
+                self.playlists[index].trackCount += inserted
+            } else {
+                let existingTrackIds = Set(self.playlists[index].tracks.compactMap { $0.trackId })
+                let now = Date()
+                let newTracks = tracks
+                    .filter { track in track.trackId.map { !existingTrackIds.contains($0) } ?? false }
+                    .map { track -> Track in
+                        var copy = track
+                        copy.dateAdded = now
+                        return copy
+                    }
+                self.playlists[index].tracks.append(contentsOf: newTracks)
+                self.playlists[index].trackCount = self.playlists[index].tracks.count
             }
+
+            self.playlists[index].dateModified = Date()
+            Logger.info("Added \(inserted) tracks to playlist '\(self.playlists[index].name)'")
             return true
         } catch {
             Logger.error("Failed to add tracks to playlist: \(error)")
@@ -266,23 +223,21 @@ extension PlaylistManager {
             // Incremental delete + renumber instead of rewriting the whole association set.
             try await dbManager.removeTracksFromPlaylist(playlistId: playlistID, trackIds: trackIdsToRemove)
 
-            await MainActor.run {
-                guard let index = self.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
-                let idSet = Set(trackIdsToRemove)
+            guard let index = self.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+            let idSet = Set(trackIdsToRemove)
 
-                if self.playlists[index].tracks.isEmpty {
-                    // Cold playlist: keep the count accurate; tracks reload lazily on view.
-                    self.playlists[index].trackCount = max(0, self.playlists[index].trackCount - idSet.count)
-                } else {
-                    self.playlists[index].tracks.removeAll { track in
-                        track.trackId.map { idSet.contains($0) } ?? false
-                    }
-                    self.playlists[index].trackCount = self.playlists[index].tracks.count
+            if self.playlists[index].tracks.isEmpty {
+                // Cold playlist: keep the count accurate; tracks reload lazily on view.
+                self.playlists[index].trackCount = max(0, self.playlists[index].trackCount - idSet.count)
+            } else {
+                self.playlists[index].tracks.removeAll { track in
+                    track.trackId.map { idSet.contains($0) } ?? false
                 }
-
-                self.playlists[index].dateModified = Date()
-                Logger.info("Removed \(idSet.count) tracks from playlist '\(self.playlists[index].name)'")
+                self.playlists[index].trackCount = self.playlists[index].tracks.count
             }
+
+            self.playlists[index].dateModified = Date()
+            Logger.info("Removed \(idSet.count) tracks from playlist '\(self.playlists[index].name)'")
         } catch {
             Logger.error("Failed to remove tracks from playlist: \(error)")
         }

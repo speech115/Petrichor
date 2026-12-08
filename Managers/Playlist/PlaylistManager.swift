@@ -15,162 +15,6 @@ private struct PlaylistMembershipCacheEntry {
     let trackIDs: Set<Int64>
 }
 
-/// Narrow publisher for screens that render the playlist catalog (names, counts,
-/// covers, order) and must not redraw when a playlist's lazy `.tracks` array
-/// hydrates or when queue/shuffle/repeat/modal state changes.
-@MainActor
-final class PlaylistMetadataObservation: ObservableObject {
-    @Published private(set) var playlists: [Playlist]
-    private var subscription: AnyCancellable?
-
-    init(manager: PlaylistManager) {
-        playlists = manager.playlists
-        subscription = manager.$playlists
-            .removeDuplicates(by: Self.sameCatalogMetadata)
-            .sink { [weak self] playlists in
-                self?.playlists = playlists
-            }
-    }
-
-    nonisolated static func sameCatalogMetadata(_ lhs: [Playlist], _ rhs: [Playlist]) -> Bool {
-        guard lhs.count == rhs.count else { return false }
-        for (left, right) in zip(lhs, rhs) {
-            guard left.id == right.id,
-                  left.name == right.name,
-                  left.type == right.type,
-                  left.trackCount == right.trackCount,
-                  left.dateModified == right.dateModified,
-                  left.sortOrder == right.sortOrder,
-                  left.isUserEditable == right.isUserEditable,
-                  left.isContentEditable == right.isContentEditable,
-                  left.coverArtworkData?.count == right.coverArtworkData?.count
-            else { return false }
-        }
-        return true
-    }
-}
-
-/// Narrow publisher for one open playlist detail screen. Ignores lazy track
-/// loads and edits on every other playlist in the catalog.
-@MainActor
-final class SinglePlaylistObservation: ObservableObject {
-    @Published private(set) var playlist: Playlist?
-    private var subscription: AnyCancellable?
-
-    init(playlistID: UUID, manager: PlaylistManager) {
-        playlist = manager.playlists.first { $0.id == playlistID }
-        subscription = manager.$playlists
-            .map { playlists in playlists.first { $0.id == playlistID } }
-            .removeDuplicates(by: Self.samePlaylist)
-            .sink { [weak self] playlist in
-                self?.playlist = playlist
-            }
-    }
-
-    nonisolated static func samePlaylist(_ lhs: Playlist?, _ rhs: Playlist?) -> Bool {
-        switch (lhs, rhs) {
-        case (nil, nil):
-            return true
-        case let (left?, right?):
-            guard left.id == right.id,
-                  left.name == right.name,
-                  left.type == right.type,
-                  left.dateModified == right.dateModified,
-                  left.trackCount == right.trackCount,
-                  left.tracks.count == right.tracks.count,
-                  left.coverArtworkData?.count == right.coverArtworkData?.count,
-                  left.isUserEditable == right.isUserEditable,
-                  left.isContentEditable == right.isContentEditable
-            else { return false }
-            return left.tracks.elementsEqual(right.tracks) {
-                $0.id == $1.id
-                    && $0.isFavorite == $1.isFavorite
-                    && $0.url == $1.url
-                    && $0.title == $1.title
-                    && $0.artist == $1.artist
-                    && $0.albumId == $1.albumId
-                    && $0.trackNumber == $1.trackNumber
-                    && $0.duration == $1.duration
-                    && $0.displayArtwork?.count == $1.displayArtwork?.count
-            }
-        default:
-            return false
-        }
-    }
-}
-
-/// Narrow publisher for the root create-playlist sheet. ContentView used to
-/// observe all of PlaylistManager just to present this one modal, causing every
-/// queue mutation to rebuild the entire tab hierarchy.
-@MainActor
-final class PlaylistCreatePresentationObservation: ObservableObject {
-    @Published private(set) var isPresented: Bool
-    @Published private(set) var playlistName: String
-    @Published private(set) var tracksToAdd: [Track]
-    private var subscriptions: Set<AnyCancellable> = []
-
-    init(manager: PlaylistManager) {
-        isPresented = manager.showingCreatePlaylistModal
-        playlistName = manager.newPlaylistName
-        tracksToAdd = manager.tracksToAddToNewPlaylist
-
-        manager.$showingCreatePlaylistModal
-            .sink { [weak self] in self?.isPresented = $0 }
-            .store(in: &subscriptions)
-        manager.$newPlaylistName
-            .sink { [weak self] in self?.playlistName = $0 }
-            .store(in: &subscriptions)
-        manager.$tracksToAddToNewPlaylist
-            .sink { [weak self] in self?.tracksToAdd = $0 }
-            .store(in: &subscriptions)
-    }
-}
-
-/// Narrow publisher for transport controls. Queue and catalog mutations do not
-/// invalidate the play/pause row just to keep these two mode glyphs current.
-@MainActor
-final class PlaylistTransportObservation: ObservableObject {
-    @Published private(set) var isShuffleEnabled: Bool
-    @Published private(set) var repeatMode: RepeatMode
-    private var subscriptions: Set<AnyCancellable> = []
-
-    init(manager: PlaylistManager) {
-        isShuffleEnabled = manager.isShuffleEnabled
-        repeatMode = manager.repeatMode
-
-        manager.$isShuffleEnabled
-            .removeDuplicates()
-            .sink { [weak self] in self?.isShuffleEnabled = $0 }
-            .store(in: &subscriptions)
-        manager.$repeatMode
-            .removeDuplicates(by: { $0 == $1 })
-            .sink { [weak self] in self?.repeatMode = $0 }
-            .store(in: &subscriptions)
-    }
-}
-
-/// Narrow publisher for the queue panel. Playlist catalog, modal, shuffle and
-/// repeat publications stay outside this observation boundary.
-@MainActor
-final class PlaylistQueueObservation: ObservableObject {
-    @Published private(set) var currentQueue: [Track]
-    @Published private(set) var currentQueueIndex: Int
-    private var subscriptions: Set<AnyCancellable> = []
-
-    init(manager: PlaylistManager) {
-        currentQueue = manager.currentQueue
-        currentQueueIndex = manager.currentQueueIndex
-
-        manager.$currentQueue
-            .sink { [weak self] in self?.currentQueue = $0 }
-            .store(in: &subscriptions)
-        manager.$currentQueueIndex
-            .removeDuplicates()
-            .sink { [weak self] in self?.currentQueueIndex = $0 }
-            .store(in: &subscriptions)
-    }
-}
-
 @MainActor
 class PlaylistManager: ObservableObject {
     @Published var playlists: [Playlist] = []
@@ -226,12 +70,10 @@ class PlaylistManager: ObservableObject {
     internal weak var audioPlayer: PlaybackManager?
 
     // MARK: - Queue writes
-    //
-    // `currentQueue` must stay artwork-free: assigning thousands of `Data`
-    // blobs into the `@Published` array stalls the main actor. Every full
-    // replace and single-entry update goes through these helpers.
 
-    /// Sole full-queue writer. Strips artwork payloads before publishing.
+    /// Sole full-queue writer. `currentQueue` must stay artwork-free:
+    /// assigning thousands of `Data` blobs into the `@Published` array stalls
+    /// the main actor, so every entry written into it is `withoutArtwork()`.
     internal func replaceCurrentQueue(_ tracks: [Track], index: Int? = nil) {
         currentQueue = tracks.map { $0.withoutArtwork() }
         if let index {
@@ -239,24 +81,7 @@ class PlaylistManager: ObservableObject {
         }
     }
 
-    /// Single-entry update that keeps the queue payload-light.
-    internal func replaceCurrentQueueEntry(at index: Int, with track: Track) {
-        guard currentQueue.indices.contains(index) else { return }
-        currentQueue[index] = track.withoutArtwork()
-    }
-
-    internal func insertCurrentQueueEntry(_ track: Track, at index: Int) {
-        currentQueue.insert(track.withoutArtwork(), at: index)
-    }
-
-    internal func appendCurrentQueueEntry(_ track: Track) {
-        currentQueue.append(track.withoutArtwork())
-    }
-
     // MARK: - Initialization
-    init() {
-        // Don't load playlists yet - wait until libraryManager is set
-    }
 
     func setAudioPlayer(_ player: PlaybackManager) {
         self.audioPlayer = player
@@ -317,13 +142,6 @@ class PlaylistManager: ObservableObject {
         }
     }
 
-    /// Remove track from a specific playlist by ID
-    func removeTrackFromPlaylist(track: Track, playlistID: UUID) {
-        if let playlist = playlists.first(where: { $0.id == playlistID }) {
-            updateTrackInPlaylist(track: track, playlist: playlist, add: false)
-        }
-    }
-    
     func updateSmartPlaylistCounts() {
         // Only auto-updating smart playlists need their count computed from criteria.
         // Frozen playlists already carry the correct count from their persisted snapshot.
@@ -333,11 +151,9 @@ class PlaylistManager: ObservableObject {
         // One batched read for all counts instead of N separate awaited reads.
         Task {
             let counts = await dbManager.getSmartPlaylistTrackCounts(autoSmart)
-            await MainActor.run {
-                for (id, count) in counts {
-                    if let index = self.playlists.firstIndex(where: { $0.id == id }) {
-                        self.playlists[index].trackCount = count
-                    }
+            for (id, count) in counts {
+                if let index = self.playlists.firstIndex(where: { $0.id == id }) {
+                    self.playlists[index].trackCount = count
                 }
             }
         }
@@ -393,8 +209,7 @@ class PlaylistManager: ObservableObject {
     /// Get tracks for a playlist, loading them if needed. Async: the load
     /// path is the same `loadPlaylistTracks` used by the list screens, which
     /// never pulls the display-size artwork BLOBs (export and automation
-    /// only need the file URLs). `playlists` reads are isolated via
-    /// `MainActor.run`, mirroring `loadPlaylistTracks`.
+    /// only need the file URLs).
     func getPlaylistTracks(_ playlist: Playlist) async -> [Track] {
         if playlist.type == .smart {
             // Smart playlists are already handled differently
@@ -406,9 +221,7 @@ class PlaylistManager: ObservableObject {
             await loadPlaylistTracks(for: playlist.id)
         }
         
-        return await MainActor.run {
-            playlists.first { $0.id == playlist.id }?.tracks ?? []
-        }
+        return playlists.first { $0.id == playlist.id }?.tracks ?? []
     }
     
     /// Sort playlists: smart playlists first (by dateCreated), then regular playlists (by sortOrder, dateCreated as tiebreaker)
