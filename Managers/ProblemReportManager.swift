@@ -1,5 +1,10 @@
 import Foundation
 
+private struct ProblemReportSubmitResponse: Decodable {
+    let ok: Bool?
+    let error: String?
+}
+
 // MARK: - Category
 
 /// The kind of problem being reported. `rawValue` is a stable wire key sent to
@@ -207,9 +212,9 @@ final class ProblemReportManager: Sendable {
             )
         }
         // Response is { ok, reportId, duplicate }; treat ok:false as a failure.
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let ok = json["ok"] as? Bool, !ok {
-            let detail = (json["error"] as? String) ?? "unknown error"
+        if let decoded = try? JSONDecoder().decode(ProblemReportSubmitResponse.self, from: data),
+           decoded.ok == false {
+            let detail = decoded.error ?? "unknown error"
             throw ProblemReportError.transportFailed(
                 String(localized: "The server rejected the report (\(detail)).")
             )
