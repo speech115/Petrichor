@@ -22,6 +22,14 @@ private enum IOSSection: Hashable {
     case search
 }
 
+private enum ActivePresentation: Equatable {
+    case none
+    case settings
+    case nowPlaying
+    case playlistImporter
+    case importSummary(String)
+}
+
 struct ContentView: View {
     let libraryManager: LibraryManager
     let playlistManager: PlaylistManager
@@ -30,11 +38,7 @@ struct ContentView: View {
 
     @State private var selectedTab: IOSSection = .home
     @State private var homePath: [LibraryDestination] = []
-
-    @State private var showingSettings = false
-    @State private var showingNowPlaying = false
-    @State private var showingPlaylistImporter = false
-    @State private var importSummary: String?
+    @State private var activePresentation: ActivePresentation = .none
     /// Incremented every time the Search tab is tapped while Search is already
     /// open. SearchView watches it and raises the keyboard.
     @State private var searchFocusRequest = 0
@@ -52,15 +56,48 @@ struct ContentView: View {
         playbackAvailability = playbackManager.availabilityObservation
     }
 
+    private var isShowingNowPlaying: Bool {
+        activePresentation == .nowPlaying
+    }
+
+    private func presentationBinding(for target: ActivePresentation) -> Binding<Bool> {
+        Binding(
+            get: { activePresentation == target },
+            set: { isPresented in
+                if isPresented {
+                    activePresentation = target
+                } else if activePresentation == target {
+                    activePresentation = .none
+                }
+            }
+        )
+    }
+
+    private var importSummaryMessage: String? {
+        if case .importSummary(let message) = activePresentation { return message }
+        return nil
+    }
+
+    private var isShowingImportSummary: Binding<Bool> {
+        Binding(
+            get: { importSummaryMessage != nil },
+            set: { isPresented in
+                if !isPresented, case .importSummary = activePresentation {
+                    activePresentation = .none
+                }
+            }
+        )
+    }
+
     var body: some View {
         mainInterface
-        .toastHost(isActive: !showingNowPlaying)
+        .toastHost(isActive: !isShowingNowPlaying)
         .background {
             LibraryPreparation(playlistManager: playlistManager, playlistMetadata: playlistManager.metadataObservation)
             MergeSheetHost(libraryManager: libraryManager)
         }
         .environment(\.settingsZoomNamespace, settingsZoomNamespace)
-        .sheet(isPresented: $showingSettings) {
+        .sheet(isPresented: presentationBinding(for: .settings)) {
             NavigationStack {
                 SettingsScreen()
             }
@@ -73,9 +110,9 @@ struct ContentView: View {
         // fullScreenCover, so the system already keeps the covered TabView out
         // of hit-testing and VoiceOver — no manual gating needed (the old
         // overlay had to do it by hand).
-        .fullScreenCover(isPresented: $showingNowPlaying) {
+        .fullScreenCover(isPresented: presentationBinding(for: .nowPlaying)) {
             NowPlayingScreen(
-                isPresented: $showingNowPlaying,
+                isPresented: presentationBinding(for: .nowPlaying),
                 playbackManager: playbackManager,
                 playlistManager: playlistManager
             )
@@ -83,12 +120,12 @@ struct ContentView: View {
         }
         // The CI benchmark's "Open Now Playing" interval starts here, whatever
         // asked for the player (tap or swipe); NowPlayingScreen ends it.
-        .onChange(of: showingNowPlaying) { _, isShowing in
+        .onChange(of: isShowingNowPlaying) { _, isShowing in
             if isShowing { PerfSignposts.beginOpenNowPlaying() }
         }
-        .trackActionSheets(isActive: !showingNowPlaying, playlistManager: playlistManager)
+        .trackActionSheets(isActive: !isShowingNowPlaying, playlistManager: playlistManager)
         .fileImporter(
-            isPresented: $showingPlaylistImporter,
+            isPresented: presentationBinding(for: .playlistImporter),
             allowedContentTypes: ["m3u", "m3u8"].compactMap { UTType(filenameExtension: $0) },
             allowsMultipleSelection: true
         ) { result in
@@ -96,34 +133,27 @@ struct ContentView: View {
                 Task {
                     let importResult = await playlistManager.importPlaylists(from: urls)
                     await MainActor.run {
-                        importSummary = Self.importSummary(for: importResult)
+                        activePresentation = .importSummary(Self.importSummary(for: importResult))
                     }
                 }
             }
         }
         .alert(
             String(localized: "Import Playlists"),
-            isPresented: Binding(
-                get: { importSummary != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        importSummary = nil
-                    }
-                }
-            )
+            isPresented: isShowingImportSummary
         ) {
             Button(String(localized: "OK"), role: .cancel) {
-                importSummary = nil
+                activePresentation = .none
             }
         } message: {
-            Text(importSummary ?? "")
+            Text(importSummaryMessage ?? "")
         }
         .onReceive(NotificationCenter.default.publisher(for: .goToLibraryFilter)) { notification in
             if let filterType = notification.userInfo?["filterType"] as? LibraryFilterType,
                let filterValue = notification.userInfo?["filterValue"] as? String {
                 let items = libraryManager.getLibraryFilterItems(for: filterType)
                 guard let item = items.first(where: { $0.name == filterValue }) else { return }
-                showingNowPlaying = false
+                if isShowingNowPlaying { activePresentation = .none }
                 selectedTab = .home
                 homePath = [LibraryNavigation.destination(for: filterType, item: item, libraryManager: libraryManager)]
             }
@@ -189,11 +219,11 @@ struct ContentView: View {
             MiniPlayerAccessory(
                 playbackManager: playbackManager,
                 playlistManager: playlistManager,
-                showingNowPlaying: $showingNowPlaying,
+                showingNowPlaying: presentationBinding(for: .nowPlaying),
                 zoomNamespace: nowPlayingZoomNamespace
             )
         }
-        .environment(\.playerSurfaceCoversContent, showingNowPlaying)
+        .environment(\.playerSurfaceCoversContent, isShowingNowPlaying)
     }
 
     /// Tapping the tab you are already on still runs the selection setter,
@@ -220,7 +250,7 @@ struct ContentView: View {
             playlistManager: playlistManager,
             playbackManager: playbackManager,
             path: $homePath,
-            showingSettings: $showingSettings
+            showingSettings: presentationBinding(for: .settings)
         )
     }
 
@@ -230,7 +260,7 @@ struct ContentView: View {
         DiscoverTabView(
             playlistManager: playlistManager,
             playbackManager: playbackManager,
-            showingSettings: $showingSettings
+            showingSettings: presentationBinding(for: .settings)
         )
     }
 
@@ -240,8 +270,8 @@ struct ContentView: View {
         PlaylistsTabView(
             playlistManager: playlistManager,
             playbackManager: playbackManager,
-            showingPlaylistImporter: $showingPlaylistImporter,
-            showingSettings: $showingSettings
+            showingPlaylistImporter: presentationBinding(for: .playlistImporter),
+            showingSettings: presentationBinding(for: .settings)
         )
     }
 
@@ -251,7 +281,7 @@ struct ContentView: View {
         SearchView(
             playlistManager: playlistManager,
             playbackManager: playbackManager,
-            showingSettings: $showingSettings,
+            showingSettings: presentationBinding(for: .settings),
             focusRequest: searchFocusRequest
         )
     }
