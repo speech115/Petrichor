@@ -161,22 +161,23 @@ struct PlaybackStartTests {
 
 // MARK: - Regression: false finish and queue refill
 
-/// Records delegate callbacks. `AVQueuePlayerBackend` routes every call
-/// through the main thread, so the test reads this only via `MainActor`.
-private final class RecordingDelegate: PlaybackBackendDelegate {
+/// Records backend events. `AVQueuePlayerBackend` delivers every event on the
+/// main thread, so the test reads this only via `MainActor`.
+private final class RecordingDelegate {
     var started: [AudioEntryId] = []
     var finished: [(entryId: AudioEntryId, stopReason: AudioPlayerStopReason)] = []
     var skipped: [AudioEntryId] = []
     var errors: [AudioPlayerError] = []
 
-    func backendDidStartPlaying(with entryId: AudioEntryId) { started.append(entryId) }
-    func backendStateChanged(with newState: AudioPlayerState, previous: AudioPlayerState) {}
-    func backendDidFinishPlaying(entryId: AudioEntryId, stopReason: AudioPlayerStopReason, progress: Double, duration: Double) {
-        finished.append((entryId, stopReason))
+    func record(_ event: PlaybackEvent) {
+        switch event {
+        case .started(let entryId): started.append(entryId)
+        case .stateChanged: break
+        case let .finished(entryId, reason): finished.append((entryId, reason))
+        case .failed(let error): errors.append(error)
+        case .skipped(let entryId): skipped.append(entryId)
+        }
     }
-    func backendUnexpectedError(error: AudioPlayerError) { errors.append(error) }
-    func backendDidFinishBuffering(with entryId: AudioEntryId) {}
-    func backendDidSkipQueueEntry(entryId: AudioEntryId) { skipped.append(entryId) }
 }
 
 /// Regression for the "player does not open" bug: starting a new queue while
@@ -211,7 +212,7 @@ struct QueueRebuildRegressionTests {
 
         let backend = AVQueuePlayerBackend()
         let delegate = RecordingDelegate()
-        backend.backendDelegate = delegate
+        backend.onEvent = delegate.record
         backend.setQueue(
             [
                 QueueEntry(entryId: AudioEntryId(id: "first"), url: first),
@@ -258,7 +259,7 @@ struct QueueRefillTests {
 
         let backend = AVQueuePlayerBackend()
         let delegate = RecordingDelegate()
-        backend.backendDelegate = delegate
+        backend.onEvent = delegate.record
         backend.setQueue(entries, startingAt: 0, startPaused: false)
         #expect(await waitForPlaying(backend))
 
@@ -295,7 +296,7 @@ struct QueueItemFailureTests {
         let url = try makeSilentWAV(seconds: 1)
         let backend = AVQueuePlayerBackend()
         let delegate = RecordingDelegate()
-        backend.backendDelegate = delegate
+        backend.onEvent = delegate.record
         backend.setQueue(
             [QueueEntry(entryId: AudioEntryId(id: "played"), url: url), broken],
             startingAt: 1,
@@ -337,7 +338,7 @@ struct QueueItemFailureTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let backend = AVQueuePlayerBackend()
         let delegate = RecordingDelegate()
-        backend.backendDelegate = delegate
+        backend.onEvent = delegate.record
         defer { backend.stop() }
 
         backend.setQueue([broken, QueueEntry(entryId: AudioEntryId(id: "next"), url: url)], startingAt: 0, startPaused: false)

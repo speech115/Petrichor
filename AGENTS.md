@@ -9,7 +9,7 @@
 
 ```bash
 python3 Scripts/check-invariants.py
-swiftlint lint
+swiftlint lint --baseline .swiftlint-baseline.json
 ./Scripts/xc.sh test-core     # 1–2 с: SwiftPM-тесты Packages/PetrichorCore
 ./Scripts/xc.sh test-mac      # ~10 с: нативные юнит-тесты PetrichorTests без симулятора
 ./Scripts/xc.sh test-ios      # iOS Simulator: для iOS/ и финальной проверки перед PR

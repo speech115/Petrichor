@@ -100,6 +100,12 @@ analyzer_rules:
   - unused_import
 
 # Rule configurations
+# Limits are sized for code an agent can hold in one read. Violations that
+# predate them live in .swiftlint-baseline.json, which every lint run passes
+# with --baseline: legacy code is reported only when it gets worse (a longer
+# file or function changes the violation text and escapes the baseline), new
+# code meets the limits outright. Regenerate the baseline only to shrink it:
+#   swiftlint lint --quiet --write-baseline .swiftlint-baseline.json
 line_length:
   warning: 150
   error: 200
@@ -108,24 +114,24 @@ line_length:
   ignores_comments: true
 
 file_length:
-  warning: 1000
-  error: 1500
+  warning: 300
+  error: 400
 
 function_body_length:
-  warning: 150
-  error: 250
+  warning: 30
+  error: 40
 
 type_body_length:
-  warning: 500
-  error: 750
+  warning: 250
+  error: 300
 
 function_parameter_count:
   warning: 6
   error: 8
 
 cyclomatic_complexity:
-  warning: 20
-  error: 25
+  warning: 6
+  error: 8
 
 nesting:
   type_level:
@@ -194,6 +200,43 @@ custom_rules:
     regex: '\/\/\s*MARK:[^\s]'
     message: "Add a space after MARK:"
     severity: warning
+
+  # --- Typed state (rules for agent-written code) ---
+  # Agents reach for a Bool latch, a tuple or an untyped dictionary when the
+  # domain wants a discriminated union or a Decodable model. These make the
+  # compiler, not a comment, own the invariant.
+
+  untyped_dictionary:
+    included: ".*\\.swift"
+    excluded: "Tests/.*"
+    name: "Untyped Dictionary"
+    regex: '\[\[?String\s*:\s*Any\]\]?'
+    message: "Decode external data into a Decodable model at the boundary instead of [String: Any]."
+    severity: error
+
+  bare_any:
+    included: ".*\\.swift"
+    excluded: "Tests/.*"
+    name: "Bare Any"
+    regex: '(:|->)\s*Any\b\??(?!\w|\s*\])'
+    message: "Use a concrete type, a generic, or an enum with associated values instead of Any."
+    severity: error
+
+  bool_latch_state:
+    included: ".*\\.swift"
+    excluded: "Tests/.*"
+    name: "Bool Latch State"
+    regex: '^\s{4}(@Published\s+)?(private(\(set\))?\s+)?var\s+(pending|needs|should|awaiting|did|was)[A-Z]\w*\s*(:\s*Bool\s*$|(:\s*Bool\s*)?=\s*(true|false))'
+    message: "A stored pending/needs/should Bool is a hidden phase. Model it as an enum case (with the data it needs)."
+    severity: error
+
+  optional_tuple_state:
+    included: ".*\\.swift"
+    excluded: "Tests/.*"
+    name: "Optional Tuple State"
+    regex: 'var\s+\w+\s*:\s*\([^()]*:[^()]*\)\?'
+    message: "An optional tuple is an unnamed state. Use an enum case with associated values or a struct."
+    severity: error
 
   # --- Localization guards ---
   # These catch the common ways an un-localized, user-facing string slips in.

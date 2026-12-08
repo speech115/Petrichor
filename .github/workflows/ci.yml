@@ -121,16 +121,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
-      image: ghcr.io/realm/swiftlint:0.63.3
+      image: ghcr.io/realm/swiftlint:0.65.1
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # No --strict: gates on error-level violations only; warnings surface as
-      # inline PR annotations. Tighten to --strict (or a baseline) once the
-      # existing warning backlog is addressed.
+      # Gates on error-level violations not already in the baseline: legacy
+      # code is reported only when it gets worse, new code meets the limits.
       - name: Run SwiftLint
-        run: swiftlint lint --reporter github-actions-logging
+        run: swiftlint lint --baseline .swiftlint-baseline.json --reporter github-actions-logging
 
   # Lint the workflow YAML itself (also shellcheck's the run: blocks).
   actionlint:
