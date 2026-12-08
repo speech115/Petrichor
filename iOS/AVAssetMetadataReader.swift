@@ -7,6 +7,7 @@
 
 import AVFoundation
 import Foundation
+import PetrichorCore
 
 struct AVAssetMetadataReader: MetadataReader {
     /// MP3 is the only format the iOS port plays.

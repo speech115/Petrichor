@@ -20,6 +20,7 @@
 //
 
 import Foundation
+import PetrichorCore
 
 enum M3UTrackResolver {
     /// Узкий интерфейс к библиотеке: то, что трём стадиям нужно от базы, и

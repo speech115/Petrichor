@@ -10,13 +10,14 @@
 // заголовка) и обычный `Исполнитель - Название` без префикса — именно этот
 // второй случай встречается чаще всего там, где тег исполнителя реально
 // отсутствует.
+//
 
 import Foundation
 
-enum FilenameMetadataFallback {
+public enum FilenameMetadataFallback {
     private static let separator = " - "
 
-    static func parse(_ url: URL) -> (artist: String?, title: String) {
+    public static func parse(_ url: URL) -> (artist: String?, title: String) {
         let base = url.deletingPathExtension().lastPathComponent
             .trimmingCharacters(in: .whitespaces)
         let parts = base.components(separatedBy: separator)

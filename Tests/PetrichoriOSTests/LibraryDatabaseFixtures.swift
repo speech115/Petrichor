@@ -5,6 +5,7 @@ import GRDB
 /// A migrated `DatabaseManager` on a throwaway file, for tests of the `DM*`
 /// extensions. The directory is the caller's to remove.
 func makeTestDatabaseManager() throws -> (manager: DatabaseManager, directory: URL) {
+    ArtistParser.setLibraryArtists([:])
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("petrichor-db-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

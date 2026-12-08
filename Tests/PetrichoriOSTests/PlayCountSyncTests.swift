@@ -53,6 +53,7 @@ private func playCount(of title: String, in library: LibraryManager) throws -> I
     #expect(try playCount(of: title, in: library) == 2, "one of two listens was lost")
 }
 
+#if os(iOS)
 /// I-7.3: a listen the Mac journaled for a file that reaches the phone in the
 /// same sync counts once the reconciliation that scans the file is done.
 /// Applying the journal before that scan skipped the event and moved the
@@ -90,3 +91,4 @@ private func playCount(of title: String, in library: LibraryManager) throws -> I
 
     #expect(try playCount(of: title, in: library) == 1, "the Mac's listen of a newly synced file was lost")
 }
+#endif

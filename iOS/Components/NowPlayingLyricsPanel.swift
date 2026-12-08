@@ -7,6 +7,7 @@
 // shown as-is, with no fake highlight. Missing lyrics are a calm empty state.
 //
 
+import PetrichorCore
 import SwiftUI
 import TipKit
 

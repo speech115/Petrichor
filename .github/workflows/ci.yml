@@ -218,6 +218,9 @@ jobs:
       - name: Ensure xcbeautify
         run: command -v xcbeautify >/dev/null || brew install xcbeautify
 
+      - name: Test PetrichorCore (SwiftPM)
+        run: swift test --package-path Packages/PetrichorCore
+
       # Single xcodebuild invocation: analyze and run the platform-neutral unit
       # tests in one pass so package-graph resolution and build checks run once.
       - name: Build, Analyze & Test (macOS)

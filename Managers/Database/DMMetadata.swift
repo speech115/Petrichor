@@ -7,6 +7,7 @@
 
 import Foundation
 import GRDB
+import PetrichorCore
 
 extension DatabaseManager {
     func applyMetadataToTrack(_ track: inout FullTrack, from metadata: TrackMetadata, at fileURL: URL) {

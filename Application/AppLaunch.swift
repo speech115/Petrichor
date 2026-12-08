@@ -37,6 +37,7 @@ final class AppLaunch<Running>: ObservableObject {
     init(
         openDatabase: @escaping () throws -> DatabaseManager = { try DatabaseManager() },
         removeDatabase: @escaping () throws -> Void = { try DatabaseFactory.removeDatabaseFiles() },
+        autoOpen: Bool = true,
         build: @escaping (DatabaseManager) -> Running,
         didReset: @escaping (Running) -> Void = { _ in }
     ) {
@@ -44,7 +45,9 @@ final class AppLaunch<Running>: ObservableObject {
         self.removeDatabase = removeDatabase
         self.build = build
         self.didReset = didReset
-        openLibrary()
+        if autoOpen {
+            openLibrary()
+        }
     }
 
     /// Opens the database and, on success, builds the app. Does nothing once

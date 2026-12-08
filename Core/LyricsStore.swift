@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import GRDB
+import PetrichorCore
 
 /// Single-flight, single-entry lyrics cache shared by every `TrackLyricsContent`
 /// instance (main window, mini player, immersive mode).

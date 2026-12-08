@@ -2,9 +2,13 @@ import SwiftUI
 
 @main
 struct PetrichorApp: App {
+    private static let isUnitTestHost = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     /// Opens the library database; `DatabaseUnavailableView` replaces the
     /// library when it does not open, and the menus act on nothing until it does.
-    @StateObject private var launch = AppLaunch { AppCoordinator(databaseManager: $0) }
+    @StateObject private var launch = AppLaunch(autoOpen: !PetrichorApp.isUnitTestHost) {
+        AppCoordinator(databaseManager: $0)
+    }
     @NSApplicationDelegateAdaptor(AppDelegate.self)
     var appDelegate
 
@@ -23,7 +27,9 @@ struct PetrichorApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let appCoordinator {
+            if Self.isUnitTestHost {
+                EmptyView()
+            } else if let appCoordinator {
                 ContentView()
                     .environmentObject(appCoordinator.playbackManager)
                     .environmentObject(appCoordinator.playbackManager.playbackProgressState)

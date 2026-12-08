@@ -18,7 +18,20 @@ for f in $staged; do
 done
 
 last_build=0
-for info in "$HOME"/Library/Developer/Xcode/DerivedData/*/info.plist; do
+git_dir=$(git rev-parse --git-dir 2>/dev/null)
+case "$git_dir" in
+    /*) ;;
+    *) git_dir="$root/$git_dir" ;;
+esac
+stamp="$git_dir/petrichor-last-build"
+if [ -f "$stamp" ]; then
+    m=$(stat -f %m "$stamp")
+    [ "$m" -gt "$last_build" ] && last_build=$m
+fi
+
+for info in "$HOME"/Library/Developer/Xcode/DerivedData/*/info.plist \
+            "$HOME"/Library/Caches/Petrichor/dd-*/info.plist; do
+    [ -f "$info" ] || continue
     [ "$(plutil -extract WorkspacePath raw "$info" 2>/dev/null)" = "$project" ] || continue
     for log in "$(dirname "$info")"/Logs/Build/*.xcactivitylog "$(dirname "$info")"/Logs/Test/*.xcresult; do
         [ -e "$log" ] || continue
@@ -33,7 +46,7 @@ cat >&2 <<EOF
 pre-commit: these Swift files changed after the last build of this checkout:
 $(echo "$staged" | sed 's/^/  /')
 Build first (add \`test\` for logic changes):
-  xcodebuild -scheme PetrichoriOS -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' build
+  ./Scripts/xc.sh test-mac   # or ./Scripts/xc.sh build-ios
 A commit that deliberately skips the build: git commit --no-verify
 EOF
 exit 1

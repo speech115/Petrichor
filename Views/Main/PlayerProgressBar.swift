@@ -1,3 +1,4 @@
+import PetrichorCore
 import SwiftUI
 
 /// The capsule's seek line: a thin bar under the title, as in the Music app.

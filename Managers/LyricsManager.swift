@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import PetrichorCore
 
 /// Genuinely `Sendable`: no stored mutable state, only `static let` constants
 /// and a computed `UserDefaults` read - nothing to race on. `final` because a
