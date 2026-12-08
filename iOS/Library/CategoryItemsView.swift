@@ -13,7 +13,8 @@ import SwiftUI
 struct CategoryItemsView: View {
     @EnvironmentObject private var libraryManager: LibraryManager
     @EnvironmentObject private var playlistManager: PlaylistManager
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.dynamicTypeSize)
+    private var dynamicTypeSize
 
     let filterType: LibraryFilterType
     let zoomNamespace: Namespace.ID
@@ -100,9 +101,8 @@ struct CategoryItemsView: View {
     private func playAllAlbums(shuffled: Bool) {
         let libraryManager = libraryManager
         let position = Dictionary(
-            items.enumerated().compactMap { index, item in item.albumId.map { ($0, index) } },
-            uniquingKeysWith: { first, _ in first }
-        )
+            items.enumerated().compactMap { index, item in item.albumId.map { ($0, index) } }
+        ) { first, _ in first }
         Task {
             let tracks = await Task.detached(priority: .userInitiated) {
                 libraryManager.getAllTracks().sorted { lhs, rhs in

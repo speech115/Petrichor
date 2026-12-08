@@ -78,8 +78,7 @@ struct MarqueeText: View {
 
     /// The trailing edge fades while it overflows; the leading edge only once
     /// the text has moved off it, so a resting title starts crisp.
-    @ViewBuilder
-    private var fadeMask: some View {
+    @ViewBuilder private var fadeMask: some View {
         if scrolls, containerWidth > 0 {
             let fade = Self.fadeWidth / containerWidth
             LinearGradient(

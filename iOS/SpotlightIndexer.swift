@@ -55,7 +55,7 @@ final actor SpotlightIndexer {
 
     // MARK: - Snapshot Storage (also the full-pass cursor)
 
-    private enum Keys {
+    enum Keys {
         /// [String: String] - "trackId" -> `String(date_modified)` at index time.
         static let trackSnapshot = "spotlight.indexedTracks"
         /// [String: String] - "albumId" -> "title|trackCount|thumbnailBytes".
@@ -74,14 +74,14 @@ final actor SpotlightIndexer {
     /// captures this at its start and aborts before any write once it changes,
     /// so a mid-flight pass cannot write its pre-reset snapshot back over the
     /// wipe (and a reused id with a coinciding fingerprint cannot survive).
-    private var resetGeneration = 0
+    var resetGeneration = 0
 
     /// Batch size for the full pass. Keeps one `indexSearchableItems` call (and
     /// one thumbnail batch) bounded, and gives the progress cursor a save
     /// point every `chunkSize` items.
-    private let chunkSize = 200
+    let chunkSize = 200
 
-    private let index = CSSearchableIndex.default()
+    let index = CSSearchableIndex.default()
 
     init() {
         // Earlier builds kept the snapshots in UserDefaults.
@@ -94,12 +94,12 @@ final actor SpotlightIndexer {
         snapshotDirectory.appending(path: "\(key).plist")
     }
 
-    private func loadSnapshot(_ key: String) -> [String: String] {
+    func loadSnapshot(_ key: String) -> [String: String] {
         guard let data = try? Data(contentsOf: snapshotURL(key)) else { return [:] }
         return (try? PropertyListDecoder().decode([String: String].self, from: data)) ?? [:]
     }
 
-    private func saveSnapshot(_ snapshot: [String: String], _ key: String) {
+    func saveSnapshot(_ snapshot: [String: String], _ key: String) {
         do {
             try FileManager.default.createDirectory(at: snapshotDirectory, withIntermediateDirectories: true)
             try PropertyListEncoder().encode(snapshot).write(to: snapshotURL(key), options: .atomic)
@@ -226,145 +226,5 @@ final actor SpotlightIndexer {
         // once it sees the new generation; the gate then runs one more pass
         // against the post-reset database.
         await syncAfterReconciliation(databaseManager: databaseManager)
-    }
-
-    // MARK: - Sync
-
-    private func performSync(databaseManager: DatabaseManager) async throws {
-        let startedAt = Date()
-
-        let trackChanges = try await syncTracks(databaseManager: databaseManager)
-        let albumChanges = try await syncAlbums(databaseManager: databaseManager)
-        let artistChanges = try await syncArtists(databaseManager: databaseManager)
-
-        let totalIndexed = trackChanges.indexed + albumChanges.indexed + artistChanges.indexed
-        let totalDeleted = trackChanges.deleted + albumChanges.deleted + artistChanges.deleted
-        let elapsed = Date().timeIntervalSince(startedAt)
-        if totalIndexed == 0 && totalDeleted == 0 {
-            Logger.info(String(format: "Spotlight: library unchanged, checked in %.2f s", elapsed))
-            return
-        }
-
-        Logger.info(
-            String(
-                format: "Spotlight: indexed %d items (%d tracks, %d albums, %d artists), deleted %d, in %.1f s",
-                totalIndexed,
-                trackChanges.indexed,
-                albumChanges.indexed,
-                artistChanges.indexed,
-                totalDeleted,
-                elapsed
-            )
-        )
-    }
-
-    private struct Changes {
-        var indexed = 0
-        var deleted = 0
-    }
-
-    /// One sync pass over a single entity kind: diff the current fingerprints
-    /// against the snapshot, delete stale entries, then chunk-index the rest
-    /// and advance the snapshot per chunk. The three entity kinds (tracks,
-    /// albums, artists) differ only in the key type, the snapshot key and how
-    /// they build items — not in this algorithm. `makeItems` captures whatever
-    /// it needs (tracks re-query the database; albums/artists read the
-    /// pre-fetched digests they close over).
-    private func syncEntityKind<Key: Hashable & Sendable>(
-        domain: String,
-        snapshotKey: String,
-        entityName: String,
-        keyString: @escaping (Key) -> String,
-        current: [Key: String],
-        makeItems: @escaping ([Key]) async throws -> [CSSearchableItem]
-    ) async throws -> Changes {
-        let generation = resetGeneration
-
-        var snapshot = loadSnapshot(snapshotKey)
-
-        let plan = SpotlightSyncPlan(current: current, snapshot: snapshot, keyString: keyString)
-        let toIndex = plan.toIndex
-        let stale = plan.stale
-
-        var changes = Changes()
-
-        // A reset that landed while this pass was mid-flight bumped the
-        // generation; the wipe already cleared the index+snapshot, so this pass
-        // must not write its pre-reset state back over it.
-        guard generation == resetGeneration else { return changes }
-
-        if !stale.isEmpty {
-            let identifiers = stale.map { SpotlightDomain.identifier(domain: domain, value: $0) }
-            try await index.deleteSearchableItems(withIdentifiers: identifiers)
-            for key in stale {
-                snapshot.removeValue(forKey: key)
-            }
-            saveSnapshot(snapshot, snapshotKey)
-            Logger.info("Spotlight: deleted \(stale.count) stale \(entityName) entries from the index")
-        }
-        changes.deleted = stale.count
-        changes.indexed = toIndex.count
-
-        for chunk in stride(from: 0, to: toIndex.count, by: chunkSize) {
-            guard generation == resetGeneration else { return changes }
-            let keys = Array(toIndex[chunk..<min(chunk + chunkSize, toIndex.count)])
-            let items = try await makeItems(keys)
-            guard !items.isEmpty else { continue }
-            try await index.indexSearchableItems(items)
-            for key in keys {
-                snapshot[keyString(key)] = current[key] ?? ""
-            }
-            saveSnapshot(snapshot, snapshotKey)
-        }
-
-        return changes
-    }
-
-    // MARK: - Tracks
-
-    private func syncTracks(databaseManager: DatabaseManager) async throws -> Changes {
-        let current = try await SpotlightCatalog.trackFingerprints(in: databaseManager)
-
-        return try await syncEntityKind(
-            domain: SpotlightDomain.track,
-            snapshotKey: Keys.trackSnapshot,
-            entityName: "track",
-            keyString: { String($0) },
-            current: current
-        ) { ids in
-            try await SpotlightCatalog.trackItems(ids: ids, in: databaseManager)
-        }
-    }
-
-    // MARK: - Albums
-
-    private func syncAlbums(databaseManager: DatabaseManager) async throws -> Changes {
-        let current = try await SpotlightCatalog.albumDigests(in: databaseManager)
-
-        return try await syncEntityKind(
-            domain: SpotlightDomain.album,
-            snapshotKey: Keys.albumSnapshot,
-            entityName: "album",
-            keyString: { String($0) },
-            current: current.mapValues { $0.fingerprint }
-        ) { ids in
-            try await SpotlightCatalog.albumItems(ids: ids, digests: current, in: databaseManager)
-        }
-    }
-
-    // MARK: - Artists
-
-    private func syncArtists(databaseManager: DatabaseManager) async throws -> Changes {
-        let current = try await SpotlightCatalog.artistDigests(in: databaseManager)
-
-        return try await syncEntityKind(
-            domain: SpotlightDomain.artist,
-            snapshotKey: Keys.artistSnapshot,
-            entityName: "artist",
-            keyString: { $0 },
-            current: current.mapValues { $0.fingerprint }
-        ) { names in
-            try await SpotlightCatalog.artistItems(names: names, digests: current, in: databaseManager)
-        }
     }
 }

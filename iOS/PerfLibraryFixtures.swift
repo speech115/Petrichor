@@ -37,6 +37,11 @@ enum PerfLibraryFixture {
     }
 }
 
+private struct PerfM3UEntry {
+    let extinf: String
+    let relativePath: String
+}
+
 @MainActor
 func seedPerfLibraryIfNeeded() throws {
     let fileManager = FileManager.default
@@ -57,7 +62,17 @@ func seedPerfLibraryIfNeeded() throws {
     try fileManager.createDirectory(at: libraryDirectory, withIntermediateDirectories: true)
     try fileManager.createDirectory(at: playlistsDirectory, withIntermediateDirectories: true)
 
-    var allTrackEntries: [(extinf: String, relativePath: String)] = []
+    let allTrackEntries = try seedPerfAlbumsAndTracks(in: libraryDirectory)
+    if !fileManager.fileExists(atPath: m3uURL.path) {
+        try writePerfM3U(Array(allTrackEntries.prefix(PerfLibraryFixture.playlistSize)), to: m3uURL)
+    }
+    try seedExtraPerfPlaylists(from: allTrackEntries, in: playlistsDirectory)
+}
+
+@MainActor
+private func seedPerfAlbumsAndTracks(in libraryDirectory: URL) throws -> [PerfM3UEntry] {
+    let fileManager = FileManager.default
+    var allTrackEntries: [PerfM3UEntry] = []
     var trackIndex = 0
     for albumIndex in 1...PerfLibraryFixture.albumCount {
         let album = String(format: "Perf Album %03d", albumIndex)
@@ -71,36 +86,58 @@ func seedPerfLibraryIfNeeded() throws {
             let title = PerfLibraryFixture.title(trackIndex)
             let fileName = String(format: "%02d %@.mp3", trackNumber, title)
             let destination = albumDirectory.appendingPathComponent(fileName)
-            if !fileManager.fileExists(atPath: destination.path) {
-                let generated = try makeSilentMP3(
-                    artist: artist,
-                    title: title,
-                    album: album,
-                    albumArtist: artist,
-                    genre: "Perf",
-                    year: "2026",
-                    trackNumber: trackNumber,
-                    totalTracks: PerfLibraryFixture.tracksPerAlbum,
-                    artwork: cover
-                )
-                try fileManager.moveItem(at: generated, to: destination)
-            }
-            allTrackEntries.append((
+            try ensurePerfMP3(
+                at: destination,
+                artist: artist,
+                title: title,
+                album: album,
+                trackNumber: trackNumber,
+                artwork: cover
+            )
+            allTrackEntries.append(PerfM3UEntry(
                 extinf: "#EXTINF:1,\(artist) - \(title)",
                 relativePath: "../Music/Perf Library/\(album)/\(fileName)"
             ))
         }
     }
+    return allTrackEntries
+}
 
-    if !fileManager.fileExists(atPath: m3uURL.path) {
-        var m3uLines = ["#EXTM3U"]
-        for entry in allTrackEntries.prefix(PerfLibraryFixture.playlistSize) {
-            m3uLines.append(entry.extinf)
-            m3uLines.append(entry.relativePath)
-        }
-        try (m3uLines.joined(separator: "\n") + "\n").write(to: m3uURL, atomically: true, encoding: .utf8)
+private func ensurePerfMP3(
+    at destination: URL,
+    artist: String,
+    title: String,
+    album: String,
+    trackNumber: Int,
+    artwork: Data?
+) throws {
+    let fileManager = FileManager.default
+    guard !fileManager.fileExists(atPath: destination.path) else { return }
+    let generated = try makeSilentMP3(
+        artist: artist,
+        title: title,
+        album: album,
+        albumArtist: artist,
+        genre: "Perf",
+        year: "2026",
+        trackNumber: trackNumber,
+        totalTracks: PerfLibraryFixture.tracksPerAlbum,
+        artwork: artwork
+    )
+    try fileManager.moveItem(at: generated, to: destination)
+}
+
+private func writePerfM3U(_ entries: [PerfM3UEntry], to url: URL) throws {
+    var m3uLines = ["#EXTM3U"]
+    for entry in entries {
+        m3uLines.append(entry.extinf)
+        m3uLines.append(entry.relativePath)
     }
+    try (m3uLines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+}
 
+private func seedExtraPerfPlaylists(from allTrackEntries: [PerfM3UEntry], in playlistsDirectory: URL) throws {
+    let fileManager = FileManager.default
     // Additional realistic playlists (reusing the same 1500 MP3s) so PlaylistsTabView
     // and multi-playlist navigation exercise a realistic catalog size.
     for mixIndex in 1...PerfLibraryFixture.extraPlaylistCount {
@@ -109,13 +146,10 @@ func seedPerfLibraryIfNeeded() throws {
             .appendingPathExtension("m3u")
         guard !fileManager.fileExists(atPath: mixURL.path) else { continue }
         let start = ((mixIndex - 1) * 150) % allTrackEntries.count
-        var lines = ["#EXTM3U"]
-        for offset in 0..<PerfLibraryFixture.extraPlaylistSize {
-            let entry = allTrackEntries[(start + offset) % allTrackEntries.count]
-            lines.append(entry.extinf)
-            lines.append(entry.relativePath)
+        let entries = (0..<PerfLibraryFixture.extraPlaylistSize).map { offset in
+            allTrackEntries[(start + offset) % allTrackEntries.count]
         }
-        try (lines.joined(separator: "\n") + "\n").write(to: mixURL, atomically: true, encoding: .utf8)
+        try writePerfM3U(entries, to: mixURL)
     }
 }
 

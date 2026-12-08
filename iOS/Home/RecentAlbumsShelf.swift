@@ -12,13 +12,14 @@ import SwiftUI
 
 struct RecentAlbumsShelf: View {
     nonisolated static let artworkPixelSize: CGFloat = 180
-    var title: String = String(localized: "Recently Played")
+    var title = String(localized: "Recently Played")
     let albums: [AlbumEntity]
     /// Destination of the section title link (e.g. a smart playlist); nil renders a plain title.
-    var headerValue: UUID? = nil
+    var headerValue: UUID?
     let zoomNamespace: Namespace.ID
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.dynamicTypeSize)
+    private var dynamicTypeSize
 
     private var lineLimit: Int? { dynamicTypeSize.isAccessibilitySize ? nil : 1 }
 

@@ -29,9 +29,8 @@ private struct TrackActionSheets: ViewModifier {
                         get: { creation.playlistName },
                         set: { playlistManager.newPlaylistName = $0 }
                     ),
-                    tracksToAdd: creation.tracksToAdd,
-                    onCreate: { playlistManager.createPlaylistFromModal() }
-                )
+                    tracksToAdd: creation.tracksToAdd
+                ) { playlistManager.createPlaylistFromModal() }
                 .environmentObject(playlistManager)
             }
             .onReceive(NotificationCenter.default.publisher(for: .showTrackInfo)) { notification in

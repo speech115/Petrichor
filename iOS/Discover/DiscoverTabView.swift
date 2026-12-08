@@ -82,16 +82,17 @@ struct DiscoverTabView: View {
     // MARK: - Header
 
     private func header(_ tracks: [Track]) -> some View {
-        DetailHeader(
-            onPlay: { playAll(tracks) },
-            onShuffle: { shuffleAll(tracks) },
+        let play = { playAll(tracks) }
+        let shuffle = { shuffleAll(tracks) }
+        return DetailHeader(
+            onPlay: play,
+            onShuffle: shuffle,
             playDisabled: tracks.isEmpty,
-            subtitle: TrackCountText.songs(tracks.count),
-            artwork: {
-                ArtworkMosaic(covers: PlaylistCover.mosaicCovers(from: tracks))
-                    .frame(width: 240, height: 240)
-            }
-        )
+            subtitle: TrackCountText.songs(tracks.count)
+        ) {
+            ArtworkMosaic(covers: PlaylistCover.mosaicCovers(from: tracks))
+                .frame(width: 240, height: 240)
+        }
     }
 
     // MARK: - Loading

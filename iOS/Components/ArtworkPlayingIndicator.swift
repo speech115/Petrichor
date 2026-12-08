@@ -35,8 +35,10 @@ struct ArtworkPlayingIndicator: View {
 private struct PlayingDots: View {
     var animating: Bool
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.playerSurfaceCoversContent) private var playerSurfaceCoversContent
+    @Environment(\.accessibilityReduceMotion)
+    private var reduceMotion
+    @Environment(\.playerSurfaceCoversContent)
+    private var playerSurfaceCoversContent
 
     private static let dot: CGFloat = 4
     private static let tallest: CGFloat = 16

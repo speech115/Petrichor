@@ -55,17 +55,17 @@ enum NowPlayingPublisher {
             return
         }
 
-        var info: [String: Any] = [
-            MPMediaItemPropertyTitle: metadata.title ?? "",
-            MPMediaItemPropertyArtist: metadata.artist ?? "",
-            MPMediaItemPropertyAlbumTitle: metadata.albumTitle ?? "",
-            MPMediaItemPropertyPlaybackDuration: duration,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: rate,
+        var info: [String: NSObject] = [
+            MPMediaItemPropertyTitle: (metadata.title ?? "") as NSString,
+            MPMediaItemPropertyArtist: (metadata.artist ?? "") as NSString,
+            MPMediaItemPropertyAlbumTitle: (metadata.albumTitle ?? "") as NSString,
+            MPMediaItemPropertyPlaybackDuration: NSNumber(value: duration),
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: NSNumber(value: elapsed),
+            MPNowPlayingInfoPropertyPlaybackRate: NSNumber(value: rate),
             // The rate playback resumes at, so the system knows a 0 rate is
             // a pause and not an unknown speed.
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
-            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: NSNumber(value: 1.0),
+            MPNowPlayingInfoPropertyMediaType: NSNumber(value: MPNowPlayingInfoMediaType.audio.rawValue)
         ]
 
         if let artwork {

@@ -34,7 +34,8 @@ struct HeroPlayButton: View {
 
     /// Black and white from the SwiftUI scheme itself, not semantic UIKit
     /// colors: a filled page overrides the scheme only on the SwiftUI side.
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme)
+    private var colorScheme
     private var fill: Color { colorScheme == .dark ? .white : .black }
     private var glyph: Color { colorScheme == .dark ? .black : .white }
 

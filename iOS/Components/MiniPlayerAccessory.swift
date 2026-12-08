@@ -31,8 +31,10 @@ struct MiniPlayerAccessory: View {
     @State private var playPauseTaps = 0
     @State private var swipeHapticTrigger = 0
     @State private var dragOffset: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion)
+    private var reduceMotion
+    @Environment(\.dynamicTypeSize)
+    private var dynamicTypeSize
     private let swipeTip = MiniPlayerSwipeTip()
 
     init(
@@ -131,7 +133,7 @@ struct MiniPlayerAccessory: View {
                         if abs(dy) > abs(dx), dy < -36 {
                             swipeTip.invalidate(reason: .actionPerformed)
                             showingNowPlaying = true
-                        } else if abs(dx) > abs(dy) * 1.15, (abs(dx) > 32 || abs(predictedDX) > 90) {
+                        } else if abs(dx) > abs(dy) * 1.15, abs(dx) > 32 || abs(predictedDX) > 90 {
                             swipeTip.invalidate(reason: .actionPerformed)
                             swipeHapticTrigger += 1
                             if dx < 0 {
@@ -195,5 +197,6 @@ struct MiniPlayerAccessory: View {
         .frame(width: size, height: size)
     }
 
-    @ScaledMetric(relativeTo: .title2) private var transportIconSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .title2)
+    private var transportIconSize: CGFloat = 22
 }

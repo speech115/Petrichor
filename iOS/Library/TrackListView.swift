@@ -40,10 +40,9 @@ struct TrackListView: View {
                 return libraryManager.getAllTracks()
             },
             sectioner: { tracks in
-                return IndexedListSectionFactory.sections(
-                    from: tracks,
-                    key: { IndexedListSectionFactory.sectionKey(for: $0.title) }
-                )
+                IndexedListSectionFactory.sections(
+                    from: tracks
+                ) { IndexedListSectionFactory.sectionKey(for: $0.title) }
             },
             isIndexed: true,
             usesPlainStyle: true,
@@ -89,5 +88,4 @@ struct TrackListView: View {
     private func play(_ track: Track, in context: [Track]) {
         playlistManager.play(track, source: .library(context: context))
     }
-
 }
