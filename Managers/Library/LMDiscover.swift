@@ -12,40 +12,34 @@ struct DiscoverDraw: Sendable {
 
     /// Runs off the main actor; a fresh draw is recorded as shown.
     func read(from database: DatabaseManager) -> (tracks: [Track], drewFresh: Bool) {
-        var rows: [Track]
-        var drewFresh = false
-        if let savedIDs {
-            rows = database.getActiveDiscoverTracks(
-                byIds: savedIDs,
-                drawnAt: lastUpdated,
-                populateArtwork: populateArtwork
-            )
-            if rows.isEmpty {
-                rows = database.getDiscoverTracks(
-                    limit: count,
-                    excluding: previousIDs,
-                    populateArtwork: populateArtwork,
-                    now: now
-                )
-                drewFresh = true
-            }
-        } else {
-            rows = database.getDiscoverTracks(
-                limit: count,
-                excluding: previousIDs,
-                populateArtwork: populateArtwork,
-                now: now
-            )
-            drewFresh = true
-        }
+        var (rows, drewFresh) = fetchRows(from: database)
         if drewFresh {
-            let drawnIds = rows.compactMap(\.trackId)
-            database.recordDiscoverShown(trackIds: drawnIds, at: now)
+            database.recordDiscoverShown(trackIds: rows.compactMap(\.trackId), at: now)
         }
         if !populateArtwork {
             database.populateAlbumArtworkThumbnailsForTracks(&rows, limit: 4)
         }
         return (rows, drewFresh)
+    }
+
+    private func fetchRows(from database: DatabaseManager) -> (tracks: [Track], drewFresh: Bool) {
+        if let savedIDs {
+            let active = database.getActiveDiscoverTracks(
+                byIds: savedIDs,
+                drawnAt: lastUpdated,
+                populateArtwork: populateArtwork
+            )
+            if !active.isEmpty {
+                return (active, false)
+            }
+        }
+        let fresh = database.getDiscoverTracks(
+            limit: count,
+            excluding: previousIDs,
+            populateArtwork: populateArtwork,
+            now: now
+        )
+        return (fresh, true)
     }
 }
 
@@ -77,8 +71,23 @@ extension LibraryManager {
             await pending.value
             return
         }
+        let draw = makeDiscoverDraw(populateArtwork: populateArtwork)
+        let database = databaseManager
+
+        let task = Task { @MainActor in
+            let (tracks, drewFresh) = await Task.detached(priority: .userInitiated) {
+                draw.read(from: database)
+            }.value
+            guard !Task.isCancelled else { return }
+            applyLoadedDiscoverTracks(tracks, drewFresh: drewFresh, at: draw.now)
+        }
+        discoverLoadTask = task
+        await task.value
+    }
+
+    private func makeDiscoverDraw(populateArtwork: Bool) -> DiscoverDraw {
         let storedIDs = userDefaults.array(forKey: Self.discoverTrackIdsKey) as? [Int64]
-        let draw = DiscoverDraw(
+        return DiscoverDraw(
             savedIDs: shouldRefreshDiscover() || storedIDs?.isEmpty != false ? nil : storedIDs,
             previousIDs: storedIDs ?? [],
             lastUpdated: discoverLastUpdated,
@@ -86,26 +95,18 @@ extension LibraryManager {
             populateArtwork: populateArtwork,
             now: Date()
         )
-        let database = databaseManager
-        let now = draw.now
+    }
 
-        let task = Task { @MainActor in
-            let (tracks, drewFresh) = await Task.detached(priority: .userInitiated) {
-                draw.read(from: database)
-            }.value
-            guard !Task.isCancelled else { return }
-            if drewFresh, !tracks.isEmpty {
-                userDefaults.set(tracks.compactMap(\.trackId), forKey: Self.discoverTrackIdsKey)
-                userDefaults.set(now, forKey: Self.discoverLastUpdatedKey)
-                let relativePaths = tracks.map { LibraryPathStore.storedPath(for: $0.url) }
-                AppCoordinator.shared?.playbackJournal.discoverShown(relativePaths: relativePaths, at: now)
-            }
-            discoverTracks = tracks
-            discoverLoadTask = nil
-            Logger.info("Discover tracks loaded (\(tracks.count), fresh=\(drewFresh))")
+    private func applyLoadedDiscoverTracks(_ tracks: [Track], drewFresh: Bool, at now: Date) {
+        if drewFresh, !tracks.isEmpty {
+            userDefaults.set(tracks.compactMap(\.trackId), forKey: Self.discoverTrackIdsKey)
+            userDefaults.set(now, forKey: Self.discoverLastUpdatedKey)
+            let relativePaths = tracks.map { LibraryPathStore.storedPath(for: $0.url) }
+            AppCoordinator.shared?.playbackJournal.discoverShown(relativePaths: relativePaths, at: now)
         }
-        discoverLoadTask = task
-        await task.value
+        discoverTracks = tracks
+        discoverLoadTask = nil
+        Logger.info("Discover tracks loaded (\(tracks.count), fresh=\(drewFresh))")
     }
 
     /// Keep the previous selection visible while the replacement is read.

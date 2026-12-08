@@ -112,6 +112,8 @@
 				Automation/AMContent.swift,
 				Automation/AMQuery.swift,
 				Automation/AMTransport.swift,
+				Automation/AutomationCategoryEntities.swift,
+				Automation/AutomationContentIntents.swift,
 				Automation/AutomationEntities.swift,
 				Automation/AutomationIntents.swift,
 				Automation/AutomationManager.swift,

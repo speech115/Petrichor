@@ -84,17 +84,9 @@ class RemoteCommandManager {
         Logger.info("Remote command: \(command), playback on: \(playback.isPlaybackOn)")
         switch command {
         case .play:
-            guard !playback.isPlaybackOn else {
-                playback.healTransportState()
-                return .commandFailed
-            }
-            playback.play()
+            return performPlay(playback: playback)
         case .pause:
-            guard playback.isPlaybackOn else {
-                playback.healTransportState()
-                return .commandFailed
-            }
-            playback.pause()
+            return performPause(playback: playback)
         case .togglePlayPause:
             playback.togglePlayPause()
         case .nextTrack:
@@ -104,6 +96,26 @@ class RemoteCommandManager {
         case .changePosition(let position):
             playback.seekTo(time: position)
         }
+        return .success
+    }
+
+    @MainActor
+    private static func performPlay(playback: PlaybackManager) -> MPRemoteCommandHandlerStatus {
+        guard !playback.isPlaybackOn else {
+            playback.healTransportState()
+            return .commandFailed
+        }
+        playback.play()
+        return .success
+    }
+
+    @MainActor
+    private static func performPause(playback: PlaybackManager) -> MPRemoteCommandHandlerStatus {
+        guard playback.isPlaybackOn else {
+            playback.healTransportState()
+            return .commandFailed
+        }
+        playback.pause()
         return .success
     }
 }

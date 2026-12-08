@@ -46,92 +46,86 @@ extension PlaylistManager {
             Logger.error("Cannot update favorite - track has no database ID")
             return
         }
+        guard let dbManager = libraryManager?.databaseManager else { return }
 
         let updatedTrack = track.withFavoriteStatus(isFavorite)
-
         do {
-            if let dbManager = libraryManager?.databaseManager {
-                try await dbManager.updateTrackFavoriteStatus(trackId: trackId, isFavorite: isFavorite)
+            try await dbManager.updateTrackFavoriteStatus(trackId: trackId, isFavorite: isFavorite)
+            Logger.info("Updated favorite status for track: \(track.title) to \(isFavorite)")
 
-                Logger.info("Updated favorite status for track: \(track.title) to \(isFavorite)")
-
-                playbackJournal?.favoriteChanged(
-                    relativePath: LibraryPathStore.storedPath(for: track.url),
-                    value: isFavorite,
-                    at: Date()
-                )
-                
-                await handleTrackPropertyUpdate(updatedTrack)
-                
-                NotificationCenter.default.post(
-                    name: .trackFavoriteStatusChanged,
-                    object: nil,
-                    userInfo: ["track": updatedTrack]
-                )
-                
-                if let favoritesIndex = playlists.firstIndex(where: {
-                    $0.name == DefaultPlaylists.favorites && $0.type == .smart
-                }) {
-                    Task.detached(priority: .background) { [weak self] in
-                        guard let self = self else { return }
-                        await self.loadSmartPlaylistTracks(self.playlists[favoritesIndex])
-                    }
-                }
-            }
+            playbackJournal?.favoriteChanged(
+                relativePath: LibraryPathStore.storedPath(for: track.url),
+                value: isFavorite,
+                at: Date()
+            )
+            await handleTrackPropertyUpdate(updatedTrack)
+            NotificationCenter.default.post(
+                name: .trackFavoriteStatusChanged,
+                object: nil,
+                userInfo: ["track": updatedTrack]
+            )
+            refreshFavoritesSmartPlaylist()
         } catch {
             Logger.error("Failed to update favorite status: \(error)")
+        }
+    }
+
+    private func refreshFavoritesSmartPlaylist() {
+        guard let favoritesIndex = playlists.firstIndex(where: {
+            $0.name == DefaultPlaylists.favorites && $0.type == .smart
+        }) else { return }
+        let favorites = playlists[favoritesIndex]
+        Task.detached(priority: .background) { [weak self] in
+            await self?.loadSmartPlaylistTracks(favorites)
         }
     }
 
     /// Update play count for a track
     func incrementPlayCount(for track: Track) {
         Task { [weak self] in
-            guard let self else { return }
-            guard let trackId = track.trackId else {
-                Logger.error("Cannot update play count - track has no database ID")
-                return
+            await self?.performIncrementPlayCount(for: track)
+        }
+    }
+
+    private func performIncrementPlayCount(for track: Track) async {
+        guard let trackId = track.trackId else {
+            Logger.error("Cannot update play count - track has no database ID")
+            return
+        }
+        guard let dbManager = libraryManager?.databaseManager else {
+            Logger.error("Cannot update play count - no database manager")
+            return
+        }
+
+        do {
+            let lastPlayedDate = Date()
+            guard let newPlayCount = try await dbManager.incrementPlayCount(
+                trackId: trackId,
+                lastPlayedDate: lastPlayedDate
+            ) else { return }
+
+            Logger.info("Incremented play count for track: \(track.title) (now: \(newPlayCount))")
+            playbackJournal?.trackPlayed(
+                relativePath: LibraryPathStore.storedPath(for: track.url),
+                at: lastPlayedDate
+            )
+            updateSmartPlaylistCounts()
+            NotificationCenter.default.post(name: .trackPlaybackHistoryChanged, object: nil)
+
+            // Non-detached Task keeps main-actor isolation while lowering priority.
+            Task(priority: .background) { [weak self] in
+                await self?.refreshPlayHistorySmartPlaylists()
             }
-            
-            guard let dbManager = libraryManager?.databaseManager else {
-                Logger.error("Cannot update play count - no database manager")
-                return
-            }
+        } catch {
+            Logger.error("Failed to update play count: \(error)")
+        }
+    }
 
-            do {
-                let lastPlayedDate = Date()
-                guard let newPlayCount = try await dbManager.incrementPlayCount(
-                    trackId: trackId,
-                    lastPlayedDate: lastPlayedDate
-                ) else { return }
-
-                Logger.info("Incremented play count for track: \(track.title) (now: \(newPlayCount))")
-
-                playbackJournal?.trackPlayed(
-                    relativePath: LibraryPathStore.storedPath(for: track.url),
-                    at: lastPlayedDate
-                )
-
-                updateSmartPlaylistCounts()
-                NotificationCenter.default.post(name: .trackPlaybackHistoryChanged, object: nil)
-                
-                // Refresh smart playlists affected by play count/last played changes.
-                // Plain `Task`, not `.detached`: `playlists` and
-                // `loadSmartPlaylistTracks` are both main-actor-isolated, and
-                // a non-detached task still inherits that isolation from
-                // this context while keeping the lowered `.background`
-                // priority so the refresh does not compete with playback.
-                Task(priority: .background) { [weak self] in
-                    guard let self = self else { return }
-
-                    for playlist in self.playlists where playlist.type == .smart && !playlist.isUserEditable {
-                        if playlist.name == DefaultPlaylists.mostPlayed ||
-                           playlist.name == DefaultPlaylists.recentlyPlayed {
-                            await self.loadSmartPlaylistTracks(playlist)
-                        }
-                    }
-                }
-            } catch {
-                Logger.error("Failed to update play count: \(error)")
+    private func refreshPlayHistorySmartPlaylists() async {
+        for playlist in playlists where playlist.type == .smart && !playlist.isUserEditable {
+            if playlist.name == DefaultPlaylists.mostPlayed ||
+                playlist.name == DefaultPlaylists.recentlyPlayed {
+                await loadSmartPlaylistTracks(playlist)
             }
         }
     }

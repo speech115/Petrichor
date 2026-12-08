@@ -5,79 +5,6 @@ private struct ProblemReportSubmitResponse: Decodable {
     let error: String?
 }
 
-// MARK: - Category
-
-/// The kind of problem being reported. `rawValue` is a stable wire key sent to
-/// the Worker (and used as an issue label); `displayName` is the localized UI
-/// label. Don't change raw values without coordinating with the Worker.
-enum ProblemReportCategory: String, CaseIterable, Identifiable {
-    case bug
-    case crash
-    case feature
-    case other
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .bug: return String(localized: "Something isn't working")
-        case .crash: return String(localized: "App crashed or froze")
-        case .feature: return String(localized: "Feature request")
-        case .other: return String(localized: "Something else")
-        }
-    }
-
-    /// GitHub issue-form template this category maps to (in `.github/ISSUE_TEMPLATE/`).
-    var gitHubTemplate: String {
-        switch self {
-        case .feature: return "feature_request.yml"
-        case .bug, .crash, .other: return "bug_report.yml"
-        }
-    }
-
-    /// Title prefix each GitHub issue form expects.
-    var gitHubTitlePrefix: String {
-        switch self {
-        case .feature: return "Feature Request: "
-        case .bug, .crash, .other: return "Bug: "
-        }
-    }
-}
-
-// MARK: - Draft
-
-/// The user-entered contents of a problem report. Everything collected
-/// automatically (diagnostics, log, installation id) is added at submit time.
-struct ProblemReportDraft {
-    var category: ProblemReportCategory = .bug
-    var summary: String = ""
-    var description: String = ""
-    var email: String = ""
-    var includeDiagnostics: Bool = true
-
-    var trimmedSummary: String { summary.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var trimmedDescription: String { description.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
-}
-
-// MARK: - Errors
-
-enum ProblemReportError: LocalizedError {
-    /// The report endpoint isn't configured (`REPORT_ENDPOINT_URL`/`REPORT_APP_KEY` absent).
-    case notConfigured
-    /// The network request failed or the server returned a non-success status.
-    case transportFailed(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .notConfigured:
-            return String(localized: "Automatic sending isn't available yet.")
-        case .transportFailed(let detail):
-            return detail
-        }
-    }
-}
-
 // MARK: - Manager
 
 /// Coordinates the in-app "Report a Problem" flow: validates input, assembles the
@@ -149,60 +76,87 @@ final class ProblemReportManager: Sendable {
 
         let reportId = UUID().uuidString
         let boundary = "petrichor.\(UUID().uuidString)"
+        let body = buildMultipartBody(
+            reportId: reportId,
+            draft: draft,
+            diagnostics: diagnostics,
+            boundary: boundary
+        )
+        let request = buildSubmitRequest(
+            endpoint: endpoint,
+            appKey: appKey,
+            boundary: boundary,
+            body: body
+        )
+        let (data, response) = try await performSubmitRequest(request)
+        try validateSubmitResponse(data: data, response: response)
+        return reportId
+    }
 
+    private func buildMultipartBody(
+        reportId: String,
+        draft: ProblemReportDraft,
+        diagnostics: String?,
+        boundary: String
+    ) -> Data {
         var body = Data()
-        func field(_ name: String, _ value: String) {
-            body.append("--\(boundary)\r\n")
-            body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
-            body.append(value)
-            body.append("\r\n")
+        let fields: [(String, String)] = [
+            ("reportId", reportId),
+            ("installationId", DiagnosticSnapshot.installationId),
+            ("category", draft.category.rawValue),
+            ("summary", draft.trimmedSummary),
+            ("description", draft.trimmedDescription),
+            ("email", draft.trimmedEmail),
+            ("appVersion", AppInfo.versionWithBuild),
+            ("osVersion", AppInfo.osVersion),
+        ]
+        for (name, value) in fields {
+            body.appendMultipartField(name: name, value: value, boundary: boundary)
         }
-
-        // Required fields (mirror the Worker's validation).
-        field("reportId", reportId)
-        field("installationId", DiagnosticSnapshot.installationId)
-        field("category", draft.category.rawValue)
-        field("summary", draft.trimmedSummary)
-        field("description", draft.trimmedDescription)
-        field("email", draft.trimmedEmail)
-        field("appVersion", AppInfo.versionWithBuild)
-        field("osVersion", AppInfo.osVersion)
-
-        // Optional diagnostics: the snapshot as a `metadata` field and the recent
-        // log as a plain-text `attachment`.
         if let diagnostics, !diagnostics.isEmpty {
-            field("metadata", diagnostics)
+            body.appendMultipartField(name: "metadata", value: diagnostics, boundary: boundary)
             if let log = recentLogTail() {
-                body.append("--\(boundary)\r\n")
-                body.append("Content-Disposition: form-data; name=\"attachment\"; filename=\"petrichor-log.txt\"\r\n")
-                body.append("Content-Type: text/plain; charset=utf-8\r\n\r\n")
-                body.append(log)
-                body.append("\r\n")
+                body.appendMultipartAttachment(
+                    name: "attachment",
+                    filename: "petrichor-log.txt",
+                    data: log,
+                    boundary: boundary
+                )
             }
         }
-
         body.append("--\(boundary)--\r\n")
+        return body
+    }
 
+    private func buildSubmitRequest(
+        endpoint: URL,
+        appKey: String,
+        boundary: String,
+        body: Data
+    ) -> URLRequest {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.setValue(appKey, forHTTPHeaderField: "X-Report-Key")
         request.setValue(AppInfo.userAgent, forHTTPHeaderField: "User-Agent")
         request.httpBody = body
+        return request
+    }
 
-        let data: Data
-        let response: URLResponse
+    private func performSubmitRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
         do {
             // No redirects at all: staying on TLS isn't enough when a 307/308 to another
             // origin would replay the body and the key header to it.
-            (data, response) = try await AppInfo.urlSession.data(
+            return try await AppInfo.urlSession.data(
                 for: request,
                 delegate: AppInfo.RedirectPolicy.none
             )
         } catch {
             throw ProblemReportError.transportFailed(error.localizedDescription)
         }
+    }
 
+    private func validateSubmitResponse(data: Data, response: URLResponse) throws {
         guard let http = response as? HTTPURLResponse else {
             throw ProblemReportError.transportFailed(String(localized: "No response from the server."))
         }
@@ -219,8 +173,6 @@ final class ProblemReportManager: Sendable {
                 String(localized: "The server rejected the report (\(detail)).")
             )
         }
-
-        return reportId
     }
 
     /// The tail of the current log file (capped) with the diagnostic-snapshot
@@ -301,5 +253,20 @@ private extension Data {
     /// Append a string's UTF-8 bytes (for multipart/form-data body assembly).
     mutating func append(_ string: String) {
         if let data = string.data(using: .utf8) { append(data) }
+    }
+
+    mutating func appendMultipartField(name: String, value: String, boundary: String) {
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
+        append(value)
+        append("\r\n")
+    }
+
+    mutating func appendMultipartAttachment(name: String, filename: String, data: Data, boundary: String) {
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"\(name)\"; filename=\"\(filename)\"\r\n")
+        append("Content-Type: text/plain; charset=utf-8\r\n\r\n")
+        append(data)
+        append("\r\n")
     }
 }

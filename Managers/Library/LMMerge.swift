@@ -40,39 +40,47 @@ extension LibraryManager {
     nonisolated func mergeCandidates(for request: MergeRequest, winnerAlbumId: Int64?) -> [MergeCandidate] {
         switch request.kind {
         case .album:
-            return databaseManager.getAlbumMergeCandidates()
-                .filter { $0.id != winnerAlbumId }
-                .map { candidate in
-                    MergeCandidate(
-                        id: "album:\(candidate.id)",
-                        name: candidate.title,
-                        subtitle: candidate.artistName,
-                        trackCount: candidate.trackCount,
-                        artistName: nil,
-                        albumId: candidate.id
-                    )
-                }
+            return albumMergeCandidates(excluding: winnerAlbumId)
         case .artist, .albumArtist, .composer:
-            let items: [LibraryFilterItem]
-            switch request.kind {
-            case .albumArtist: items = databaseManager.getAlbumArtistFilterItems()
-            case .composer: items = databaseManager.getComposerFilterItems()
-            default: items = databaseManager.getArtistFilterItems()
-            }
-            let placeholder = request.kind.filterType.unknownPlaceholder
-            return items
-                .filter { $0.name != placeholder && $0.name != request.name }
-                .map { item in
-                    MergeCandidate(
-                        id: "artist:\(item.name)",
-                        name: item.name,
-                        subtitle: nil,
-                        trackCount: item.count,
-                        artistName: item.name,
-                        albumId: nil
-                    )
-                }
+            return artistMergeCandidates(for: request)
         }
+    }
+
+    nonisolated private func albumMergeCandidates(excluding winnerAlbumId: Int64?) -> [MergeCandidate] {
+        databaseManager.getAlbumMergeCandidates()
+            .filter { $0.id != winnerAlbumId }
+            .map { candidate in
+                MergeCandidate(
+                    id: "album:\(candidate.id)",
+                    name: candidate.title,
+                    subtitle: candidate.artistName,
+                    trackCount: candidate.trackCount,
+                    artistName: nil,
+                    albumId: candidate.id
+                )
+            }
+    }
+
+    nonisolated private func artistMergeCandidates(for request: MergeRequest) -> [MergeCandidate] {
+        let items: [LibraryFilterItem]
+        switch request.kind {
+        case .albumArtist: items = databaseManager.getAlbumArtistFilterItems()
+        case .composer: items = databaseManager.getComposerFilterItems()
+        default: items = databaseManager.getArtistFilterItems()
+        }
+        let placeholder = request.kind.filterType.unknownPlaceholder
+        return items
+            .filter { $0.name != placeholder && $0.name != request.name }
+            .map { item in
+                MergeCandidate(
+                    id: "artist:\(item.name)",
+                    name: item.name,
+                    subtitle: nil,
+                    trackCount: item.count,
+                    artistName: item.name,
+                    albumId: nil
+                )
+            }
     }
 
     /// Resolve the winner album id: explicit from the Home grid, else the best title match.
@@ -94,20 +102,12 @@ extension LibraryManager {
         let renameTo: String? = trimmed.isEmpty ? nil : trimmed
 
         do {
-            let result: DatabaseManager.EntityMergeResult
-            switch request.kind {
-            case .album:
-                guard let winnerId = winnerAlbumId else {
-                    throw EntityMergeError.entityNotFound(request.name)
-                }
-                let loserIds = selected.compactMap { $0.albumId }
-                result = try await databaseManager.mergeAlbums(winnerId: winnerId, loserIds: loserIds, newTitle: renameTo)
-                // Rewriting tracks.album may create new duplicate keys; recompute flags.
-                await databaseManager.detectAndMarkDuplicates()
-            case .artist, .albumArtist, .composer:
-                let loserNames = selected.compactMap { $0.artistName }
-                result = try await databaseManager.mergeArtists(winnerName: request.name, loserNames: loserNames, newName: renameTo)
-            }
+            let result = try await executeMerge(
+                request,
+                selected: selected,
+                renameTo: renameTo,
+                winnerAlbumId: winnerAlbumId
+            )
 
             pendingMergeRequest = nil
             refreshEntities()
@@ -124,6 +124,29 @@ extension LibraryManager {
                 .error,
                 String(localized: "Merge failed: \(error.localizedDescription)")
             )
+        }
+    }
+
+    @MainActor
+    private func executeMerge(
+        _ request: MergeRequest,
+        selected: [MergeCandidate],
+        renameTo: String?,
+        winnerAlbumId: Int64?
+    ) async throws -> DatabaseManager.EntityMergeResult {
+        switch request.kind {
+        case .album:
+            guard let winnerId = winnerAlbumId else {
+                throw EntityMergeError.entityNotFound(request.name)
+            }
+            let loserIds = selected.compactMap(\.albumId)
+            let result = try await databaseManager.mergeAlbums(winnerId: winnerId, loserIds: loserIds, newTitle: renameTo)
+            // Rewriting tracks.album may create new duplicate keys; recompute flags.
+            await databaseManager.detectAndMarkDuplicates()
+            return result
+        case .artist, .albumArtist, .composer:
+            let loserNames = selected.compactMap(\.artistName)
+            return try await databaseManager.mergeArtists(winnerName: request.name, loserNames: loserNames, newName: renameTo)
         }
     }
 }

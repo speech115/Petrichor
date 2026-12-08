@@ -171,40 +171,40 @@ extension PlaylistManager {
             Logger.warning("Cannot add tracks to this playlist")
             return false
         }
-
         guard let dbManager = libraryManager?.databaseManager else { return false }
 
         do {
             // Incremental append (never deletes), so this is correct even if the in-memory
             // track list isn't fully loaded.
             let inserted = try await dbManager.appendTracksToPlaylist(playlistId: playlistID, tracks: tracks)
-
-            guard let index = self.playlists.firstIndex(where: { $0.id == playlistID }) else { return true }
-
-            if self.playlists[index].tracks.isEmpty {
-                // Cold playlist: tracks reload lazily on view; keep the count accurate.
-                self.playlists[index].trackCount += inserted
-            } else {
-                let existingTrackIds = Set(self.playlists[index].tracks.compactMap { $0.trackId })
-                let now = Date()
-                let newTracks = tracks
-                    .filter { track in track.trackId.map { !existingTrackIds.contains($0) } ?? false }
-                    .map { track -> Track in
-                        var copy = track
-                        copy.dateAdded = now
-                        return copy
-                    }
-                self.playlists[index].tracks.append(contentsOf: newTracks)
-                self.playlists[index].trackCount = self.playlists[index].tracks.count
-            }
-
-            self.playlists[index].dateModified = Date()
-            Logger.info("Added \(inserted) tracks to playlist '\(self.playlists[index].name)'")
+            appendAddedTracksToMemory(playlistID: playlistID, tracks: tracks, inserted: inserted)
             return true
         } catch {
             Logger.error("Failed to add tracks to playlist: \(error)")
             return false
         }
+    }
+
+    private func appendAddedTracksToMemory(playlistID: UUID, tracks: [Track], inserted: Int) {
+        guard let index = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        if playlists[index].tracks.isEmpty {
+            // Cold playlist: tracks reload lazily on view; keep the count accurate.
+            playlists[index].trackCount += inserted
+        } else {
+            let existingTrackIds = Set(playlists[index].tracks.compactMap(\.trackId))
+            let now = Date()
+            let newTracks = tracks
+                .filter { track in track.trackId.map { !existingTrackIds.contains($0) } ?? false }
+                .map { track -> Track in
+                    var copy = track
+                    copy.dateAdded = now
+                    return copy
+                }
+            playlists[index].tracks.append(contentsOf: newTracks)
+            playlists[index].trackCount = playlists[index].tracks.count
+        }
+        playlists[index].dateModified = Date()
+        Logger.info("Added \(inserted) tracks to playlist '\(playlists[index].name)'")
     }
     
     /// Remove multiple tracks from a playlist efficiently

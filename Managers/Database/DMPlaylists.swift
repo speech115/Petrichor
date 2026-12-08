@@ -10,72 +10,54 @@ import GRDB
 extension DatabaseManager {
     func savePlaylistAsync(_ playlist: Playlist) async throws {
         try await dbQueue.write { db in
-            // Save the playlist using GRDB's save method
             try playlist.save(db)
-            
-            // Get existing dateAdded values before deleting
+
             let existingDateAdded: [Int64: Date] = try PlaylistTrack
                 .filter(PlaylistTrack.Columns.playlistId == playlist.id.uuidString)
                 .fetchAll(db)
-                .reduce(into: [:]) { dict, playlistTrack in
-                    dict[playlistTrack.trackId] = playlistTrack.dateAdded
-                }
-            
-            // Delete existing track associations
+                .reduce(into: [:]) { $0[$1.trackId] = $1.dateAdded }
+
             try PlaylistTrack
                 .filter(PlaylistTrack.Columns.playlistId == playlist.id.uuidString)
                 .deleteAll(db)
-            
-            let deletedCount = db.changesCount
-            Logger.info("Deleted \(deletedCount) existing track associations")
-            
-            // Batch insert track associations for regular playlists
-            if playlist.type == .regular && !playlist.tracks.isEmpty {
-                Logger.info("Saving \(playlist.tracks.count) tracks for playlist '\(playlist.name)'")
-                
-                // Create all PlaylistTrack objects at once
-                let now = Date()
-                var seenTrackIds = Set<Int64>()
-                let playlistTracks = playlist.tracks.enumerated().compactMap { index, track -> PlaylistTrack? in
-                    guard let trackId = track.trackId else {
-                        Logger.warning("Track '\(track.title)' has no database ID, skipping")
-                        return nil
-                    }
-                    guard seenTrackIds.insert(trackId).inserted else {
-                        Logger.info("Skipping duplicate trackId \(trackId) in playlist '\(playlist.name)'")
-                        return nil
-                    }
-                    
-                    // Use existing dateAdded if available, otherwise stagger timestamps to preserve order
-                    let dateAdded = existingDateAdded[trackId] ?? now.addingTimeInterval(TimeInterval(index))
-                    
-                    return PlaylistTrack(
-                        playlistId: playlist.id.uuidString,
-                        trackId: trackId,
-                        position: index,
-                        dateAdded: dateAdded
-                    )
-                }
-                
-                // Batch insert all tracks at once
-                if !playlistTracks.isEmpty {
-                    try PlaylistTrack.insertMany(playlistTracks, db: db)
-                    Logger.info("Batch inserted \(playlistTracks.count) tracks to playlist")
-                }
+            Logger.info("Deleted \(db.changesCount) existing track associations")
+
+            guard playlist.type == .regular, !playlist.tracks.isEmpty else { return }
+            Logger.info("Saving \(playlist.tracks.count) tracks for playlist '\(playlist.name)'")
+            let playlistTracks = buildPlaylistTrackRows(for: playlist, existingDateAdded: existingDateAdded)
+            if !playlistTracks.isEmpty {
+                try PlaylistTrack.insertMany(playlistTracks, db: db)
+                Logger.info("Batch inserted \(playlistTracks.count) tracks to playlist")
             }
         }
     }
-    
+
+    private func buildPlaylistTrackRows(for playlist: Playlist, existingDateAdded: [Int64: Date]) -> [PlaylistTrack] {
+        let now = Date()
+        var seenTrackIds = Set<Int64>()
+        return playlist.tracks.enumerated().compactMap { index, track -> PlaylistTrack? in
+            guard let trackId = track.trackId else {
+                Logger.warning("Track '\(track.title)' has no database ID, skipping")
+                return nil
+            }
+            guard seenTrackIds.insert(trackId).inserted else {
+                Logger.info("Skipping duplicate trackId \(trackId) in playlist '\(playlist.name)'")
+                return nil
+            }
+            // Use existing dateAdded if available, otherwise stagger timestamps to preserve order
+            let dateAdded = existingDateAdded[trackId] ?? now.addingTimeInterval(TimeInterval(index))
+            return PlaylistTrack(
+                playlistId: playlist.id.uuidString,
+                trackId: trackId,
+                position: index,
+                dateAdded: dateAdded
+            )
+        }
+    }
+
     /// Persist a frozen snapshot of tracks for a smart playlist into `playlist_tracks`.
-    ///
-    /// `savePlaylistAsync` only writes track associations for regular playlists, so a
-    /// non-auto-updating ("frozen") smart playlist needs this explicit path to store the
-    /// one-time evaluation result. Once stored, the snapshot is loaded back exactly like a
-    /// regular playlist via `loadTracksForPlaylist`, and its count is picked up by the
-    /// generic `playlist_tracks` count query in `loadAllPlaylists`.
     func saveSmartPlaylistSnapshot(playlistId: UUID, tracks: [Track]) async throws {
         try await dbQueue.write { db in
-            // Replace any existing snapshot
             try PlaylistTrack
                 .filter(PlaylistTrack.Columns.playlistId == playlistId.uuidString)
                 .deleteAll(db)
@@ -83,13 +65,11 @@ extension DatabaseManager {
             let now = Date()
             var seenTrackIds = Set<Int64>()
             let playlistTracks = tracks.enumerated().compactMap { index, track -> PlaylistTrack? in
-                guard let trackId = track.trackId else { return nil }
-                guard seenTrackIds.insert(trackId).inserted else { return nil }
+                guard let trackId = track.trackId, seenTrackIds.insert(trackId).inserted else { return nil }
                 return PlaylistTrack(
                     playlistId: playlistId.uuidString,
                     trackId: trackId,
                     position: index,
-                    // Stagger timestamps so the snapshot's evaluated order is preserved
                     dateAdded: now.addingTimeInterval(TimeInterval(index))
                 )
             }
@@ -115,13 +95,10 @@ extension DatabaseManager {
 
         do {
             return try await dbQueue.read { db in
-
                 var counts: [UUID: Int] = [:]
                 for playlist in smart {
                     guard let criteria = playlist.smartCriteria else { continue }
-                    counts[playlist.id] = try self.countSmartPlaylistTracks(
-                        criteria, db: db
-                    )
+                    counts[playlist.id] = try self.countSmartPlaylistTracks(criteria, db: db)
                 }
                 return counts
             }
@@ -130,56 +107,18 @@ extension DatabaseManager {
             return [:]
         }
     }
-    
+
     /// Load all playlists from the database
     func loadAllPlaylists() -> [Playlist] {
         do {
             return try dbQueue.read { db in
-                // Fetch all playlists
                 var playlists = try Playlist.order(Playlist.Columns.sortOrder).fetchAll(db)
-                
-                // Define the result structure for counts
-                struct PlaylistCount: FetchableRecord {
-                    let playlistId: String
-                    let trackCount: Int
-                    
-                    init(row: Row) throws {
-                        playlistId = row["playlist_id"]
-                        trackCount = row["track_count"]
-                    }
-                }
-                
-                // Get track counts using SQL
-                let sql = """
-                    SELECT playlist_id, COUNT(track_id) as track_count
-                    FROM playlist_tracks
-                    GROUP BY playlist_id
-                """
-                
-                let playlistCounts = try PlaylistCount.fetchAll(db, sql: sql)
-                
-                // Create a dictionary for quick lookup
-                var countsByPlaylistId: [String: Int] = [:]
-                for item in playlistCounts {
-                    countsByPlaylistId[item.playlistId] = item.trackCount
-                }
-                
-                // Update playlists with counts
+                let countsByPlaylistId = try fetchPlaylistTrackCounts(db: db)
+
                 for index in playlists.indices {
-                    if playlists[index].type == .regular {
-                        // Set track count from database
-                        playlists[index].trackCount = countsByPlaylistId[playlists[index].id.uuidString] ?? 0
-                        // Keep tracks array empty for lazy loading
-                        playlists[index].tracks = []
-                    } else if playlists[index].type == .smart {
-                        // Frozen smart playlists store a snapshot in playlist_tracks, so their
-                        // count is available here. Auto-updating ones have no snapshot rows and
-                        // get their count computed on demand via updateSmartPlaylistCounts().
-                        playlists[index].trackCount = countsByPlaylistId[playlists[index].id.uuidString] ?? 0
-                        playlists[index].tracks = []
-                    }
+                    playlists[index].trackCount = countsByPlaylistId[playlists[index].id.uuidString] ?? 0
+                    playlists[index].tracks = []
                 }
-                
                 return playlists
             }
         } catch {
@@ -187,7 +126,22 @@ extension DatabaseManager {
             return []
         }
     }
-    
+
+    private func fetchPlaylistTrackCounts(db: Database) throws -> [String: Int] {
+        let sql = """
+            SELECT playlist_id, COUNT(track_id) as track_count
+            FROM playlist_tracks
+            GROUP BY playlist_id
+        """
+        var counts: [String: Int] = [:]
+        for row in try Row.fetchAll(db, sql: sql) {
+            let playlistId: String = row["playlist_id"]
+            let trackCount: Int = row["track_count"]
+            counts[playlistId] = trackCount
+        }
+        return counts
+    }
+
     /// Update the sort order of playlists
     func updatePlaylistsOrder(_ playlists: [Playlist]) async throws {
         try await dbQueue.write { db in
@@ -203,10 +157,6 @@ extension DatabaseManager {
     func loadTracksForPlaylist(_ playlistId: UUID, populateArtwork: Bool = true) -> [Track] {
         do {
             return try dbQueue.read { db in
-                // One JOIN instead of the two-phase `IN (1000+)` fetch: the
-                // junction row carries position order and the playlist's
-                // date_added, so no dictionary or manual re-sorting is needed.
-                // Duplicate track_ids would naturally produce two rows.
                 let columns = Track.lightweightSelection.map { "tracks.\($0.name)" }.joined(separator: ", ")
                 let sql = """
                     SELECT \(columns), tracks.duplicate_group_id,
@@ -216,45 +166,13 @@ extension DatabaseManager {
                     WHERE playlist_tracks.playlist_id = ?
                     ORDER BY playlist_tracks.position
                     """
-                // Explicit and frozen playlist snapshots preserve their exact
-                // membership even when duplicate copies are hidden elsewhere in
-                // the library.
-
-                // A cursor, not `Row.fetchAll`: copied rows resolve every
-                // column name by a linear scan, cursor rows by the statement's
-                // cached index — the difference is most of the decode time.
+                // Cursor rows resolve columns by cached statement index instead of linear scan.
                 let rows = try Row.fetchCursor(db, sql: sql, arguments: [playlistId.uuidString])
-                var tracks: [Track] = []
-                // The same audio file can sit in several folders — the VK
-                // export writes a track into the flat folder and into every
-                // sub-playlist folder it belongs to — and the M3U lists each
-                // copy, so the playlist shows the song two or three times.
-                // Repeats of one file collapse to their first appearance here.
-                //
-                // This is not the "Hide duplicate songs" setting and cannot be:
-                // that one drops every copy the library did not elect primary,
-                // wherever it lives, which empties playlists whose own copy
-                // lost the election ("Любимые песни" keeps 5 tracks of 30).
-                var seenGroups = Set<String>()
-                while let row = try rows.next() {
-                    // `Track` does not carry the group; the query selects it
-                    // alongside the track columns.
-                    if let group = row["duplicate_group_id"] as String?,
-                       !seenGroups.insert(group).inserted {
-                        continue
-                    }
-                    var track = try Track(row: row)
-                    track.dateAdded = row["playlist_date_added"]
-                    tracks.append(track)
-                }
+                var tracks = try decodeDeduplicatedPlaylistTracks(from: rows)
 
-                // List contexts pass `false` and fill thumbnails themselves
-                // (populateAlbumArtworkThumbnailsForTracks); the playlist rows
-                // never read the display-size BLOB.
                 if populateArtwork {
                     try populateAlbumArtworkForTracks(&tracks, db: db)
                 }
-
                 return tracks
             }
         } catch {
@@ -263,13 +181,33 @@ extension DatabaseManager {
         }
     }
 
+    private func decodeDeduplicatedPlaylistTracks(from rows: RowCursor) throws -> [Track] {
+        var tracks: [Track] = []
+        // Collapse repeated appearances of the same audio file across folders in one playlist.
+        var seenGroups = Set<String>()
+        while let row = try rows.next() {
+            if let group = row["duplicate_group_id"] as String?,
+               !seenGroups.insert(group).inserted {
+                continue
+            }
+            var track = try Track(row: row)
+            track.dateAdded = row["playlist_date_added"]
+            tracks.append(track)
+        }
+        return tracks
+    }
+
     /// Membership without decoding track metadata or artwork for unopened playlists.
     func loadPlaylistTrackIDs(_ playlistID: UUID) -> Set<Int64> {
         do {
             return try dbQueue.read { db in
-                Set(try Int64.fetchAll(db,
-                    sql: "SELECT track_id FROM playlist_tracks WHERE playlist_id = ?",
-                    arguments: [playlistID.uuidString]))
+                Set(
+                    try Int64.fetchAll(
+                        db,
+                        sql: "SELECT track_id FROM playlist_tracks WHERE playlist_id = ?",
+                        arguments: [playlistID.uuidString]
+                    )
+                )
             }
         } catch {
             Logger.error("Failed to load playlist membership: \(error)")
@@ -277,44 +215,15 @@ extension DatabaseManager {
         }
     }
 
-    /// First `limit` tracks of a playlist with album thumbnails, for Home card
-    /// previews. Regular playlists read the stored order; smart playlists
-    /// evaluate their rules. Only the preview rows are fetched with artwork.
+    /// First `limit` tracks of a playlist with album thumbnails, for Home card previews.
     func getPlaylistPreviewTracks(_ playlist: Playlist, limit: Int = 4) -> [Track] {
         do {
-            var tracks: [Track]
-            if playlist.type == .smart {
-                tracks = getTracksForSmartPlaylistSync(playlist, populateArtwork: false)
-            } else {
-                tracks = try dbQueue.read { db in
-                    let playlistTracks = try PlaylistTrack
-                        .filter(PlaylistTrack.Columns.playlistId == playlist.id.uuidString)
-                        .order(PlaylistTrack.Columns.position)
-                        .limit(limit)
-                        .fetchAll(db)
-
-                    let trackIds = playlistTracks.map { $0.trackId }
-                    guard !trackIds.isEmpty else { return [] }
-
-                    var trackDict: [Int64: Track] = [:]
-                    for track in try Track
-                        .filter(trackIds.contains(Track.Columns.trackId))
-                        .fetchAll(db) {
-                        if let trackId = track.trackId {
-                            trackDict[trackId] = track
-                        }
-                    }
-
-                    return playlistTracks.compactMap { trackDict[$0.trackId] }
-                }
-            }
+            var tracks = playlist.type == .smart
+                ? getTracksForSmartPlaylistSync(playlist, populateArtwork: false)
+                : try fetchRegularPlaylistPreviewTracks(playlist.id, limit: limit)
             tracks = Array(tracks.prefix(limit))
             populateAlbumArtworkThumbnailsForTracks(&tracks)
-            // A cover that hangs off the track rather than an album is the only
-            // artwork hundreds of these tracks have — the VK exports especially
-            // — and without this the preview mosaic comes back empty and the
-            // playlist wears a placeholder note. At most `limit` rows, so the
-            // display-size read costs four images, not the playlist's worth.
+            // Fall back to track-embedded artwork for up to `limit` preview tiles.
             for index in tracks.indices where tracks[index].displayArtwork == nil {
                 tracks[index].albumArtworkData = getArtworkData(
                     albumId: tracks[index].albumId,
@@ -328,151 +237,23 @@ extension DatabaseManager {
         }
     }
 
-    // MARK: - Incremental Track Mutations
-    /// Append tracks that aren't already present, preserving existing rows and their order.
-    /// Unlike savePlaylistAsync this never deletes existing associations, so it is safe to
-    /// call even when the in-memory track list is partially loaded. Returns how many were
-    /// actually inserted.
-    @discardableResult
-    func appendTracksToPlaylist(playlistId: UUID, tracks: [Track]) async throws -> Int {
-        try await dbQueue.write { db in
-            let pid = playlistId.uuidString
-
-            var seen = try PlaylistTrack
-                .select(PlaylistTrack.Columns.trackId, as: Int64.self)
-                .filter(PlaylistTrack.Columns.playlistId == pid)
-                .fetchSet(db)
-
-            let maxPosition = try Int.fetchOne(db, PlaylistTrack
-                .select(max(PlaylistTrack.Columns.position))
-                .filter(PlaylistTrack.Columns.playlistId == pid)) ?? -1
-
-            let now = Date()
-            var rows: [PlaylistTrack] = []
-            for track in tracks {
-                guard let trackId = track.trackId, seen.insert(trackId).inserted else { continue }
-                rows.append(PlaylistTrack(
-                    playlistId: pid,
-                    trackId: trackId,
-                    position: maxPosition + 1 + rows.count,
-                    // Stagger so the appended order is preserved under a "date added" sort.
-                    dateAdded: now.addingTimeInterval(TimeInterval(rows.count))
-                ))
-            }
-
-            if !rows.isEmpty {
-                try PlaylistTrack.insertMany(rows, db: db)
-                try self.touchPlaylistModified(pid, db: db, date: now)
-            }
-            return rows.count
-        }
-    }
-
-    /// Remove the given tracks and renumber the remaining positions, in a single write.
-    func removeTracksFromPlaylist(playlistId: UUID, trackIds: [Int64]) async throws {
-        guard !trackIds.isEmpty else { return }
-        try await dbQueue.write { db in
-            let pid = playlistId.uuidString
-            let idSet = Set(trackIds)
-
-            try PlaylistTrack
-                .filter(PlaylistTrack.Columns.playlistId == pid)
-                .filter(idSet.contains(PlaylistTrack.Columns.trackId))
-                .deleteAll(db)
-
-            try self.renumberPlaylistPositions(pid, db: db)
-            try self.touchPlaylistModified(pid, db: db, date: Date())
-        }
-    }
-
-    /// Set the explicit order of a playlist's tracks by updating positions only, in a single
-    /// write. Avoids the delete-all-then-reinsert-all cost of savePlaylistAsync and preserves
-    /// each row's dateAdded.
-    func setPlaylistTrackOrder(playlistId: UUID, orderedTrackIds: [Int64]) async throws {
-        try await dbQueue.write { db in
-            let pid = playlistId.uuidString
-
-            let currentPositions = try PlaylistTrack
-                .filter(PlaylistTrack.Columns.playlistId == pid)
+    private func fetchRegularPlaylistPreviewTracks(_ playlistId: UUID, limit: Int) throws -> [Track] {
+        try dbQueue.read { db in
+            let playlistTracks = try PlaylistTrack
+                .filter(PlaylistTrack.Columns.playlistId == playlistId.uuidString)
+                .order(PlaylistTrack.Columns.position)
+                .limit(limit)
                 .fetchAll(db)
-                .reduce(into: [Int64: Int]()) { dict, row in dict[row.trackId] = row.position }
 
-            for (index, trackId) in orderedTrackIds.enumerated() where currentPositions[trackId] != index {
-                try db.execute(
-                    sql: "UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?",
-                    arguments: [index, pid, trackId]
-                )
-            }
+            let trackIds = playlistTracks.map(\.trackId)
+            guard !trackIds.isEmpty else { return [] }
 
-            try self.touchPlaylistModified(pid, db: db, date: Date())
-        }
-    }
+            let tracks = try Track.filter(trackIds.contains(Track.Columns.trackId)).fetchAll(db)
+            let trackDict = Dictionary(
+                tracks.compactMap { track in track.trackId.map { ($0, track) } }
+            ) { first, _ in first }
 
-    /// Renumber a playlist's positions to a contiguous 0-based sequence in current order.
-    /// Only rows whose position actually changes are updated.
-    private func renumberPlaylistPositions(_ playlistId: String, db: Database) throws {
-        let remaining = try PlaylistTrack
-            .filter(PlaylistTrack.Columns.playlistId == playlistId)
-            .order(PlaylistTrack.Columns.position)
-            .fetchAll(db)
-
-        for (index, playlistTrack) in remaining.enumerated() where playlistTrack.position != index {
-            try db.execute(
-                sql: "UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?",
-                arguments: [index, playlistId, playlistTrack.trackId]
-            )
-        }
-    }
-
-    /// Bump a playlist's date_modified without rewriting its track associations.
-    private func touchPlaylistModified(_ playlistId: String, db: Database, date: Date) throws {
-        try db.execute(
-            sql: "UPDATE playlists SET date_modified = ? WHERE id = ?",
-            arguments: [date, playlistId]
-        )
-    }
-
-    func deletePlaylist(_ playlistId: UUID) async throws {
-        try await dbQueue.write { db in
-            // Use GRDB's model deletion
-            if let playlist = try Playlist
-                .filter(Playlist.Columns.id == playlistId.uuidString)
-                .fetchOne(db) {
-                try playlist.delete(db)
-            }
-        }
-    }
-    
-    /// Add a single track to a playlist without rebuilding entire playlist
-    func addTrackToPlaylist(playlistId: UUID, track: Track) async -> Bool {
-        guard let trackId = track.trackId else {
-            Logger.error("Cannot add track - no database ID")
-            return false
-        }
-        
-        do {
-            try await dbQueue.write { db in
-                // Get current max position
-                let maxPosition = try PlaylistTrack
-                    .filter(PlaylistTrack.Columns.playlistId == playlistId.uuidString)
-                    .select(max(PlaylistTrack.Columns.position))
-                    .fetchOne(db) ?? -1
-                
-                // Insert new track at the end
-                let playlistTrack = PlaylistTrack(
-                    playlistId: playlistId.uuidString,
-                    trackId: trackId,
-                    position: maxPosition + 1,
-                    dateAdded: Date()
-                )
-                
-                try playlistTrack.insert(db)
-                Logger.info("Added single track to playlist")
-            }
-            return true
-        } catch {
-            Logger.error("Failed to add track to playlist: \(error)")
-            return false
+            return playlistTracks.compactMap { trackDict[$0.trackId] }
         }
     }
 }

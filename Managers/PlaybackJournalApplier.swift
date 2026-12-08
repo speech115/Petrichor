@@ -36,84 +36,119 @@ enum PlaybackJournalApplier {
                 return Summary(applied: 0, skipped: 0, cursor: cursor)
             }
 
-            let rows = try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT t.id, t.path, t.play_count, t.is_favorite, t.date_favorited, t.last_played_date,
-                           e.heard_at, e.last_shown_at
-                    FROM tracks t
-                    LEFT JOIN discover_exposure e ON e.track_id = t.id
-                    """
-            )
-            let ids: [Int64] = rows.map { $0["id"] }
-            let before = rows.map { row in
-                PlaybackJournalTrackState(
-                    path: row["path"],
-                    playCount: row["play_count"],
-                    isFavorite: row["is_favorite"],
-                    dateFavorited: row["date_favorited"],
-                    lastPlayedDate: row["last_played_date"],
-                    localFavoriteChange: localFavoriteChanges[row["path"] as String],
-                    discoverHeardAt: row["heard_at"],
-                    discoverLastShownAt: row["last_shown_at"]
-                )
-            }
-
-            var states = before
+            let snapshot = try fetchTrackStates(in: db, localFavoriteChanges: localFavoriteChanges)
+            var states = snapshot.states
             let result = PlaybackJournalApply.apply(events: events, to: &states, cursor: cursor)
-
-            for index in states.indices where states[index] != before[index] {
-                let state = states[index]
-                let prior = before[index]
-                let trackChanged = state.playCount != prior.playCount
-                    || state.isFavorite != prior.isFavorite
-                    || state.dateFavorited != prior.dateFavorited
-                    || state.lastPlayedDate != prior.lastPlayedDate
-                if trackChanged {
-                    try Track
-                        .filter(Track.Columns.trackId == ids[index])
-                        .updateAll(db, [
-                            Track.Columns.playCount.set(to: state.playCount),
-                            Track.Columns.isFavorite.set(to: state.isFavorite),
-                            Track.Columns.dateFavorited.set(to: state.dateFavorited),
-                            Track.Columns.lastPlayedDate.set(to: state.lastPlayedDate),
-                        ])
-                }
-                if state.discoverHeardAt != prior.discoverHeardAt
-                    || state.discoverLastShownAt != prior.discoverLastShownAt {
-                    try db.execute(
-                        sql: """
-                            INSERT INTO discover_exposure (track_id, last_shown_at, heard_at)
-                            VALUES (?, ?, ?)
-                            ON CONFLICT(track_id) DO UPDATE SET
-                                last_shown_at = CASE
-                                    WHEN excluded.last_shown_at IS NULL THEN discover_exposure.last_shown_at
-                                    WHEN discover_exposure.last_shown_at IS NULL THEN excluded.last_shown_at
-                                    ELSE MAX(discover_exposure.last_shown_at, excluded.last_shown_at)
-                                END,
-                                heard_at = CASE
-                                    WHEN excluded.heard_at IS NULL THEN discover_exposure.heard_at
-                                    WHEN discover_exposure.heard_at IS NULL THEN excluded.heard_at
-                                    ELSE MAX(discover_exposure.heard_at, excluded.heard_at)
-                                END
-                            """,
-                        arguments: [ids[index], state.discoverLastShownAt, state.discoverHeardAt]
-                    )
-                }
-            }
-
-            if let newCursor = result.cursor {
-                try db.execute(
-                    sql: """
-                    INSERT INTO playback_journal_cursor (singleton, applied_through) VALUES (1, ?)
-                    ON CONFLICT(singleton) DO UPDATE SET applied_through = excluded.applied_through
-                    """,
-                    arguments: [newCursor]
-                )
-            }
-
+            try persistMutations(states: states, before: snapshot.states, ids: snapshot.ids, in: db)
+            try persistCursor(result.cursor, in: db)
             return result
         }
+    }
+
+    private struct TrackStateSnapshot {
+        let ids: [Int64]
+        let states: [PlaybackJournalTrackState]
+    }
+
+    private static func fetchTrackStates(
+        in db: Database,
+        localFavoriteChanges: [String: Date]
+    ) throws -> TrackStateSnapshot {
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT t.id, t.path, t.play_count, t.is_favorite, t.date_favorited, t.last_played_date,
+                       e.heard_at, e.last_shown_at
+                FROM tracks t
+                LEFT JOIN discover_exposure e ON e.track_id = t.id
+                """
+        )
+        let ids: [Int64] = rows.map { $0["id"] }
+        let states = rows.map { row in
+            PlaybackJournalTrackState(
+                path: row["path"],
+                playCount: row["play_count"],
+                isFavorite: row["is_favorite"],
+                dateFavorited: row["date_favorited"],
+                lastPlayedDate: row["last_played_date"],
+                localFavoriteChange: localFavoriteChanges[row["path"] as String],
+                discoverHeardAt: row["heard_at"],
+                discoverLastShownAt: row["last_shown_at"]
+            )
+        }
+        return TrackStateSnapshot(ids: ids, states: states)
+    }
+
+    private static func persistMutations(
+        states: [PlaybackJournalTrackState],
+        before: [PlaybackJournalTrackState],
+        ids: [Int64],
+        in db: Database
+    ) throws {
+        for index in states.indices where states[index] != before[index] {
+            let state = states[index]
+            let prior = before[index]
+            if trackFieldsChanged(state, prior) {
+                try Track
+                    .filter(Track.Columns.trackId == ids[index])
+                    .updateAll(db, [
+                        Track.Columns.playCount.set(to: state.playCount),
+                        Track.Columns.isFavorite.set(to: state.isFavorite),
+                        Track.Columns.dateFavorited.set(to: state.dateFavorited),
+                        Track.Columns.lastPlayedDate.set(to: state.lastPlayedDate),
+                    ])
+            }
+            if state.discoverHeardAt != prior.discoverHeardAt
+                || state.discoverLastShownAt != prior.discoverLastShownAt {
+                try upsertDiscoverExposure(trackId: ids[index], state: state, in: db)
+            }
+        }
+    }
+
+    private static func trackFieldsChanged(
+        _ state: PlaybackJournalTrackState,
+        _ prior: PlaybackJournalTrackState
+    ) -> Bool {
+        state.playCount != prior.playCount
+            || state.isFavorite != prior.isFavorite
+            || state.dateFavorited != prior.dateFavorited
+            || state.lastPlayedDate != prior.lastPlayedDate
+    }
+
+    private static func upsertDiscoverExposure(
+        trackId: Int64,
+        state: PlaybackJournalTrackState,
+        in db: Database
+    ) throws {
+        try db.execute(
+            sql: """
+                INSERT INTO discover_exposure (track_id, last_shown_at, heard_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(track_id) DO UPDATE SET
+                    last_shown_at = CASE
+                        WHEN excluded.last_shown_at IS NULL THEN discover_exposure.last_shown_at
+                        WHEN discover_exposure.last_shown_at IS NULL THEN excluded.last_shown_at
+                        ELSE MAX(discover_exposure.last_shown_at, excluded.last_shown_at)
+                    END,
+                    heard_at = CASE
+                        WHEN excluded.heard_at IS NULL THEN discover_exposure.heard_at
+                        WHEN discover_exposure.heard_at IS NULL THEN excluded.heard_at
+                        ELSE MAX(discover_exposure.heard_at, excluded.heard_at)
+                    END
+                """,
+            arguments: [trackId, state.discoverLastShownAt, state.discoverHeardAt]
+        )
+    }
+
+    private static func persistCursor(_ cursor: Date?, in db: Database) throws {
+        guard let newCursor = cursor else { return }
+        try db.execute(
+            sql: """
+            INSERT INTO playback_journal_cursor (singleton, applied_through) VALUES (1, ?)
+            ON CONFLICT(singleton) DO UPDATE SET applied_through = excluded.applied_through
+            """,
+            arguments: [newCursor]
+        )
     }
 
     /// Latest favorite event per stored path. An unreadable own journal only
@@ -124,7 +159,7 @@ enum PlaybackJournalApplier {
               let events = try? PlaybackJournalCodec.decodeLines(text)
         else { return [:] }
         var latest: [String: Date] = [:]
-        for case .favorite(let path, _, let at) in events {
+        for case let .favorite(path, _, at) in events {
             latest[path] = max(latest[path] ?? at, at)
         }
         return latest
