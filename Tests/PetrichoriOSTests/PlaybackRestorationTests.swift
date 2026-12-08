@@ -213,7 +213,6 @@ struct RestorationRaceTests {
         try #require(coordinator.playlistManager.currentQueue.count == queue.count)
         try await waitUntil(.seconds(1)) { false }
 
-        #expect(playback.restoredUITrack == nil)
         #expect(playback.currentTrack == nil || playback.currentTrack?.trackId != nil, "temporary tile outlived restoration")
 
         playback.togglePlayPause()

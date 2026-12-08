@@ -522,8 +522,6 @@ class AppCoordinator: ObservableObject {
                 return
             }
 
-            // Clear the temporary UI track before setting the real one
-            playbackManager.restoredUITrack = nil
             playbackManager.prepareTrackForRestoration(currentTrack, at: restoration.position)
             Logger.info("Playback state restored")
         } else {

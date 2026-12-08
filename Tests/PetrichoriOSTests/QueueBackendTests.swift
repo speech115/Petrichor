@@ -264,7 +264,7 @@ struct QueueBackendTests {
     try withFixture { url in
         let backend = AVQueuePlayerBackend()
         let delegate = NowPlayingTestDelegate()
-        backend.backendDelegate = delegate
+        backend.onEvent = delegate.record
         defer { backend.stop() }
         backend.setQueue([makeEntry("a", url: url)], startingAt: 0, startPaused: true)
         #expect(delegate.states.last == .paused)
@@ -284,7 +284,7 @@ struct QueueBackendTests {
     defer { try? FileManager.default.removeItem(at: url) }
     let backend = AVQueuePlayerBackend()
     let delegate = NowPlayingTestDelegate()
-    backend.backendDelegate = delegate
+    backend.onEvent = delegate.record
     defer { backend.stop() }
     backend.setQueue([makeEntry("last", url: url)], startingAt: 0, startPaused: false)
 
@@ -315,7 +315,7 @@ struct QueueBackendTests {
     let backend = AVQueuePlayerBackend()
     let delegate = NowPlayingTestDelegate()
     delegate.backend = backend
-    backend.backendDelegate = delegate
+    backend.onEvent = delegate.record
     defer { backend.stop(); backend.setNowPlayingMetadata(nil) }
     backend.setQueue([
         makeEntry("first", url: first), makeEntry("second", url: second)
@@ -362,7 +362,7 @@ private func waitFor(_ condition: () -> Bool) async throws {
     defer { try? FileManager.default.removeItem(at: url) }
     let backend = AVQueuePlayerBackend()
     let delegate = NowPlayingTestDelegate()
-    backend.backendDelegate = delegate
+    backend.onEvent = delegate.record
     defer { backend.stop() }
     backend.setQueue([makeEntry("a", url: url), makeEntry("b", url: url)], startingAt: 0, startPaused: false)
     try await waitFor { delegate.currentID == "a" }
@@ -389,7 +389,7 @@ private func waitFor(_ condition: () -> Bool) async throws {
     defer { try? FileManager.default.removeItem(at: url) }
     let backend = AVQueuePlayerBackend()
     let delegate = NowPlayingTestDelegate()
-    backend.backendDelegate = delegate
+    backend.onEvent = delegate.record
     defer { backend.stop() }
     backend.setQueue(
         [makeEntry("a", url: url), makeEntry("b", url: url), makeEntry("c", url: url)],
@@ -454,19 +454,21 @@ private func waitFor(_ condition: () -> Bool) async throws {
 }
 
 @MainActor
-private final class NowPlayingTestDelegate: PlaybackBackendDelegate {
+private final class NowPlayingTestDelegate {
     weak var backend: AVQueuePlayerBackend?
     var currentID: String?
     var states: [AudioPlayerState] = []
     var finishes = 0
 
-    func backendDidStartPlaying(with entryId: AudioEntryId) {
-        currentID = entryId.id
-        backend?.setNowPlayingMetadata(NowPlayingMetadata(title: entryId.id))
+    func record(_ event: PlaybackEvent) {
+        switch event {
+        case .started(let entryId):
+            currentID = entryId.id
+            backend?.setNowPlayingMetadata(NowPlayingMetadata(title: entryId.id))
+        case .stateChanged(_, let newState): states.append(newState)
+        case .finished: finishes += 1
+        case .failed(let error): Issue.record("Unexpected playback error: \(error)")
+        case .skipped(let entryId): Issue.record("Unexpected skip: \(entryId.id)")
+        }
     }
-    func backendStateChanged(with newState: AudioPlayerState, previous: AudioPlayerState) { states.append(newState) }
-    func backendDidFinishPlaying(entryId: AudioEntryId, stopReason: AudioPlayerStopReason, progress: Double, duration: Double) { finishes += 1 }
-    func backendUnexpectedError(error: AudioPlayerError) { Issue.record("Unexpected playback error: \(error)") }
-    func backendDidFinishBuffering(with entryId: AudioEntryId) {}
-    func backendDidSkipQueueEntry(entryId: AudioEntryId) { Issue.record("Unexpected skip: \(entryId.id)") }
 }
