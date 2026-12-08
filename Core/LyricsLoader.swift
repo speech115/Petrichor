@@ -89,44 +89,46 @@ enum LyricsLoader {
         }
         
         // Plain text: split on CR, LF or CRLF (iTunes writes CR), each line with startTime=0
-        let lines = LyricLine.normalizingNewlines(raw).components(separatedBy: "\n")
+        let rawLines = LyricLine.normalizingNewlines(raw).components(separatedBy: "\n")
+        return rawLines
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .map { LyricLine(text: $0, startTime: 0, endTime: nil) }
-        return lines
     }
-    
+
     /// Load file content with automatic encoding detection, trying precise and
     /// multi-byte encodings first and Western single-byte catch-alls last.
     private static func loadFileWithEncodingDetection(_ url: URL) -> String? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        
-        // 1. Try the self-validating and multi-byte encodings first. These either
-        // detect their own structure (UTF-8/16) or reject byte sequences that are
-        // invalid for them, so a wrong guess fails through rather than mojibake-ing.
+
         let builtInEncodings: [String.Encoding] = [
-            .utf8,                   // Most common and self-validating, so try first
-            .utf16,                  // Detects BOM and picks LE/BE accordingly
+            .utf8,
+            .utf16,
             .utf16BigEndian,
             .utf16LittleEndian,
-            .shiftJIS,               // Japanese (multi-byte, rejects invalid sequences)
+            .shiftJIS,
             .japaneseEUC,
         ]
-        for enc in builtInEncodings {
-            if let content = String(data: data, encoding: enc) {
+        if let decoded = decodeFirstMatching(builtInEncodings, from: data) {
+            return decoded
+        }
+        if let decoded = decodeMultiByteIANACharsets(from: data) {
+            return decoded
+        }
+        return decodeFirstMatching([.isoLatin1, .windowsCP1252], from: data)
+    }
+
+    private static func decodeFirstMatching(_ encodings: [String.Encoding], from data: Data) -> String? {
+        for encoding in encodings {
+            if let content = String(data: data, encoding: encoding) {
                 return content
             }
         }
+        return nil
+    }
 
-        // 2. Try additional multi-byte encodings via IANA charset names (EUC-KR, GBK, etc.).
-        // These must precede the Western single-byte catch-alls below, otherwise those
-        // catch-alls (which accept any byte) would win and CJK files would mojibake.
-        let ianaNames = [
-            "EUC-KR",   // Korean
-            "GBK",      // Simplified Chinese
-            "BIG5",     // Traditional Chinese
-            "ISO-2022-JP",
-        ]
+    private static func decodeMultiByteIANACharsets(from data: Data) -> String? {
+        let ianaNames = ["EUC-KR", "GBK", "BIG5", "ISO-2022-JP"]
         for name in ianaNames {
             let cfEnc = CFStringConvertIANACharSetNameToEncoding(name as CFString)
             guard cfEnc != kCFStringEncodingInvalidId else { continue }
@@ -135,16 +137,6 @@ enum LyricsLoader {
                 return content
             }
         }
-
-        // 3. Western single-byte catch-alls LAST: they decode almost any byte sequence,
-        // so they are the last resort once every precise encoding above has failed.
-        let fallbackEncodings: [String.Encoding] = [.isoLatin1, .windowsCP1252]
-        for enc in fallbackEncodings {
-            if let content = String(data: data, encoding: enc) {
-                return content
-            }
-        }
-
         return nil
     }
 }

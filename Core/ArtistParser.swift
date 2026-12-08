@@ -2,60 +2,35 @@ import Foundation
 import os
 
 enum ArtistParser {
-    // High-confidence separators - always split, never part of an artist name
-    private static let highConfidenceSeparators = [
+    static let highConfidenceSeparators = [
         " feat. ", " feat ", " featuring ", " ft. ", " ft ",
         ";", "、"
     ]
 
-    // Ambiguous separators - may be part of an artist name (e.g., "Mumford & Sons")
-    // Resolved via known-artist lookup when data is available.
     // Note: " / " must come before "/" so the longer match is preferred in tokenization.
-    private static let ambiguousSeparators = [
+    static let ambiguousSeparators = [
         " & ", " and ", " x ", " X ", " vs. ", " vs ",
         ", ", " with ", " / ", "/", "／"
     ]
 
-    // Bare "/" is only safe with a name lookup to fall back on (protects "AC/DC" etc.)
     private static let unsafeSeparators: Set<String> = ["/"]
-
-    // Ambiguous separators minus the unsafe ones
     private static let safeAmbiguousSeparators = ambiguousSeparators.filter { !unsafeSeparators.contains($0) }
+    static let allSeparators = highConfidenceSeparators + ambiguousSeparators
+    static let safeSeparators = highConfidenceSeparators + safeAmbiguousSeparators
 
-    // All separators including unsafe ones (used when a name lookup is available)
-    private static let allSeparators = highConfidenceSeparators + ambiguousSeparators
-
-    // Safe separators (used when there's nothing to match names against)
-    private static let safeSeparators = highConfidenceSeparators + safeAmbiguousSeparators
-
-    /// Name data available to resolve ambiguous separators. Raw values double as cache-key parts.
-    private enum LookupSource: String {
-        /// Nothing to match against - ambiguous separators are split blindly.
+    enum LookupSource: String {
         case none = "plain"
-        /// Bundled known-artists file, resident only while scanning.
         case bundled = "known"
-        /// Names the scanner already resolved into this library, for one role.
         case library
     }
 
-    // MARK: - Caching
-
-    /// Parse/normalize caches, behind a checked lock rather than raw `static var`s: the
-    /// checker treats any `static var` as global mutable state regardless of how
-    /// it's synchronized, so the previous concurrent-queue-plus-barrier scheme
-    /// (real and correct at runtime) couldn't be verified. The lock is the checked
-    /// equivalent - same "one writer, many readers serialized" shape, just legible
-    /// to the compiler.
     private struct Caches {
         var parse: [String: [String]] = [:]
         var normalize: [String: String] = [:]
     }
     private static let caches = OSAllocatedUnfairLock(initialState: Caches())
 
-    // Pre-compiled regex for better performance
     private static let initialsRegex: NSRegularExpression? = {
-        // Any run of dots and spaces after a single letter belongs to the
-        // initials ("j. r. r.", "a..b", "a .b"), so one pass removes all of it.
         try? NSRegularExpression(pattern: #"(\b[a-z][.\s]*)+"#, options: [])
     }()
 
@@ -63,53 +38,27 @@ enum ArtistParser {
         try? NSRegularExpression(pattern: #"\s+"#, options: [])
     }()
 
-    // MARK: - Known Artists
-
-    /// Load/unload/lookup all share one lock (was one `.concurrent` queue with
-    /// `.barrier` writes - see `Caches` above for why this moved to a checked lock).
-    /// `knownArtists`, `libraryArtists`, and `lookupGeneration` are bumped
-    /// together in `Lookup`-producing reads, so keeping them in a single
-    /// locked struct is also what the old barrier-`.sync` calls already
-    /// guaranteed: no lookup can observe one field mid-swap against another.
     private struct KnownArtistsState {
-        /// In-memory set of known artist names, loaded on-demand from bundled text file.
         var knownArtists = Set<String>()
         var knownArtistsRetainCount = 0
-
-        /// Per-role map of normalized name (including merge aliases) to canonical artist name,
-        /// standing in for the bundled file once it's unloaded so runtime parsing matches the scan.
-        ///
-        /// Keyed by role because the roles disagree: an unparsed album-artist tag can leave a
-        /// combined `artists` row no `track_artists` relationship uses, which would be a
-        /// destination with no tracks. Only names a role can navigate to belong in its map.
         var libraryArtists: [String: [String: String]] = [:]
-
-        /// Bumped on every lookup change; part of the cache key, so results computed against
-        /// replaced data become unreachable.
         var lookupGeneration = 0
     }
     private static let knownArtistsState = OSAllocatedUnfairLock(initialState: KnownArtistsState())
 
-    /// Test seam: a lookup that replaces the global state for the current task only, so tests
-    /// running in parallel with real scans (which load the bundled file and replace the library
-    /// names) parse against exactly the names they installed. Results are not cached while set.
-    /// Production code never sets it.
+    /// Test seam: a lookup that replaces the global state for the current task only.
     static let isolatedLibraryArtists = TaskLocal<[String: [String: String]]?>(wrappedValue: nil)
 
     /// Load known artists from the bundled text file into memory.
-    ///
     /// Reference-counted: each call must be balanced by exactly one `unloadKnownArtists()`.
-    /// Prefer pairing the two with `defer` so a throwing scan can't leak the retain count.
     static func loadKnownArtists() {
         let result = knownArtistsState.withLock { state -> (loadedCount: Int, fileName: String?, warning: String?) in
             state.knownArtistsRetainCount += 1
-
             guard state.knownArtists.isEmpty else { return (0, nil, nil) }
 
             guard let url = findKnownArtistsFile() else {
                 return (0, nil, "No known artists data file found in bundle")
             }
-
             guard let content = try? String(contentsOf: url, encoding: .utf8) else {
                 return (0, nil, "Failed to read known artists file: \(url.lastPathComponent)")
             }
@@ -148,11 +97,8 @@ enum ArtistParser {
         Logger.info("Unloaded \(unloadedCount) known artists from memory")
     }
 
-    /// Replace the library-artist lookup: role (`TrackArtist.Role`) to normalized name to canonical
-    /// artist name. Keys must already be in lookup form.
+    /// Replace the library-artist lookup: role (`TrackArtist.Role`) to normalized name to canonical artist name.
     static func setLibraryArtists(_ namesByRole: [String: [String: String]]) {
-        // Swap and bump together, or a parse could pair the new data with the old generation and
-        // read a cached result the old data produced.
         let changed = knownArtistsState.withLock { state -> Bool in
             guard state.libraryArtists != namesByRole else { return false }
             state.libraryArtists = namesByRole
@@ -166,9 +112,7 @@ enum ArtistParser {
         Logger.info("Artist lookup updated with \(total) library names across \(namesByRole.count) roles")
     }
 
-    /// An immutable view of the lookup data, taken once per parse - a retain, not a copy, since the
-    /// collections are copy-on-write. Pins the parse to one `generation`.
-    private struct Lookup {
+    struct Lookup {
         let source: LookupSource
         let generation: Int
         private let bundled: Set<String>
@@ -181,25 +125,16 @@ enum ArtistParser {
             self.library = library
         }
 
-        /// The name to use for a candidate if it's a known artist, else nil.
-        ///
-        /// The library map answers first, and with the canonical name, so a tag carrying a
-        /// pre-merge alias resolves to the artist it was merged into even mid-scan, where the
-        /// bundled file would recognise the old name and hand back the tag text.
         func resolvedName(for candidate: String) -> String? {
             guard source != .none else { return nil }
-
             let normalized = normalizeArtistName(candidate)
             guard !normalized.isEmpty else { return nil }
-
             if let canonical = library[normalized] { return canonical }
             return bundled.contains(normalized) ? candidate.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         }
     }
 
-    /// Best available name data for a role. The bundled file adds recognition breadth while loaded;
-    /// the role's names ride along to canonicalize. With neither, `.none` rather than empty.
-    private static func currentLookup(for role: String?) -> Lookup {
+    static func currentLookup(for role: String?) -> Lookup {
         if let isolated = isolatedLibraryArtists.get() {
             let names = role.flatMap { isolated[$0] } ?? [:]
             return names.isEmpty
@@ -208,7 +143,6 @@ enum ArtistParser {
         }
         return knownArtistsState.withLock { state in
             let names = role.flatMap { state.libraryArtists[$0] } ?? [:]
-
             if !state.knownArtists.isEmpty {
                 return Lookup(
                     source: .bundled, generation: state.lookupGeneration, bundled: state.knownArtists, library: names
@@ -221,12 +155,27 @@ enum ArtistParser {
         }
     }
 
-    /// Reclaims entries stranded by a generation bump; correctness comes from the generation.
+    static func cachedNormalizedName(_ name: String) -> String? {
+        caches.withLock { $0.normalize[name] }
+    }
+
+    static func cacheNormalizedName(_ normalized: String, for name: String) {
+        caches.withLock { $0.normalize[name] = normalized }
+    }
+
+    static func cachedParseResult(forKey key: String) -> [String]? {
+        caches.withLock { $0.parse[key] }
+    }
+
+    static func cacheAndReturn(_ result: [String], forKey key: String?) -> [String] {
+        if let key { caches.withLock { $0.parse[key] = result } }
+        return result
+    }
+
     private static func clearParseCache() {
         caches.withLock { $0.parse.removeAll() }
     }
 
-    /// Find the known artists data file in the bundle (known_artists_YYYYMMDD.txt).
     private static func findKnownArtistsFile() -> URL? {
         guard let resourcePath = Bundle.main.resourcePath else { return nil }
         guard let contents = try? FileManager.default.contentsOfDirectory(
@@ -245,311 +194,40 @@ enum ArtistParser {
     // MARK: - Normalization
 
     static func normalizeArtistName(_ name: String) -> String {
-        if let cached = caches.withLock({ $0.normalize[name] }) {
+        if let cached = cachedNormalizedName(name) {
             return cached
         }
 
-        var normalized = name.lowercased()
-
-        // Whitespace collapses to plain spaces first: the initials rule below
-        // drops only " ", so a tab or NBSP between initials ("J.\u{00A0}Cole")
-        // used to survive one pass and make a different key from "J. Cole".
-        if let regex = extraSpacesRegex {
-            let range = NSRange(normalized.startIndex..., in: normalized)
-            normalized = regex.stringByReplacingMatches(in: normalized, options: [], range: range, withTemplate: " ")
-        }
-
-        // Handle initials with pre-compiled regex
-        if let regex = initialsRegex {
-            let range = NSRange(normalized.startIndex..., in: normalized)
-            let matches = regex.matches(in: normalized, options: [], range: range)
-
-            for match in matches.reversed() {
-                if let matchRange = Range(match.range, in: normalized) {
-                    let matchedString = String(normalized[matchRange])
-                    let cleaned = matchedString
-                        .replacingOccurrences(of: ".", with: "")
-                        .replacingOccurrences(of: " ", with: "")
-                    normalized.replaceSubrange(matchRange, with: cleaned)
-                }
-            }
-        }
-
-        // Normalize hyphen variations
+        var normalized = collapseExtraSpaces(in: name.lowercased())
+        normalized = collapseInitials(in: normalized)
         normalized = normalized
             .replacingOccurrences(of: " - ", with: "-")
             .replacingOccurrences(of: " -", with: "-")
             .replacingOccurrences(of: "- ", with: "-")
+        normalized = collapseExtraSpaces(in: normalized)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Collapse extra spaces
-        if let regex = extraSpacesRegex {
-            let range = NSRange(normalized.startIndex..., in: normalized)
-            normalized = regex.stringByReplacingMatches(in: normalized, options: [], range: range, withTemplate: " ")
-        }
-
-        normalized = normalized.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let result = normalized
-        caches.withLock { $0.normalize[name] = result }
-        return result
+        cacheNormalizedName(normalized, for: name)
+        return normalized
     }
 
-    // MARK: - Parsing
-
-    /// Parses a multi-artist string into individual artist names.
-    /// When artist name data is available, uses two-phase parsing with greedy matching
-    /// to preserve artist names containing separators (e.g., "Mumford & Sons").
-    /// Otherwise falls back to splitting on all safe separators.
-    ///
-    /// - Parameter role: the `TrackArtist.Role` the string was tagged in. No default, so a caller
-    ///   can't silently lose the library lookup: outside a scan it's the only lookup there is, and
-    ///   during one it's what resolves merged-away names. Pass nil only when there's genuinely no
-    ///   role, accepting that ambiguous separators are then split blindly.
-    static func parse(
-        _ artistString: String,
-        unknownPlaceholder: String = "Unknown Artist",
-        role: String?
-    ) -> [String] {
-        let lookup = currentLookup(for: role)
-        // No cache key under an isolated lookup: its results must not reach other callers.
-        let cacheKey: String? = isolatedLibraryArtists.get() == nil
-            ? "\(artistString)|\(unknownPlaceholder)|\(lookup.source.rawValue)|\(role ?? "")|\(lookup.generation)"
-            : nil
-
-        if let cacheKey, let cached = caches.withLock({ $0.parse[cacheKey] }) {
-            return cached
-        }
-
-        if artistString.isEmpty {
-            return cacheAndReturn([unknownPlaceholder], forKey: cacheKey)
-        }
-
-        let activeSeparators = lookup.source == .none ? safeSeparators : allSeparators
-
-        // Fast path: no separators at all. Still resolved, so a merged-away tag ("P!nk") points at
-        // the artist that now holds its tracks ("Pink").
-        if !containsAnySeparator(artistString, in: activeSeparators) {
-            let trimmed = artistString.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return cacheAndReturn([unknownPlaceholder], forKey: cacheKey) }
-            return cacheAndReturn([lookup.resolvedName(for: trimmed) ?? trimmed], forKey: cacheKey)
-        }
-
-        let result: [String]
-        if lookup.source == .none {
-            result = splitBySeparators([artistString], separators: activeSeparators)
-        } else {
-            result = parseWithKnownArtists(artistString, lookup: lookup)
-        }
-
-        return cacheAndReturn(
-            deduplicateArtists(result, unknownPlaceholder: unknownPlaceholder),
-            forKey: cacheKey
-        )
+    private static func collapseExtraSpaces(in value: String) -> String {
+        guard let regex = extraSpacesRegex else { return value }
+        let range = NSRange(value.startIndex..., in: value)
+        return regex.stringByReplacingMatches(in: value, options: [], range: range, withTemplate: " ")
     }
 
-    // MARK: - Known-Artist-Aware Parsing
-
-    /// Two-phase parsing: split on high-confidence separators first,
-    /// then resolve ambiguous separators using greedy known-artist matching.
-    private static func parseWithKnownArtists(_ artistString: String, lookup: Lookup) -> [String] {
-        // Fast path: entire string is a known artist
-        if let resolved = lookup.resolvedName(for: artistString) {
-            return [resolved]
+    private static func collapseInitials(in value: String) -> String {
+        guard let regex = initialsRegex else { return value }
+        var result = value
+        let range = NSRange(result.startIndex..., in: result)
+        for match in regex.matches(in: result, options: [], range: range).reversed() {
+            guard let matchRange = Range(match.range, in: result) else { continue }
+            let cleaned = String(result[matchRange])
+                .replacingOccurrences(of: ".", with: "")
+                .replacingOccurrences(of: " ", with: "")
+            result.replaceSubrange(matchRange, with: cleaned)
         }
-
-        // Phase 1: Split on high-confidence separators
-        let segments = splitBySeparators([artistString], separators: highConfidenceSeparators)
-
-        // Phase 2: Resolve ambiguous separators using known-artist lookup
-        var resolvedArtists: [String] = []
-        for segment in segments {
-            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { continue }
-            resolvedArtists.append(contentsOf: resolveAmbiguousSeparators(trimmed, lookup: lookup))
-        }
-
-        return resolvedArtists
-    }
-
-    // MARK: - Ambiguous Separator Resolution
-
-    /// Resolves ambiguous separators in a segment using greedy known-artist matching.
-    /// Tokenizes the segment at all ambiguous separator positions simultaneously,
-    /// then tries joining atoms left-to-right (longest first) to find known artists.
-    private static func resolveAmbiguousSeparators(_ segment: String, lookup: Lookup) -> [String] {
-        let (atoms, separators) = tokenizeAmbiguousSeparators(segment)
-
-        if atoms.count <= 1 {
-            return [lookup.resolvedName(for: segment) ?? segment]
-        }
-
-        // Greedy left-to-right, longest-first matching
-        var result: [String] = []
-        var i = 0
-
-        while i < atoms.count {
-            var matched = false
-
-            for j in stride(from: atoms.count - 1, through: i + 1, by: -1) {
-                let candidate = reconstructSegment(atoms: atoms, separators: separators, from: i, to: j)
-                if let resolved = lookup.resolvedName(for: candidate) {
-                    result.append(resolved)
-                    i = j + 1
-                    matched = true
-                    break
-                }
-            }
-
-            if !matched {
-                let atom = atoms[i].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !atom.isEmpty {
-                    result.append(lookup.resolvedName(for: atom) ?? atom)
-                }
-                i += 1
-            }
-        }
-
-        return result
-    }
-
-    /// Tokenizes a string at all ambiguous separator positions.
-    /// Returns (atoms, separators) where separators[i] is between atoms[i] and atoms[i+1].
-    private static func tokenizeAmbiguousSeparators(_ segment: String) -> (atoms: [String], separators: [String]) {
-        struct SeparatorMatch {
-            let range: Range<String.Index>
-            let separator: String
-        }
-
-        var matches: [SeparatorMatch] = []
-        for separator in ambiguousSeparators {
-            var searchStart = segment.startIndex
-            while searchStart < segment.endIndex,
-                  let range = segment.range(of: separator, options: .caseInsensitive, range: searchStart..<segment.endIndex) {
-                matches.append(SeparatorMatch(range: range, separator: String(segment[range])))
-                searchStart = range.upperBound
-            }
-        }
-
-        if matches.isEmpty {
-            return ([segment], [])
-        }
-
-        // Sort by position, resolve overlaps (keep earliest, and the longest of matches that
-        // start together, so " vs. " wins over " vs " instead of leaving ". B" as an atom)
-        matches.sort {
-            $0.range.lowerBound != $1.range.lowerBound
-                ? $0.range.lowerBound < $1.range.lowerBound
-                : $0.range.upperBound > $1.range.upperBound
-        }
-
-        var filtered: [SeparatorMatch] = []
-        for match in matches {
-            if let last = filtered.last, match.range.lowerBound < last.range.upperBound {
-                continue
-            }
-            filtered.append(match)
-        }
-
-        // Split into atoms and separators
-        var atoms: [String] = []
-        var separatorStrings: [String] = []
-        var currentStart = segment.startIndex
-
-        for match in filtered {
-            atoms.append(String(segment[currentStart..<match.range.lowerBound]))
-            separatorStrings.append(match.separator)
-            currentStart = match.range.upperBound
-        }
-        atoms.append(String(segment[currentStart..<segment.endIndex]))
-
-        return (atoms, separatorStrings)
-    }
-
-    /// Reconstructs a segment from atoms[from...to] with the original separators between them.
-    private static func reconstructSegment(atoms: [String], separators: [String], from: Int, to: Int) -> String {
-        var result = atoms[from]
-        for k in from..<to {
-            result += separators[k] + atoms[k + 1]
-        }
-        return result
-    }
-
-    // MARK: - Shared Helpers
-
-    /// Checks if the string contains any separator from the given list
-    private static func containsAnySeparator(_ string: String, in separators: [String]) -> Bool {
-        let lowercased = string.lowercased()
-        return separators.contains { lowercased.contains($0.lowercased()) }
-    }
-
-    /// Iteratively splits input strings by each separator in order
-    private static func splitBySeparators(_ input: [String], separators: [String]) -> [String] {
-        var result = input
-        for separator in separators {
-            var newResult: [String] = []
-            for segment in result {
-                if segment.localizedCaseInsensitiveContains(separator) {
-                    newResult.append(contentsOf: segment.components(separatedBy: separator, options: .caseInsensitive))
-                } else {
-                    newResult.append(segment)
-                }
-            }
-            result = newResult
-        }
-        return result
-    }
-
-    /// Caches a parse result and returns it
-    private static func cacheAndReturn(_ result: [String], forKey key: String?) -> [String] {
-        if let key { caches.withLock { $0.parse[key] = result } }
-        return result
-    }
-
-    // MARK: - Deduplication
-
-    /// Deduplicates and cleans artist names, preferring longer formatting. Keeps the tag's
-    /// order: the first name is the primary artist (album grouping, `position` 0).
-    private static func deduplicateArtists(_ artists: [String], unknownPlaceholder: String) -> [String] {
-        let cleanedArtists = artists
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && $0 != unknownPlaceholder }
-
-        var uniqueArtists: [String] = []
-        var indexByNormalized: [String: Int] = [:]
-        for artist in cleanedArtists {
-            let normalized = normalizeArtistName(artist)
-            if let index = indexByNormalized[normalized] {
-                if artist.count > uniqueArtists[index].count {
-                    uniqueArtists[index] = artist
-                }
-            } else {
-                indexByNormalized[normalized] = uniqueArtists.count
-                uniqueArtists.append(artist)
-            }
-        }
-
-        return uniqueArtists.isEmpty ? [unknownPlaceholder] : uniqueArtists
-    }
-}
-
-// Extension to String for case-insensitive split
-extension String {
-    func components(separatedBy separator: String, options: String.CompareOptions) -> [String] {
-        var result: [String] = []
-        result.reserveCapacity(2)
-
-        var currentIndex = self.startIndex
-
-        while currentIndex < self.endIndex {
-            if let range = self.range(of: separator, options: options, range: currentIndex..<self.endIndex) {
-                result.append(String(self[currentIndex..<range.lowerBound]))
-                currentIndex = range.upperBound
-            } else {
-                result.append(String(self[currentIndex..<self.endIndex]))
-                break
-            }
-        }
-
         return result
     }
 }

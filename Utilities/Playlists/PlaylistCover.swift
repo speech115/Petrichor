@@ -98,7 +98,7 @@ struct PlaylistCoverView: View {
                 Image("logo-shazam")
                     .resizable()
                     .renderingMode(.template)
-                    .aspectRatio(contentMode: .fit)
+                    .scaledToFit()
                     .foregroundStyle(Color(red: 0.0, green: 0.53, blue: 1.0))
                     .frame(width: side * 0.86, height: side * 0.86)
             }
@@ -128,7 +128,7 @@ struct PlaylistCoverView: View {
                 Color(red: 0.0, green: 0.467, blue: 1.0)
                 Image(systemName: "heart.fill")
                     .resizable()
-                    .aspectRatio(contentMode: .fit)
+                    .scaledToFit()
                     .foregroundStyle(.white)
                     .frame(width: side * 0.46, height: side * 0.46)
             }
@@ -158,8 +158,7 @@ struct PlaylistCoverView: View {
         Color.clear
             .overlay {
                 Image(name)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
+                    .resizable().scaledToFill()
             }
             .clipped()
     }

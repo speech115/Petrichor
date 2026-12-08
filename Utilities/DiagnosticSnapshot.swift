@@ -1,138 +1,6 @@
 import Foundation
 
-/// Encodes `nil` explicitly as JSON `null` (unlike plain `Optional`, which
-/// keyed containers omit). Used where downstream report tooling expects keys
-/// to remain present with `null` values when unset.
-struct SnapshotNullable<Value: Encodable & Sendable>: Encodable, Sendable {
-    let value: Value?
-
-    init(_ value: Value?) {
-        self.value = value
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        if let value {
-            try container.encode(value)
-        } else {
-            try container.encodeNil()
-        }
-    }
-}
-
 enum DiagnosticSnapshot {
-    /// The library/playlist statistics that live on the `@MainActor`
-    /// managers. Callers on a background queue (the termination/launch
-    /// snapshot in `AppDelegate`) must capture this on the main actor
-    /// *before* hopping off, since `payload` itself runs off-main so the
-    /// sysctl/JSON work never blocks the UI thread.
-    struct LibraryFields: Sendable {
-        let folderCount: Int
-        let trackCount: Int
-        let artistCount: Int
-        let albumCount: Int
-        let playlistCount: Int
-        let totalDurationSec: TimeInterval
-        let totalSizeBytes: Int64
-        let formats: [String: Int]
-        let folderPaths: [String]
-    }
-
-    struct DeviceInfo: Encodable, Sendable {
-        let os: String
-        let model: SnapshotNullable<String>
-        let arch: SnapshotNullable<String>
-        let processor: SnapshotNullable<String>
-        let physicalCores: SnapshotNullable<Int>
-        let logicalCores: SnapshotNullable<Int>
-        let memory: String
-        let storageTotal: String?
-        let storageAvailable: String?
-    }
-
-    struct Payload: Encodable, Sendable {
-        struct AppSection: Encodable, Sendable {
-            let name: String
-            let version: String
-            let bundleId: String
-            let build: String
-            let locale: String
-        }
-
-        struct LibrarySection: Encodable, Sendable {
-            let available: Bool?
-            let folderCount: Int?
-            let trackCount: Int?
-            let artistCount: Int?
-            let albumCount: Int?
-            let playlistCount: Int?
-            let totalDurationSec: Int?
-            let totalSize: String?
-            let formats: [String: Int]?
-            let folders: [String]?
-            let lastScanDate: SnapshotNullable<String>
-        }
-
-        struct GeneralSettings: Encodable, Sendable {
-            let startAtLogin: SnapshotNullable<Bool>
-            let hideDuplicateTracks: SnapshotNullable<Bool>
-        }
-
-        struct AppearanceSettings: Encodable, Sendable {
-            let miniPlayerAlwaysOnTop: SnapshotNullable<Bool>
-            let colorMode: SnapshotNullable<String>
-            let useArtworkColors: SnapshotNullable<Bool>
-            let tintPlaybackControls: SnapshotNullable<Bool>
-            let tintNowPlayingBackground: SnapshotNullable<Bool>
-        }
-
-        struct LibrarySettings: Encodable, Sendable {
-            let discoverUpdateInterval: SnapshotNullable<String>
-            let discoverTrackCount: SnapshotNullable<Int>
-        }
-
-        struct IntegrationsSettings: Encodable, Sendable {
-            let onlineLyricsEnabled: SnapshotNullable<Bool>
-            let artistInfoFetchEnabled: SnapshotNullable<Bool>
-            let artistInfoPeriodicRefreshEnabled: SnapshotNullable<Bool>
-            let internetRadioEnabled: SnapshotNullable<Bool>
-        }
-
-        struct SettingsSection: Encodable, Sendable {
-            let general: GeneralSettings
-            let appearance: AppearanceSettings
-            let library: LibrarySettings
-            let integrations: IntegrationsSettings
-        }
-
-        struct EqualizerSection: Encodable, Sendable {
-            let eqEnabled: SnapshotNullable<Bool>
-            let eqPreset: SnapshotNullable<String>
-            let preampGain: SnapshotNullable<Double>
-            let stereoWideningEnabled: SnapshotNullable<Bool>
-            let customEQGains: [Double]?
-        }
-
-        struct OthersSection: Encodable, Sendable {
-            let librarySelectedFilterType: SnapshotNullable<String>
-            let albumSortBy: SnapshotNullable<String>
-            let trackTableRowSize: SnapshotNullable<String>
-            let entitySortAscending: SnapshotNullable<Bool>
-            let playlistSortAscending: SnapshotNullable<Bool>
-            let playlistSortFields: SnapshotNullable<String>
-            let trackColumns: [String]
-        }
-
-        let phase: String
-        let uniqueId: String
-        let app: AppSection
-        let device: DeviceInfo
-        let library: LibrarySection
-        let settings: SettingsSection
-        let equalizer: EqualizerSection
-        let others: OthersSection
-    }
-
     /// Captures the `@MainActor`-isolated library/playlist counters. Must be
     /// called from the main actor; the result is a plain `Sendable` snapshot
     /// safe to hand to `payload`/`write` running off-main.
@@ -156,12 +24,7 @@ enum DiagnosticSnapshot {
 
     /// Writes a single-entry snapshot of the current user settings, library
     /// statistics, app/OS info, and device hardware to the log file as
-    /// pretty-printed JSON. Emitted at launch and termination so users can
-    /// share the log for diagnosis. Always written regardless of the
-    /// configured log level.
-    ///
-    /// `library` must be captured on the main actor first (see
-    /// `captureLibraryFields()`) when calling this off-main.
+    /// pretty-printed JSON.
     static func write(phase: String, library: LibraryFields?) {
         Logger.diagnostic(
             header: "DIAGNOSTIC SNAPSHOT (\(phase))",
@@ -179,9 +42,6 @@ enum DiagnosticSnapshot {
         serialize(payload(phase: phase, library: library, defaults: defaults, deviceOverride: device, uniqueId: uniqueId))
     }
 
-    /// Builds the typed diagnostic snapshot payload (app/OS version, device
-    /// hardware, library statistics, and grouped UserDefaults with token
-    /// presence only, never values).
     static func payload(
         phase: String,
         library: LibraryFields?,
@@ -207,18 +67,13 @@ enum DiagnosticSnapshot {
         )
     }
 
-    /// Pretty-printed JSON string of the snapshot, for display in the
-    /// "Report a Problem" disclosure and for attaching to a report. Runs on
-    /// the main actor (called only from the "Report a Problem" view), so it
-    /// captures the library fields itself rather than requiring the caller to.
     @MainActor
     static func prettyJSON(phase: String) -> String {
         serialize(payload(phase: phase, library: captureLibraryFields()))
     }
 
     /// Stable, anonymous installation id. Exposed so a report can carry it even
-    /// when the user opts out of the full diagnostic snapshot (the Worker needs
-    /// it as the rate-limit / daily-cap subject).
+    /// when the user opts out of the full diagnostic snapshot.
     static var installationId: String { uniqueInstallationId() }
 
     private static func currentDeviceInfo() -> DeviceInfo {
@@ -341,16 +196,10 @@ enum DiagnosticSnapshot {
         return sysctlbyname(name, &value, &size, nil, 0) == 0 ? Int(value) : nil
     }
 
-    /// The track table's visible columns, as `TrackTable` stores them.
     private static func trackColumns(from defaults: UserDefaults) -> [String] {
         defaults.stringArray(forKey: "trackTableVisibleColumns") ?? ["title", "artist", "album", "year", "duration"]
     }
 
-    /// Returns a stable, anonymous identifier for this installation.
-    /// Generated as a random UUID on first call and persisted in UserDefaults.
-    /// Survives app updates but resets on app data wipe or reinstall, the
-    /// correct semantics for "this specific installation". Contains no hardware
-    /// identifiers or user-derived data.
     private static func uniqueInstallationId() -> String {
         let key = "diagnosticUniqueId"
         let defaults = UserDefaults.standard
@@ -360,23 +209,5 @@ enum DiagnosticSnapshot {
         let new = UUID().uuidString
         defaults.set(new, forKey: key)
         return new
-    }
-}
-
-private extension UserDefaults {
-    func nullableBool(_ key: String) -> SnapshotNullable<Bool> {
-        SnapshotNullable(object(forKey: key) != nil ? bool(forKey: key) : nil)
-    }
-
-    func nullableString(_ key: String) -> SnapshotNullable<String> {
-        SnapshotNullable(string(forKey: key))
-    }
-
-    func nullableInt(_ key: String) -> SnapshotNullable<Int> {
-        SnapshotNullable(object(forKey: key) != nil ? integer(forKey: key) : nil)
-    }
-
-    func nullableDouble(_ key: String) -> SnapshotNullable<Double> {
-        SnapshotNullable(object(forKey: key) != nil ? double(forKey: key) : nil)
     }
 }

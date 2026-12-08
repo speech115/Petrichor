@@ -51,30 +51,16 @@ enum MetadataMapping {
         return string.flatMap(trackNumber(from:))
     }
 
+    private static let popmThresholds: [(upperBound: Int, rating: Int)] = [
+        (31, 1), (95, 2), (159, 3), (223, 4)
+    ]
+
     /// Normalize a raw rating value onto a 0-5 scale. Handles both a plain 1-5
     /// rating and the ID3v2 POPM 1-255 byte range.
     static func normalizedRating(fromRaw rawRating: Int?) -> Int? {
         guard let raw = rawRating, raw > 0 else { return nil }
-
-        let normalized: Int
-
-        // Default rating range (1-5)
-        if raw <= 5 {
-            normalized = raw
-        }
-        // ID3v2 POPM rating range (1-255 mapped to 1-5)
-        else if raw <= 31 {
-            normalized = 1
-        } else if raw <= 95 {
-            normalized = 2
-        } else if raw <= 159 {
-            normalized = 3
-        } else if raw <= 223 {
-            normalized = 4
-        } else {
-            normalized = 5
-        }
-
+        if raw <= 5 { return raw }
+        let normalized = popmThresholds.first { raw <= $0.upperBound }?.rating ?? 5
         return min(max(normalized, 0), 5)
     }
 
@@ -112,22 +98,26 @@ enum MetadataMapping {
     /// WavPack's hybrid mode from its lossless one.
     static func isTrackLossless(codec: String?, fileExtension: String, fallback: Bool? = nil) -> Bool? {
         if let fallback { return fallback }
-
-        // Legacy rows only - they stored free-form names, hence substring matching.
-        if let codec, !codec.isEmpty {
-            let normalized = codec.lowercased()
-            let lossless = [
-                "flac", "alac", "apple lossless", "aiff", "wav", "wave",
-                "pcm", "ape", "wavpack", "tta", "dsf", "dsdiff"
-            ]
-            if lossless.contains(where: normalized.contains) { return true }
-
-            let lossy = ["mp3", "mpeg", "aac", "vorbis", "ogg", "opus", "musepack", "mpc", "wma"]
-            if lossy.contains(where: normalized.contains) { return false }
+        if let codec, !codec.isEmpty, let byCodec = losslessStatus(forCodec: codec) {
+            return byCodec
         }
+        return losslessStatus(forExtension: fileExtension)
+    }
 
-        // Reached for files the reader cannot open at all - corrupt or truncated
-        // ones - which come back with neither codec nor flag.
+    private static func losslessStatus(forCodec codec: String) -> Bool? {
+        let normalized = codec.lowercased()
+        let lossless = [
+            "flac", "alac", "apple lossless", "aiff", "wav", "wave",
+            "pcm", "ape", "wavpack", "tta", "dsf", "dsdiff"
+        ]
+        if lossless.contains(where: normalized.contains) { return true }
+
+        let lossy = ["mp3", "mpeg", "aac", "vorbis", "ogg", "opus", "musepack", "mpc", "wma"]
+        if lossy.contains(where: normalized.contains) { return false }
+        return nil
+    }
+
+    private static func losslessStatus(forExtension fileExtension: String) -> Bool? {
         switch fileExtension.lowercased() {
         case "flac", "ape", "wv", "tta", "wav", "wave", "w64", "aiff", "aif", "aifc",
              "alac", "dsf", "dff", "tak", "shn", "thd", "mlp", "au":

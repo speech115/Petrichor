@@ -12,64 +12,63 @@ enum FilesystemUtils {
 
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folderURL.path, isDirectory: &isDirectory),
-              isDirectory.boolValue else {
+              isDirectory.boolValue,
+              let enumerator = FileManager.default.enumerator(
+                  at: folderURL,
+                  includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+                  options: [.skipsHiddenFiles, .skipsPackageDescendants]
+              ) else {
             return nil
-        }
-
-        let supportedAudioExtensions = Set(AudioFormat.supportedExtensions.map { $0.lowercased() })
-        let artworkFilenames = Set(AlbumArtFormat.knownFilenames.map { $0.lowercased() })
-        let artworkExtensions = Set(AlbumArtFormat.supportedExtensions.map { $0.lowercased() })
-
-        guard let enumerator = FileManager.default.enumerator(
-            at: folderURL,
-            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) else {
-            return nil
-        }
-
-        let basePath = folderURL.path
-        var entries: [(path: String, modDate: TimeInterval, size: Int64)] = []
-
-        while let fileURL = enumerator.nextObject() as? URL {
-            let ext = fileURL.pathExtension.lowercased()
-            guard !ext.isEmpty else { continue }
-
-            // Check if this is an audio file or artwork file
-            let isAudio = supportedAudioExtensions.contains(ext)
-            let isArtwork = artworkExtensions.contains(ext)
-                && artworkFilenames.contains(fileURL.deletingPathExtension().lastPathComponent.lowercased())
-
-            guard isAudio || isArtwork else { continue }
-
-            // Read file attributes (batched by OS via getattrlistbulk)
-            guard let resourceValues = try? fileURL.resourceValues(
-                forKeys: [.contentModificationDateKey, .fileSizeKey]
-            ) else { continue }
-
-            let relativePath = String(fileURL.path.dropFirst(basePath.count))
-            let modDate = resourceValues.contentModificationDate?.timeIntervalSince1970 ?? 0
-            let size = Int64(resourceValues.fileSize ?? 0)
-
-            entries.append((relativePath, modDate, size))
         }
 
         // An empty folder still hashes: nil means "can't tell" and forced a full
         // rescan of the library on every auto-scan tick.
+        let entries = collectFolderEntries(enumerator: enumerator, basePath: folderURL.path)
+            .sorted { $0.path < $1.path }
+        return sha256Hex(for: entries)
+    }
 
-        // Sort by path for deterministic ordering
-        entries.sort { $0.path < $1.path }
+    private struct FolderHashEntry {
+        let path: String
+        let modDate: TimeInterval
+        let size: Int64
+    }
 
-        // Compute SHA256 from sorted entries
+    private static func collectFolderEntries(
+        enumerator: FileManager.DirectoryEnumerator,
+        basePath: String
+    ) -> [FolderHashEntry] {
+        let supportedAudioExtensions = Set(AudioFormat.supportedExtensions.map { $0.lowercased() })
+        let artworkFilenames = Set(AlbumArtFormat.knownFilenames.map { $0.lowercased() })
+        let artworkExtensions = Set(AlbumArtFormat.supportedExtensions.map { $0.lowercased() })
+
+        var entries: [FolderHashEntry] = []
+        while let fileURL = enumerator.nextObject() as? URL {
+            let ext = fileURL.pathExtension.lowercased()
+            let stem = fileURL.deletingPathExtension().lastPathComponent.lowercased()
+            let isAudio = !ext.isEmpty && supportedAudioExtensions.contains(ext)
+            let isArtwork = artworkExtensions.contains(ext) && artworkFilenames.contains(stem)
+            guard isAudio || isArtwork,
+                  let resourceValues = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else {
+                continue
+            }
+            entries.append(FolderHashEntry(
+                path: String(fileURL.path.dropFirst(basePath.count)),
+                modDate: resourceValues.contentModificationDate?.timeIntervalSince1970 ?? 0,
+                size: Int64(resourceValues.fileSize ?? 0)
+            ))
+        }
+        return entries
+    }
+
+    private static func sha256Hex(for entries: [FolderHashEntry]) -> String {
         var hasher = SHA256()
         for entry in entries {
             hasher.update(data: Data(entry.path.utf8))
             withUnsafeBytes(of: entry.modDate) { hasher.update(bufferPointer: $0) }
             withUnsafeBytes(of: entry.size) { hasher.update(bufferPointer: $0) }
         }
-
-        let digest = hasher.finalize()
-        return digest.map { String(format: "%02x", $0) }.joined()
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
     
     /// Checks if folder's filesystem modification date has changed compared to stored date

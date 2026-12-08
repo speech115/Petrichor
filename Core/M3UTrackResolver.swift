@@ -85,11 +85,25 @@ enum M3UTrackResolver {
         sourceDirectory: URL? = nil,
         using query: Query
     ) async -> [Track?] {
+        var (resolved, unmatched) = await matchStage1ByPath(paths, sourceDirectory: sourceDirectory, using: query)
+        if !unmatched.isEmpty {
+            unmatched = await matchStage2ByFilename(unmatched, into: &resolved, using: query)
+        }
+        if !unmatched.isEmpty {
+            await matchStage3ByNormalizedKey(unmatched, into: &resolved, using: query)
+        }
+        return resolved
+    }
+
+    private static func matchStage1ByPath(
+        _ paths: [String],
+        sourceDirectory: URL?,
+        using query: Query
+    ) async -> (resolved: [Track?], unmatched: [(index: Int, path: String)]) {
         var resolved: [Track?] = []
         resolved.reserveCapacity(paths.count)
         var unmatched: [(index: Int, path: String)] = []
 
-        // Стадия 1: прямой матч по пути (вариации записи → путь в базе).
         for (index, path) in paths.enumerated() {
             var matched: Track?
             for variation in pathVariations(for: path, sourceDirectory: sourceDirectory) {
@@ -103,46 +117,47 @@ enum M3UTrackResolver {
                 unmatched.append((index, path))
             }
         }
+        return (resolved, unmatched)
+    }
 
-        // Стадия 2: точное имя файла, батчем.
-        if !unmatched.isEmpty {
-            let filenames = unmatched.map { ($0.path as NSString).lastPathComponent }
-            let byName = await tracksByExactFilenames(filenames, using: query)
+    private static func matchStage2ByFilename(
+        _ unmatched: [(index: Int, path: String)],
+        into resolved: inout [Track?],
+        using query: Query
+    ) async -> [(index: Int, path: String)] {
+        let filenames = unmatched.map { ($0.path as NSString).lastPathComponent }
+        let byName = await tracksByExactFilenames(filenames, using: query)
 
-            var stillUnmatched: [(index: Int, path: String)] = []
-            for entry in unmatched {
-                let filename = (entry.path as NSString).lastPathComponent.lowercased()
-                if let track = byName[filename] {
-                    resolved[entry.index] = track
-                } else {
-                    stillUnmatched.append(entry)
-                }
-            }
-            unmatched = stillUnmatched
-        }
-
-        // Стадия 3: переименованные при переносе файлы (числовые префиксы
-        // сняты, `,` → `;`), так что даже точное имя не попадает. Матчим
-        // нормализованный ключ; ключи, на которые схлопнулось несколько
-        // кандидатов, блокируются и не резолвятся.
-        if !unmatched.isEmpty {
-            let filenames = unmatched.map { ($0.path as NSString).lastPathComponent }
-            let candidates = await query.storedFilenames()
-            let keyMap = resolveByNormalizedKeys(filenames, against: candidates)
-
-            if !keyMap.isEmpty {
-                let byName = await tracksByExactFilenames(Array(keyMap.values), using: query)
-                for entry in unmatched {
-                    let filename = (entry.path as NSString).lastPathComponent
-                    if let candidate = keyMap[filename],
-                       let track = byName[candidate.lowercased()] {
-                        resolved[entry.index] = track
-                    }
-                }
+        var stillUnmatched: [(index: Int, path: String)] = []
+        for entry in unmatched {
+            let filename = (entry.path as NSString).lastPathComponent.lowercased()
+            if let track = byName[filename] {
+                resolved[entry.index] = track
+            } else {
+                stillUnmatched.append(entry)
             }
         }
+        return stillUnmatched
+    }
 
-        return resolved
+    private static func matchStage3ByNormalizedKey(
+        _ unmatched: [(index: Int, path: String)],
+        into resolved: inout [Track?],
+        using query: Query
+    ) async {
+        let filenames = unmatched.map { ($0.path as NSString).lastPathComponent }
+        let candidates = await query.storedFilenames()
+        let keyMap = resolveByNormalizedKeys(filenames, against: candidates)
+        guard !keyMap.isEmpty else { return }
+
+        let byName = await tracksByExactFilenames(Array(keyMap.values), using: query)
+        for entry in unmatched {
+            let filename = (entry.path as NSString).lastPathComponent
+            if let candidate = keyMap[filename],
+               let track = byName[candidate.lowercased()] {
+                resolved[entry.index] = track
+            }
+        }
     }
 
     // MARK: - Policy helpers

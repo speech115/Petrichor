@@ -52,7 +52,17 @@ struct CrescendoMetadataReader: MetadataReader {
     }
 
     private func map(_ source: CrescendoMetadata, into metadata: inout TrackMetadata) async {
-        // Core metadata
+        mapCoreTags(from: source, into: &metadata)
+        await mapAudioProperties(from: source, into: &metadata)
+        mapDates(from: source, into: &metadata)
+        metadata.sortTitle = source.titleSortOrder
+        metadata.sortArtist = source.artistSortOrder
+        metadata.sortAlbum = source.albumTitleSortOrder
+        metadata.sortAlbumArtist = source.albumArtistSortOrder
+        map(extended: source, into: &metadata)
+    }
+
+    private func mapCoreTags(from source: CrescendoMetadata, into metadata: inout TrackMetadata) {
         metadata.title = source.title
         metadata.artist = source.artist
         metadata.album = source.albumTitle
@@ -67,8 +77,9 @@ struct CrescendoMetadataReader: MetadataReader {
         metadata.rating = MetadataMapping.normalizedRating(fromRaw: source.rating)
         metadata.compilation = source.isCompilation ?? false
         metadata.mediaType = source.mediaType
+    }
 
-        // Audio properties
+    private func mapAudioProperties(from source: CrescendoMetadata, into metadata: inout TrackMetadata) async {
         if source.duration.isFinite, source.duration >= 0 {
             metadata.duration = await MetadataMapping.validatedDuration(
                 source.duration,
@@ -88,8 +99,9 @@ struct CrescendoMetadataReader: MetadataReader {
             fileExtension: metadata.url.pathExtension,
             fallback: source.lossless
         )
+    }
 
-        // Dates and year
+    private func mapDates(from source: CrescendoMetadata, into metadata: inout TrackMetadata) {
         if let releaseDate = source.releaseDate {
             metadata.releaseDate = releaseDate
             if metadata.year == nil {
@@ -102,42 +114,43 @@ struct CrescendoMetadataReader: MetadataReader {
                 metadata.year = MetadataMapping.year(fromDateString: originalReleaseDate)
             }
         }
-
-        // Sorting fields
-        metadata.sortTitle = source.titleSortOrder
-        metadata.sortArtist = source.artistSortOrder
-        metadata.sortAlbum = source.albumTitleSortOrder
-        metadata.sortAlbumArtist = source.albumArtistSortOrder
-
-        map(extended: source, into: &metadata)
     }
 
     private func map(extended source: CrescendoMetadata, into metadata: inout TrackMetadata) {
+        mapExtendedIdentifiers(from: source, into: &metadata)
+        mapExtendedCreditsAndComments(from: source, into: &metadata)
+        if let trackGain = source.replayGainTrackGain {
+            metadata.extended.replayGainTrack = String(format: "%+.2f dB", trackGain)
+        }
+        if let albumGain = source.replayGainAlbumGain {
+            metadata.extended.replayGainAlbum = String(format: "%+.2f dB", albumGain)
+        }
+    }
+
+    private func mapExtendedIdentifiers(from source: CrescendoMetadata, into metadata: inout TrackMetadata) {
         metadata.extended.isrc = source.isrc
         metadata.extended.barcode = source.barcode
         metadata.extended.catalogNumber = source.catalogNumber
-
         metadata.extended.musicBrainzArtistId = source.musicBrainzArtistID
         metadata.extended.musicBrainzAlbumId = source.musicBrainzReleaseID
         metadata.extended.musicBrainzAlbumArtistId = source.musicBrainzAlbumArtistID
         metadata.extended.musicBrainzTrackId = source.musicBrainzRecordingID
         metadata.extended.musicBrainzReleaseGroupId = source.musicBrainzReleaseGroupID
         metadata.extended.musicBrainzWorkId = source.musicBrainzWorkID
-
         metadata.extended.acoustId = source.acoustID
         metadata.extended.acoustIdFingerprint = source.acoustIDFingerprint
+    }
 
+    private func mapExtendedCreditsAndComments(from source: CrescendoMetadata, into metadata: inout TrackMetadata) {
         metadata.extended.originalArtist = source.originalArtist
         metadata.extended.producer = source.producer
         metadata.extended.engineer = source.engineer
         metadata.extended.lyricist = source.lyricist
         metadata.extended.conductor = source.conductor
         metadata.extended.remixer = source.remixer
-
         metadata.extended.label = source.label
         metadata.extended.publisher = source.publisher
         metadata.extended.copyright = source.copyright
-
         metadata.extended.key = source.initialKey
         metadata.extended.mood = source.mood
         metadata.extended.language = source.language
@@ -146,17 +159,9 @@ struct CrescendoMetadataReader: MetadataReader {
         metadata.extended.subtitle = source.subtitle
         metadata.extended.grouping = source.grouping
         metadata.extended.movement = source.movement
-
         metadata.extended.encodedBy = source.encodedBy
         metadata.extended.encoderSettings = source.encoderSettings
         metadata.extended.recordingDate = source.recordingDate
         metadata.extended.sortComposer = source.composerSortOrder
-
-        if let trackGain = source.replayGainTrackGain {
-            metadata.extended.replayGainTrack = String(format: "%+.2f dB", trackGain)
-        }
-        if let albumGain = source.replayGainAlbumGain {
-            metadata.extended.replayGainAlbum = String(format: "%+.2f dB", albumGain)
-        }
     }
 }
