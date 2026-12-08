@@ -28,9 +28,7 @@ SEAM_IF_OS_ALLOWLIST = frozenset({
 
 # Legacy `#if !os(macOS)` count in Views/ — frozen so no new iOS branches creep
 # into macOS-only Views/.
-VIEWS_NON_MACOS_LEGACY_BUDGET: dict[str, int] = {
-    "Views/Settings/LibraryTabView.swift": 2,
-}
+VIEWS_NON_MACOS_LEGACY_BUDGET: dict[str, int] = {}
 
 APPKIT_IMPORT_ALLOWLIST_FILES = frozenset({
     "Application/AppDelegate.swift",
