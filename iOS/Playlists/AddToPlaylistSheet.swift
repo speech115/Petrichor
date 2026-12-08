@@ -1,21 +1,76 @@
 import SwiftUI
 
 struct AddToPlaylistSheet: View {
+    private enum SheetPhase {
+        case idle
+        case saving
+        case failed
+        case creating(name: String)
+    }
+
     let track: Track
     let playlistManager: PlaylistManager
     @ObservedObject private var catalog: PlaylistMetadataObservation
     @Environment(\.dismiss)
     private var dismiss
     @State private var query = ""
-    @State private var saving = false
-    @State private var failed = false
-    @State private var showingCreate = false
-    @State private var name = ""
+    @State private var phase: SheetPhase = .idle
 
     init(track: Track, playlistManager: PlaylistManager) {
         self.track = track
         self.playlistManager = playlistManager
         catalog = playlistManager.metadataObservation
+    }
+
+    private var isSaving: Bool {
+        if case .saving = phase { return true }
+        return false
+    }
+
+    private var isShowingCreate: Binding<Bool> {
+        Binding(
+            get: {
+                if case .creating = phase { return true }
+                return false
+            },
+            set: { presented in
+                if presented {
+                    phase = .creating(name: "")
+                } else if case .creating = phase {
+                    phase = .idle
+                }
+            }
+        )
+    }
+
+    private var isFailed: Binding<Bool> {
+        Binding(
+            get: {
+                if case .failed = phase { return true }
+                return false
+            },
+            set: { presented in
+                if presented {
+                    phase = .failed
+                } else if case .failed = phase {
+                    phase = .idle
+                }
+            }
+        )
+    }
+
+    private var playlistName: Binding<String> {
+        Binding(
+            get: {
+                if case .creating(let name) = phase { return name }
+                return ""
+            },
+            set: { newValue in
+                if case .creating = phase {
+                    phase = .creating(name: newValue)
+                }
+            }
+        )
     }
 
     private var playlists: [Playlist] {
@@ -30,11 +85,11 @@ struct AddToPlaylistSheet: View {
         NavigationStack {
             List {
                 Button {
-                    showingCreate = true
+                    phase = .creating(name: "")
                 } label: {
                     Label("New Playlist", systemImage: "plus")
                 }
-                .disabled(saving)
+                .disabled(isSaving)
                 ForEach(playlists) { playlist in
                     let contains = playlistManager.playlistContainsTrack(track, in: playlist)
                     Button {
@@ -52,7 +107,7 @@ struct AddToPlaylistSheet: View {
                         .frame(minHeight: 44)
                     }
                     .buttonStyle(.plain)
-                    .disabled(contains || saving)
+                    .disabled(contains || isSaving)
                 }
                 if playlists.isEmpty {
                     Text(query.isEmpty ? String(localized: "Create a playlist to add this song.") : String(localized: "No Playlists Found"))
@@ -65,34 +120,35 @@ struct AddToPlaylistSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
-                        .disabled(saving)
+                        .disabled(isSaving)
                 }
             }
-            .alert("New Playlist", isPresented: $showingCreate) {
-                TextField("Playlist Name", text: $name)
-                Button("Cancel", role: .cancel) { name = "" }
+            .alert("New Playlist", isPresented: isShowingCreate) {
+                TextField("Playlist Name", text: playlistName)
+                Button("Cancel", role: .cancel) { phase = .idle }
                 Button("Create") {
-                    playlistManager.createRegularPlaylist(name: name.trimmingCharacters(in: .whitespacesAndNewlines), tracks: [track])
+                    let trimmed = playlistName.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    playlistManager.createRegularPlaylist(name: trimmed, tracks: [track])
                     dismiss()
                 }
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(playlistName.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .alert("Unable to Add Songs", isPresented: $failed) {
-                Button("OK", role: .cancel) {}
+            .alert("Unable to Add Songs", isPresented: isFailed) {
+                Button("OK", role: .cancel) { phase = .idle }
             } message: { Text("The playlist could not be saved. Try again.") }
         }
-        .interactiveDismissDisabled(saving)
+        .interactiveDismissDisabled(isSaving)
     }
 
     private func add(to playlist: Playlist) {
-        saving = true
+        phase = .saving
         Task {
             if await playlistManager.addTracksToPlaylist(tracks: [track], playlistID: playlist.id) {
                 UIAccessibility.post(notification: .announcement, argument: String(localized: "Added to \(PlaylistDisplay.name(for: playlist))"))
+                phase = .idle
             } else {
-                failed = true
+                phase = .failed
             }
-            saving = false
         }
     }
 }

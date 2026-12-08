@@ -11,6 +11,46 @@ import PetrichorCore
 import SwiftUI
 import TipKit
 
+private enum LyricsLoadState {
+    case loading
+    case loaded(lines: [LyricLine], hasTimed: Bool)
+    case empty(error: NSError?)
+
+    init(lines: [LyricLine], hasTimed: Bool) {
+        if lines.isEmpty {
+            self = .empty(error: nil)
+        } else {
+            self = .loaded(lines: lines, hasTimed: hasTimed)
+        }
+    }
+
+    var lines: [LyricLine] {
+        if case .loaded(let lines, _) = self { return lines }
+        return []
+    }
+
+    var hasTimedLyrics: Bool {
+        if case .loaded(_, let hasTimed) = self { return hasTimed }
+        return false
+    }
+}
+
+private enum PlayheadFollowMode {
+    case following
+    case pausedByReader(Task<Void, Never>?)
+
+    var isFollowing: Bool {
+        if case .following = self { return true }
+        return false
+    }
+
+    func cancelTask() {
+        if case .pausedByReader(let task) = self {
+            task?.cancel()
+        }
+    }
+}
+
 struct NowPlayingLyricsPanel: View {
     @EnvironmentObject private var libraryManager: LibraryManager
     let playbackManager: PlaybackManager
@@ -18,16 +58,12 @@ struct NowPlayingLyricsPanel: View {
     private let playbackProgressState: PlaybackProgressState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var lyricLines: [LyricLine] = []
-    @State private var isLoading = true
-    @State private var fetchError: NSError?
+    @State private var loadState: LyricsLoadState = .loading
     @AppStorage("onlineLyricsEnabled") private var onlineLyricsEnabled = false
     @State private var currentLineIndex = -1
-    @State private var hasTimedLyrics = false
     /// Off while the reader scrolls the lyrics by hand, so the next line
     /// change doesn't yank the text out from under the finger.
-    @State private var followsPlayhead = true
-    @State private var resumeFollowTask: Task<Void, Never>?
+    @State private var followMode: PlayheadFollowMode = .following
     /// Where the singing is: the active line's index plus how far through it
     /// the playhead is. One value for the whole text, so crossing into the
     /// next line keeps moving forward instead of sweeping the fill back from
@@ -51,12 +87,16 @@ struct NowPlayingLyricsPanel: View {
 
     var body: some View {
         Group {
-            if isLoading {
-                loadingView
-            } else if lyricLines.isEmpty {
-                emptyLyricsView
-            } else {
-                lyricsContent
+            switch loadState {
+            case .loading:
+                LyricsLoadingView(reduceMotion: reduceMotion)
+            case .empty(let error):
+                LyricsEmptyView(
+                    fetchError: error,
+                    onlineLyricsEnabled: $onlineLyricsEnabled
+                ) { loadLyricsForCurrentTrack(forceReload: true) }
+            case let .loaded(lines, hasTimed):
+                lyricsContent(lines: lines, hasTimedLyrics: hasTimed)
             }
         }
         .onAppear {
@@ -66,6 +106,7 @@ struct NowPlayingLyricsPanel: View {
             playbackManager.setFineProgressSampling(true)
         }
         .onDisappear {
+            followMode.cancelTask()
             playbackManager.setFineProgressSampling(false)
         }
         .onChange(of: playbackPresentation.currentTrack?.id) { _, _ in
@@ -80,104 +121,9 @@ struct NowPlayingLyricsPanel: View {
         // Untimed lyrics can be upgraded to timed ones in the background.
         .onReceive(LyricsStore.shared.$cached) { lyrics in
             guard let lyrics, currentTrack?.id == lyrics.trackId else { return }
-            lyricLines = lyrics.lines
-            hasTimedLyrics = lyrics.hasTimed
-            isLoading = false
-            fetchError = nil
+            loadState = LyricsLoadState(lines: lyrics.lines, hasTimed: lyrics.hasTimed)
             updateCurrentLine(for: playbackProgressState.currentTime)
         }
-    }
-
-    // MARK: - Loading View
-
-    private var loadingView: some View {
-        Group {
-            if reduceMotion {
-                loadingPlaceholders
-                    .opacity(0.5)
-            } else {
-                loadingPlaceholders
-                    .phaseAnimator(
-                        [0.3, 0.7],
-                        content: { view, opacity in
-                            view.opacity(opacity)
-                        },
-                        animation: { _ in .easeInOut(duration: 0.85) }
-                    )
-            }
-        }
-        .accessibilityLabel(String(localized: "Loading lyrics"))
-    }
-
-    private var loadingPlaceholders: some View {
-        VStack(spacing: 12) {
-            ForEach([170.0, 130.0, 190.0, 110.0], id: \.self) { width in
-                Capsule()
-                    .fill(Color.secondary.opacity(0.4))
-                    .frame(width: width, height: 13)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: - Empty Lyrics View
-
-    /// The empty-state glyph follows Dynamic Type; the cap keeps it from
-    /// dwarfing the message under it at the largest accessibility sizes.
-    @ScaledMetric(relativeTo: .largeTitle) private var emptyStateIconSize: CGFloat = 48
-
-    private var emptyLyricsView: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                Image(systemName: Icons.lyricsBubble)
-                    .font(.system(size: min(emptyStateIconSize, 72)))
-                    .foregroundColor(.secondary)
-
-                Text(emptyTitle)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-
-                Text(emptyDescription)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-
-                if !onlineLyricsEnabled {
-                    Button(String(localized: "Enable Online Lyrics")) {
-                        onlineLyricsEnabled = true
-                    }
-                } else if fetchError != nil {
-                    Button {
-                        loadLyricsForCurrentTrack(forceReload: true)
-                    } label: {
-                        Label(String(localized: "Retry"), systemImage: Icons.arrowClockwise)
-                    }
-                }
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity)
-        }
-        .defaultScrollAnchor(.center, for: .alignment)
-    }
-
-    private var isOffline: Bool {
-        guard let fetchError, fetchError.domain == NSURLErrorDomain else { return false }
-        return [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost,
-                NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff].contains(fetchError.code)
-    }
-
-    private var emptyTitle: String {
-        if !onlineLyricsEnabled { return String(localized: "Online Lyrics Are Off") }
-        if isOffline { return String(localized: "No Internet Connection") }
-        if fetchError != nil { return String(localized: "Couldn't Load Lyrics") }
-        return String(localized: "No Lyrics Available")
-    }
-
-    private var emptyDescription: String {
-        if !onlineLyricsEnabled { return String(localized: "No lyrics in this file. Enable online search to look for them.") }
-        if isOffline { return String(localized: "Connect to the internet and try again.") }
-        if fetchError != nil { return String(localized: "The lyrics service couldn't be reached. Try again.") }
-        return String(localized: "No lyrics were found for this song.")
     }
 
     // MARK: - Lyrics Content with Conditional Synced Highlight
@@ -187,15 +133,15 @@ struct NowPlayingLyricsPanel: View {
     /// under a scroll that is animating to that very line — the two fight and
     /// the highlight stutters across both the old line and the new one. Colour,
     /// opacity and scale carry the highlight instead; none of them touch layout.
-    private var lyricsContent: some View {
+    private func lyricsContent(lines: [LyricLine], hasTimedLyrics: Bool) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if hasTimedLyrics {
                         TipView(tapTip)
                     }
-                    ForEach(Array(lyricLines.enumerated()), id: \.offset) { index, line in
-                        lyricLine(line, index: index, proxy: proxy)
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        lyricLine(line, index: index, hasTimedLyrics: hasTimedLyrics, proxy: proxy)
                     }
                 }
                 .padding(.horizontal, 28)
@@ -211,15 +157,15 @@ struct NowPlayingLyricsPanel: View {
             .onChange(of: currentLineIndex) { _, _ in
                 scrollToCurrentLine(proxy)
             }
-            .onChange(of: followsPlayhead) { _, follows in
+            .onChange(of: followMode.isFollowing) { _, follows in
                 if follows { scrollToCurrentLine(proxy) }
             }
-            .onDisappear { resumeFollowTask?.cancel() }
+            .onDisappear { followMode.cancelTask() }
         }
     }
 
     @ViewBuilder
-    private func lyricLine(_ line: LyricLine, index: Int, proxy: ScrollViewProxy) -> some View {
+    private func lyricLine(_ line: LyricLine, index: Int, hasTimedLyrics: Bool, proxy: ScrollViewProxy) -> some View {
         let isActive = hasTimedLyrics && currentLineIndex == index
         let text = Text(line.text.isEmpty ? " " : line.text)
             // Content text in a scrolling panel: a real text
@@ -230,7 +176,7 @@ struct NowPlayingLyricsPanel: View {
             // Apple Music softens the lines around the sung one while the
             // text follows the song, and sharpens all of them for reading
             // once the reader scrolls by hand.
-            .blur(radius: hasTimedLyrics && !isActive && followsPlayhead && !reduceMotion ? 1.5 : 0)
+            .blur(radius: hasTimedLyrics && !isActive && followMode.isFollowing && !reduceMotion ? 1.5 : 0)
             .scaleEffect(isActive ? 1.02 : 1.0, anchor: .leading)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -244,8 +190,8 @@ struct NowPlayingLyricsPanel: View {
             Button {
                 tapTip.invalidate(reason: .actionPerformed)
                 playbackManager.seekTo(time: line.startTime)
-                resumeFollowTask?.cancel()
-                followsPlayhead = true
+                followMode.cancelTask()
+                followMode = .following
                 scrollToCurrentLine(proxy)
             } label: {
                 text
@@ -257,7 +203,7 @@ struct NowPlayingLyricsPanel: View {
     }
 
     private func scrollToCurrentLine(_ proxy: ScrollViewProxy) {
-        guard followsPlayhead, hasTimedLyrics, currentLineIndex >= 0 else { return }
+        guard followMode.isFollowing, loadState.hasTimedLyrics, currentLineIndex >= 0 else { return }
         withAnimation(scrollAnimation) {
             proxy.scrollTo(currentLineIndex, anchor: UnitPoint(x: 0.5, y: 0.3))
         }
@@ -268,15 +214,16 @@ struct NowPlayingLyricsPanel: View {
     private func handleScrollPhase(_ phase: ScrollPhase) {
         switch phase {
         case .interacting:
-            resumeFollowTask?.cancel()
-            followsPlayhead = false
-        case .idle where !followsPlayhead:
-            resumeFollowTask?.cancel()
-            resumeFollowTask = Task { @MainActor in
+            followMode.cancelTask()
+            followMode = .pausedByReader(nil)
+        case .idle where !followMode.isFollowing:
+            followMode.cancelTask()
+            let task = Task { @MainActor in
                 try? await Task.sleep(for: Self.resumeFollowDelay)
                 guard !Task.isCancelled else { return }
-                followsPlayhead = true
+                followMode = .following
             }
+            followMode = .pausedByReader(task)
         default:
             break
         }
@@ -294,31 +241,23 @@ struct NowPlayingLyricsPanel: View {
 
     private func loadLyricsForCurrentTrack(forceReload: Bool = false) {
         guard let track = currentTrack else {
-            lyricLines = []
-            isLoading = false
-            fetchError = nil
+            loadState = .empty(error: nil)
             return
         }
 
         currentLineIndex = -1
         sungPosition = -1
-        resumeFollowTask?.cancel()
-        followsPlayhead = true
+        followMode.cancelTask()
+        followMode = .following
         let loadedTrackId = track.id
 
         if !forceReload, let cached = libraryManager.cachedLyrics(for: loadedTrackId) {
-            lyricLines = cached.lines
-            hasTimedLyrics = cached.hasTimed
-            isLoading = false
-            fetchError = nil
+            loadState = LyricsLoadState(lines: cached.lines, hasTimed: cached.hasTimed)
             updateCurrentLine(for: playbackProgressState.currentTime)
             return
         }
 
-        isLoading = true
-        lyricLines = []
-        fetchError = nil
-        hasTimedLyrics = false
+        loadState = .loading
 
         Task {
             do {
@@ -331,20 +270,14 @@ struct NowPlayingLyricsPanel: View {
 
                 await MainActor.run {
                     guard currentTrack?.id == loadedTrackId else { return }
-                    lyricLines = result.lines
-                    hasTimedLyrics = result.hasTimed
-                    isLoading = false
-                    fetchError = nil
+                    loadState = LyricsLoadState(lines: result.lines, hasTimed: result.hasTimed)
                 }
             } catch is CancellationError {
                 return
             } catch {
                 await MainActor.run {
                     guard currentTrack?.id == loadedTrackId else { return }
-                    lyricLines = []
-                    hasTimedLyrics = false
-                    isLoading = false
-                    fetchError = error as NSError
+                    loadState = .empty(error: error as NSError)
                 }
             }
         }
@@ -353,9 +286,10 @@ struct NowPlayingLyricsPanel: View {
     /// Determine the current lyric line based on playback time.
     /// Only executed for timed lyrics; for untimed lyrics this does nothing.
     private func updateCurrentLine(for time: TimeInterval) {
-        guard hasTimedLyrics, !lyricLines.isEmpty else { return }
+        let lines = loadState.lines
+        guard loadState.hasTimedLyrics, !lines.isEmpty else { return }
 
-        let newIndex = LyricsTimeline.activeLineIndex(in: lyricLines, at: time)
+        let newIndex = LyricsTimeline.activeLineIndex(in: lines, at: time)
 
         // Written plainly: the highlight and the scroll each declare their own
         // animation. Wrapping the index change here layered a third transaction
@@ -365,70 +299,16 @@ struct NowPlayingLyricsPanel: View {
         }
 
         // The playhead arrives once per sample. The fill heads for where the
-        // song will be by the next one, so it sweeps on time instead of half
-        // a second behind; paused, it stops where the song stopped.
+        // song will be by the next one, so it sweeps on time; paused, it stops.
         let interval = playbackProgressState.sampleInterval
         let isPlaying = playbackPresentation.isPlaying
-        let position = newIndex < 0 ? -1 : Double(newIndex) + LyricsTimeline.lineProgress(
-            in: lyricLines,
-            index: newIndex,
-            at: isPlaying ? time + interval : time
-        )
-        // A seek lands at once; only the song's own progress sweeps.
+        let queryTime = isPlaying ? time + interval : time
+        let position = newIndex < 0
+            ? -1
+            : Double(newIndex) + LyricsTimeline.lineProgress(in: lines, index: newIndex, at: queryTime)
         let isSweep = isPlaying && position >= sungPosition && position - sungPosition < 2
         withAnimation(isSweep ? .linear(duration: interval) : nil) {
             sungPosition = position
-        }
-    }
-}
-
-/// The active lyric line, lit from the leading edge as the line is sung: the
-/// whole line drawn dimmed, then a lit copy masked up to `progress`, carried
-/// across wrapped lines in reading order, with a soft edge like Apple
-/// Music's. Lines that are not lit draw plainly.
-private struct LyricLineFill: TextRenderer, Animatable {
-    var progress: Double
-    let isLit: Bool
-
-    var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    private static let dimOpacity = 0.45
-    private static let edgeWidth: CGFloat = 24
-
-    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        guard isLit else {
-            for line in layout { context.draw(line) }
-            return
-        }
-        let lines = Array(layout)
-        let total = lines.reduce(0) { $0 + $1.typographicBounds.width }
-        var remaining = progress * total
-
-        for line in lines {
-            var dimmed = context
-            dimmed.opacity = Self.dimOpacity
-            dimmed.draw(line)
-
-            let bounds = line.typographicBounds.rect.insetBy(dx: 0, dy: -6)
-            let lit = min(max(remaining, 0), bounds.width)
-            remaining -= bounds.width
-            guard lit > 0 else { continue }
-
-            var bright = context
-            bright.clipToLayer { mask in
-                let solid = CGRect(x: bounds.minX, y: bounds.minY, width: lit, height: bounds.height)
-                mask.fill(Path(solid), with: .color(.black))
-                let edge = CGRect(x: solid.maxX, y: bounds.minY, width: Self.edgeWidth, height: bounds.height)
-                mask.fill(Path(edge), with: .linearGradient(
-                    Gradient(colors: [.black, .clear]),
-                    startPoint: CGPoint(x: edge.minX, y: edge.midY),
-                    endPoint: CGPoint(x: edge.maxX, y: edge.midY)
-                ))
-            }
-            bright.draw(line)
         }
     }
 }

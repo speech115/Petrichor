@@ -22,11 +22,8 @@ struct PlaylistDetailScreen: View {
     @EnvironmentObject private var libraryManager: LibraryManager
     @Environment(\.dismiss) private var dismiss
 
-    @State private var showingAddSongs = false
+    @State private var dialog: PlaylistDialog = .none
     @State private var missingPaths: Set<String> = []
-    @State private var showingRenameAlert = false
-    @State private var renameText = ""
-    @State private var showingDeleteConfirmation = false
     @State private var headerTint: Color?
     @State private var heroScroll = FavoritesHeroScroll()
     @State private var headerScrolledAway = false
@@ -93,7 +90,7 @@ struct PlaylistDetailScreen: View {
                                          : String(localized: "Songs will appear here as you listen or add favorites."))
                                 } actions: {
                                     if playlist.type == .regular && playlist.isContentEditable {
-                                        Button("Add Songs") { showingAddSongs = true }.buttonStyle(.borderedProminent)
+                                        Button("Add Songs") { dialog = .addSongs }.buttonStyle(.borderedProminent)
                                     }
                                 }
                             }
@@ -160,72 +157,24 @@ struct PlaylistDetailScreen: View {
                 }
             } else if let playlist, playlist.isUserEditable {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        if !isFavorites(playlist) {
-                            let pin = HomePin.playlist(playlist.id)
-                            let isPinned = HomePinStore.shared.isPinned(pin)
-                            Button {
-                                HomePinStore.shared.toggle(pin)
-                            } label: {
-                                Label(
-                                    isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home"),
-                                    systemImage: isPinned ? "pin.slash" : "pin"
-                                )
-                            }
-                            Divider()
-                        }
-                        if canEditContent(playlist) {
-                            Button("Add Songs", systemImage: "plus") { showingAddSongs = true }
-                            Button {
-                                withAnimation { editMode = .active }
-                            } label: {
-                                Label(String(localized: "Edit"), systemImage: "arrow.up.arrow.down")
-                            }
-                            .disabled(playlist.tracks.isEmpty)
-                        }
-                        Button {
-                            beginRename(playlist)
-                        } label: {
-                            Label(String(localized: "Rename"), systemImage: Icons.edit)
-                        }
-                        Button(role: .destructive) {
-                            showingDeleteConfirmation = true
-                        } label: {
-                            Label(String(localized: "Delete"), systemImage: Icons.trash)
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                    }
-                    .accessibilityLabel(String(localized: "Playlist menu"))
+                    PlaylistDetailMenu(
+                        playlist: playlist,
+                        isFavorites: isFavorites(playlist),
+                        canEditContent: canEditContent(playlist),
+                        onAddSongs: { dialog = .addSongs },
+                        onEnterEditMode: { withAnimation { editMode = .active } },
+                        onRename: { dialog = .rename(playlist.name) },
+                        onDelete: { dialog = .deleteConfirmation }
+                    )
                 }
             }
         }
-        .alert(String(localized: "Rename Playlist"), isPresented: $showingRenameAlert) {
-            TextField(String(localized: "Playlist Name"), text: $renameText)
-            Button(String(localized: "Cancel"), role: .cancel) {}
-            Button(String(localized: "Rename")) {
-                commitRename()
-            }
-            .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .alert(String(localized: "Delete Playlist"), isPresented: $showingDeleteConfirmation) {
-            Button(String(localized: "Cancel"), role: .cancel) {}
-            Button(String(localized: "Delete"), role: .destructive) {
-                if let playlist {
-                    playlistManager.deletePlaylist(playlist)
-                    dismiss()
-                }
-            }
-        } message: {
-            if let playlist {
-                Text(String(
-                    localized: "Are you sure you want to delete \"\(PlaylistDisplay.name(for: playlist))\"?"
-                ))
-            }
-        }
-        .sheet(isPresented: $showingAddSongs) {
-            AddSongsSheet(playlistID: playlistID, playlistManager: playlistManager)
-        }
+        .modifier(PlaylistDialogsModifier(
+            playlistID: playlistID,
+            playlist: playlist,
+            playlistManager: playlistManager,
+            dialog: $dialog
+        ) { dismiss() })
         // Keyed on the loaded track set, not just the playlist: on first open
         // the tracks arrive after this view appears, and a playlist-only key
         // would check the still-empty list and never look again.
@@ -244,19 +193,6 @@ struct PlaylistDetailScreen: View {
             }
         }
         .detailHeaderTint(cacheID: playlistID.uuidString, imageData: playlist?.coverArtworkData, tint: $headerTint)
-    }
-
-    // MARK: - Rename
-
-    private func beginRename(_ playlist: Playlist) {
-        renameText = playlist.name
-        showingRenameAlert = true
-    }
-
-    private func commitRename() {
-        let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let playlist, !trimmed.isEmpty else { return }
-        playlistManager.renamePlaylist(playlist, newName: trimmed)
     }
 
     // MARK: - Editing
@@ -307,46 +243,15 @@ struct PlaylistDetailScreen: View {
 
     // MARK: - Header
 
-    @ViewBuilder
     private func header(_ playlist: Playlist, isFavorites: Bool, tracks: [Track]) -> some View {
-        if isFavorites {
-            FavoritesHeader(
-                title: PlaylistDisplay.name(for: playlist),
-                subtitle: subtitle(playlist),
-                scroll: heroScroll,
-                playDisabled: tracks.isEmpty,
-                onPlay: { playAll(playlist, tracks: tracks) },
-                onShuffle: { shuffleAll(playlist, tracks: tracks) }
-            )
-        } else {
-            artworkHeader(playlist, tracks: tracks)
-        }
-    }
-
-    private func artworkHeader(_ playlist: Playlist, tracks: [Track]) -> some View {
-        let pin = HomePin.playlist(playlist.id)
-        let isPinned = HomePinStore.shared.isPinned(pin)
-        return DetailHeader(
-            onPlay: { playAll(playlist, tracks: tracks) },
-            onShuffle: { shuffleAll(playlist, tracks: tracks) },
-            playDisabled: tracks.isEmpty,
-            title: PlaylistDisplay.name(for: playlist),
+        PlaylistDetailHeaderView(
+            playlist: playlist,
+            isFavorites: isFavorites,
+            tracks: tracks,
             subtitle: subtitle(playlist),
-            trailingAction: MusicActionRow.TrailingAction(
-                systemImage: isPinned ? "pin.fill" : "pin",
-                label: isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home"),
-                isActive: isPinned,
-                action: { HomePinStore.shared.toggle(pin) }
-            ),
-            artwork: {
-                PlaylistArtworkView(
-                    playlist: playlist,
-                    tracks: LibraryScreenCache.shared.playlistPreviews[playlist.id] ?? tracks,
-                    cornerRadius: 12,
-                    iconSize: 56
-                )
-                    .frame(width: 280, height: 280)
-            }
+            heroScroll: heroScroll,
+            onPlayAll: { playAll(playlist, tracks: tracks) },
+            onShuffleAll: { shuffleAll(playlist, tracks: tracks) }
         )
     }
 
@@ -436,54 +341,5 @@ struct PlaylistDetailScreen: View {
         playlistManager.playTrackShuffled(tracks)
         playlistManager.currentQueueSource = .playlist
         playlistManager.queueSourceName = playlist.name
-    }
-}
-
-// MARK: - Missing Track Row
-
-/// A track whose audio file is gone from disk. Rendered in place of TrackRow,
-/// dimmed and inert, so the playlist keeps its order and the row still names
-/// the track. Returns to a normal TrackRow once the file is back.
-private struct MissingTrackRow: View {
-    let track: Track
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.secondary.opacity(0.12))
-                Image(systemName: Icons.questionmarkCircle)
-                    .font(.body)
-                    .foregroundColor(.secondary)
-            }
-            .frame(width: 48, height: 48)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
-                    .font(.body)
-                    .lineLimit(1)
-                Text(String(localized: "File not found"))
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-            }
-            .opacity(0.5)
-
-            Spacer(minLength: 8)
-        }
-    }
-}
-
-private struct PlaylistSurfaceModifier: ViewModifier {
-    let isFavorites: Bool
-    let tint: Color?
-    let scroll: FavoritesHeroScroll
-
-    func body(content: Content) -> some View {
-        if isFavorites {
-            content.favoritesPageSurface(scroll: scroll)
-        } else {
-            content.detailPageWash(tint)
-        }
     }
 }
