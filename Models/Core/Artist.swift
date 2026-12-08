@@ -103,23 +103,9 @@ class Artist: Identifiable, ObservableObject, FetchableRecord, PersistableRecord
         country = row[Columns.country]
         formedYear = row[Columns.formedYear]
         disbandedYear = row[Columns.disbandedYear]
-
-        // Decode JSON arrays
-        if let genresJSON: String = row[Columns.genres],
-           let data = genresJSON.data(using: .utf8) {
-            genres = try? JSONDecoder().decode([String].self, from: data)
-        }
-
-        if let websitesJSON: String = row[Columns.websites],
-           let data = websitesJSON.data(using: .utf8) {
-            websites = try? JSONDecoder().decode([String].self, from: data)
-        }
-
-        if let membersJSON: String = row[Columns.members],
-           let data = membersJSON.data(using: .utf8) {
-            members = try? JSONDecoder().decode([String].self, from: data)
-        }
-
+        genres = Self.decodeStringArray(row[Columns.genres])
+        websites = Self.decodeStringArray(row[Columns.websites])
+        members = Self.decodeStringArray(row[Columns.members])
         totalTracks = row[Columns.totalTracks]
         totalAlbums = row[Columns.totalAlbums]
         createdAt = row[Columns.createdAt]
@@ -129,6 +115,18 @@ class Artist: Identifiable, ObservableObject, FetchableRecord, PersistableRecord
     // MARK: - PersistableRecord
 
     func encode(to container: inout PersistenceContainer) throws {
+        encodeIdentityAndArtwork(to: &container)
+        encodeExternalIDsAndDates(to: &container)
+        Self.encodeStringArray(genres, into: &container, column: Columns.genres)
+        Self.encodeStringArray(websites, into: &container, column: Columns.websites)
+        Self.encodeStringArray(members, into: &container, column: Columns.members)
+        container[Columns.totalTracks] = totalTracks
+        container[Columns.totalAlbums] = totalAlbums
+        container[Columns.createdAt] = createdAt ?? Date()
+        container[Columns.updatedAt] = Date()
+    }
+
+    private func encodeIdentityAndArtwork(to container: inout PersistenceContainer) {
         container[Columns.id] = id
         container[Columns.name] = name
         container[Columns.normalizedName] = normalizedName
@@ -141,6 +139,9 @@ class Artist: Identifiable, ObservableObject, FetchableRecord, PersistableRecord
         container[Columns.imageUrl] = imageUrl
         container[Columns.imageSource] = imageSource
         container[Columns.imageUpdatedAt] = imageUpdatedAt
+    }
+
+    private func encodeExternalIDsAndDates(to container: inout PersistenceContainer) {
         container[Columns.discogsId] = discogsId
         container[Columns.musicbrainzId] = musicbrainzId
         container[Columns.spotifyId] = spotifyId
@@ -148,24 +149,16 @@ class Artist: Identifiable, ObservableObject, FetchableRecord, PersistableRecord
         container[Columns.country] = country
         container[Columns.formedYear] = formedYear
         container[Columns.disbandedYear] = disbandedYear
+    }
 
-        // Encode JSON arrays
-        if let genres = genres {
-            container[Columns.genres] = try? JSONEncoder().encode(genres).utf8String
-        }
+    private static func decodeStringArray(_ json: String?) -> [String]? {
+        guard let data = json?.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode([String].self, from: data)
+    }
 
-        if let websites = websites {
-            container[Columns.websites] = try? JSONEncoder().encode(websites).utf8String
-        }
-
-        if let members = members {
-            container[Columns.members] = try? JSONEncoder().encode(members).utf8String
-        }
-
-        container[Columns.totalTracks] = totalTracks
-        container[Columns.totalAlbums] = totalAlbums
-        container[Columns.createdAt] = createdAt ?? Date()
-        container[Columns.updatedAt] = Date()
+    private static func encodeStringArray(_ array: [String]?, into container: inout PersistenceContainer, column: Column) {
+        guard let array else { return }
+        container[column] = try? JSONEncoder().encode(array).utf8String
     }
 
     func didInsert(_ inserted: InsertionSuccess) {

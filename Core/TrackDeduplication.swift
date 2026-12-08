@@ -33,34 +33,36 @@ enum TrackDeduplication {
             byKey[key, default: []].append(track)
         }
 
-        var groups: [[Track]] = []
-        for bucket in byKey.values where bucket.count > 1 {
-            let sorted = bucket.sorted {
-                let d0 = HelperUtils.sanitizedDuration($0.duration)
-                let d1 = HelperUtils.sanitizedDuration($1.duration)
-                if d0 != d1 { return d0 < d1 }
-                return ($0.trackId ?? .max) < ($1.trackId ?? .max)
-            }
+        return byKey.values
+            .filter { $0.count > 1 }
+            .flatMap { clusterByDuration($0, maxDurationDelta: maxDurationDelta) }
+    }
 
-            var current: [Track] = []
-            var previousDuration: Double?
-            for track in sorted {
-                let duration = HelperUtils.sanitizedDuration(track.duration)
-                if let prev = previousDuration, duration - prev > maxDurationDelta {
-                    if current.count > 1 {
-                        groups.append(current)
-                    }
-                    current = [track]
-                } else {
-                    current.append(track)
-                }
-                previousDuration = duration
-            }
-            if current.count > 1 {
-                groups.append(current)
-            }
+    private static func clusterByDuration(
+        _ bucket: [Track],
+        maxDurationDelta: Double
+    ) -> [[Track]] {
+        let sorted = bucket.sorted {
+            let d0 = HelperUtils.sanitizedDuration($0.duration)
+            let d1 = HelperUtils.sanitizedDuration($1.duration)
+            if d0 != d1 { return d0 < d1 }
+            return ($0.trackId ?? .max) < ($1.trackId ?? .max)
         }
 
+        var groups: [[Track]] = []
+        var current: [Track] = []
+        var previousDuration: Double?
+        for track in sorted {
+            let duration = HelperUtils.sanitizedDuration(track.duration)
+            if let prev = previousDuration, duration - prev > maxDurationDelta {
+                if current.count > 1 { groups.append(current) }
+                current = [track]
+            } else {
+                current.append(track)
+            }
+            previousDuration = duration
+        }
+        if current.count > 1 { groups.append(current) }
         return groups
     }
 

@@ -19,6 +19,15 @@ enum AppearanceApplier {
     @MainActor
     static func apply(_ mode: ColorMode) {
         #if os(macOS)
+        applyMacOS(mode)
+        #else
+        applyIOS(mode)
+        #endif
+    }
+
+    #if os(macOS)
+    @MainActor
+    private static func applyMacOS(_ mode: ColorMode) {
         switch mode {
         case .light:
             NSApp.appearance = NSAppearance(named: .aqua)
@@ -27,7 +36,10 @@ enum AppearanceApplier {
         case .auto:
             NSApp.appearance = nil
         }
-        #else
+    }
+    #else
+    @MainActor
+    private static func applyIOS(_ mode: ColorMode) {
         let style: UIUserInterfaceStyle
         switch mode {
         case .light: style = .light
@@ -40,6 +52,6 @@ enum AppearanceApplier {
                 window.overrideUserInterfaceStyle = style
             }
         }
-        #endif
     }
+    #endif
 }

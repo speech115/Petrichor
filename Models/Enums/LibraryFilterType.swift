@@ -136,15 +136,14 @@ enum LibraryFilterType: String, CaseIterable, Sendable {
         case .albumArtists: return track.albumArtist ?? ""
         case .composers: return track.composer
         case .genres: return track.genre
-        case .decades:
-            // Compute decade from year
-            if let yearInt = Int(track.year.prefix(4)) {
-                let decade = (yearInt / 10) * 10
-                return "\(decade)s"
-            }
-            return unknownPlaceholder
-        case .years: return track.year
+        case .decades, .years: return yearValue(from: track)
         }
+    }
+
+    private func yearValue(from track: Track) -> String {
+        guard self == .decades else { return track.year }
+        guard let yearInt = Int(track.year.prefix(4)) else { return unknownPlaceholder }
+        return "\((yearInt / 10) * 10)s"
     }
 
     func getFilterItems(from tracks: [Track]) -> [LibraryFilterItem] {

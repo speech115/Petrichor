@@ -5,7 +5,7 @@ struct FullTrack: Identifiable, Equatable, Hashable, FetchableRecord, Persistabl
     let id = UUID()
     var trackId: Int64?
     let url: URL
-    
+
     // Core metadata
     var title: String
     var artist: String
@@ -20,11 +20,11 @@ struct FullTrack: Identifiable, Equatable, Hashable, FetchableRecord, Persistabl
     var playCount: Int = 0
     var lastPlayedDate: Date?
     var dateFavorited: Date?
-    
+
     // File properties
     let format: String
     var folderId: Int64?
-    
+
     // Additional metadata
     var albumArtist: String?
     var trackNumber: Int?
@@ -46,24 +46,24 @@ struct FullTrack: Identifiable, Equatable, Hashable, FetchableRecord, Persistabl
     var fileSize: Int64?
     var dateAdded: Date?
     var dateModified: Date?
-    
+
     // Duplicate tracking
     var isDuplicate: Bool = false
     var primaryTrackId: Int64?
     var duplicateGroupId: String?
-    
+
     // Sort fields
     var sortTitle: String?
     var sortArtist: String?
     var sortAlbum: String?
     var sortAlbumArtist: String?
-    
+
     // Extended metadata
     var extendedMetadata: ExtendedMetadata?
-    
+
     // Album reference
     var albumId: Int64?
-    
+
     // Computed property for artwork
     var artworkData: Data? {
         if let trackArtwork = trackArtworkData {
@@ -71,13 +71,11 @@ struct FullTrack: Identifiable, Equatable, Hashable, FetchableRecord, Persistabl
         }
         return albumArtworkData
     }
-    
+
     // MARK: - Initialization
-    
+
     init(url: URL) {
         self.url = url
-        
-        // Default values - these will be overridden by metadata
         self.title = url.deletingPathExtension().lastPathComponent
         self.artist = "Unknown Artist"
         self.album = "Unknown Album"
@@ -88,11 +86,11 @@ struct FullTrack: Identifiable, Equatable, Hashable, FetchableRecord, Persistabl
         self.format = url.pathExtension
         self.extendedMetadata = ExtendedMetadata()
     }
-    
+
     // MARK: - DB Configuration
-    
+
     static let databaseTableName = "tracks"
-    
+
     enum Columns {
         static let trackId = Column("id")
         static let folderId = Column("folder_id")
@@ -140,207 +138,5 @@ struct FullTrack: Identifiable, Equatable, Hashable, FetchableRecord, Persistabl
         static let sortAlbumArtist = Column("sort_album_artist")
         static let albumId = Column("album_id")
         static let extendedMetadata = Column("extended_metadata")
-    }
-    
-    // MARK: - FetchableRecord
-    
-    init(row: Row) throws {
-        // Extract path and create URL
-        let path: String = row[Columns.path]
-        self.url = LibraryPathStore.url(fromStored: path, directoryHint: .notDirectory)
-        self.format = row[Columns.format]
-        
-        // Core properties
-        trackId = row[Columns.trackId]
-        folderId = row[Columns.folderId]
-        title = row[Columns.title]
-        artist = row[Columns.artist]
-        album = row[Columns.album]
-        composer = row[Columns.composer]
-        genre = row[Columns.genre]
-        year = row[Columns.year]
-        let storedDuration: Double = row[Columns.duration]
-        duration = HelperUtils.sanitizedDuration(storedDuration)
-        trackArtworkData = row[Columns.trackArtworkData]
-        dateAdded = row[Columns.dateAdded]
-        isFavorite = row[Columns.isFavorite]
-        dateFavorited = row[Columns.dateFavorited]
-        playCount = row[Columns.playCount]
-        lastPlayedDate = row[Columns.lastPlayedDate]
-        
-        // Additional metadata
-        albumArtist = row[Columns.albumArtist]
-        trackNumber = row[Columns.trackNumber]
-        totalTracks = row[Columns.totalTracks]
-        discNumber = row[Columns.discNumber]
-        totalDiscs = row[Columns.totalDiscs]
-        rating = row[Columns.rating]
-        compilation = row[Columns.compilation] ?? false
-        releaseDate = row[Columns.releaseDate]
-        originalReleaseDate = row[Columns.originalReleaseDate]
-        bpm = row[Columns.bpm]
-        mediaType = row[Columns.mediaType]
-        bitrate = row[Columns.bitrate]
-        sampleRate = row[Columns.sampleRate]
-        channels = row[Columns.channels]
-        codec = row[Columns.codec]
-        bitDepth = row[Columns.bitDepth]
-        lossless = row[Columns.lossless]
-        fileSize = row[Columns.fileSize]
-        dateModified = row[Columns.dateModified]
-        
-        // Duplicate tracking
-        isDuplicate = row[Columns.isDuplicate] ?? false
-        primaryTrackId = row[Columns.primaryTrackId]
-        duplicateGroupId = row[Columns.duplicateGroupId]
-        
-        // Sort fields
-        sortTitle = row[Columns.sortTitle]
-        sortArtist = row[Columns.sortArtist]
-        sortAlbum = row[Columns.sortAlbum]
-        sortAlbumArtist = row[Columns.sortAlbumArtist]
-        
-        // Album reference
-        albumId = row[Columns.albumId]
-        
-        // Extended metadata
-        let extendedMetadataJSON: String? = row[Columns.extendedMetadata]
-        extendedMetadata = ExtendedMetadata.fromJSON(extendedMetadataJSON)
-    }
-    
-    // MARK: - PersistableRecord
-    
-    func encode(to container: inout PersistenceContainer) throws {
-        container[Columns.trackId] = trackId
-        container[Columns.folderId] = folderId
-        container[Columns.path] = LibraryPathStore.storedPath(for: url)
-        container[Columns.filename] = url.lastPathComponent
-        container[Columns.title] = title
-        container[Columns.artist] = artist
-        container[Columns.album] = album
-        container[Columns.composer] = composer
-        container[Columns.genre] = genre
-        container[Columns.year] = year
-        container[Columns.duration] = duration
-        container[Columns.format] = format
-        container[Columns.dateAdded] = dateAdded ?? Date()
-        container[Columns.trackArtworkData] = trackArtworkData
-        container[Columns.isFavorite] = isFavorite
-        container[Columns.dateFavorited] = dateFavorited
-        container[Columns.playCount] = playCount
-        container[Columns.lastPlayedDate] = lastPlayedDate
-        container[Columns.albumArtist] = albumArtist
-        container[Columns.trackNumber] = trackNumber
-        container[Columns.totalTracks] = totalTracks
-        container[Columns.discNumber] = discNumber
-        container[Columns.totalDiscs] = totalDiscs
-        container[Columns.rating] = rating
-        container[Columns.compilation] = compilation
-        container[Columns.releaseDate] = releaseDate
-        container[Columns.originalReleaseDate] = originalReleaseDate
-        container[Columns.bpm] = bpm
-        container[Columns.mediaType] = mediaType
-        container[Columns.bitrate] = bitrate
-        container[Columns.sampleRate] = sampleRate
-        container[Columns.channels] = channels
-        container[Columns.codec] = codec
-        container[Columns.bitDepth] = bitDepth
-        container[Columns.lossless] = lossless
-        container[Columns.fileSize] = fileSize
-        container[Columns.dateModified] = dateModified
-        container[Columns.isDuplicate] = isDuplicate
-        container[Columns.primaryTrackId] = primaryTrackId
-        container[Columns.duplicateGroupId] = duplicateGroupId
-        container[Columns.sortTitle] = sortTitle
-        container[Columns.sortArtist] = sortArtist
-        container[Columns.sortAlbum] = sortAlbum
-        container[Columns.sortAlbumArtist] = sortAlbumArtist
-        container[Columns.albumId] = albumId
-        
-        // Save extended metadata as JSON
-        container[Columns.extendedMetadata] = extendedMetadata?.toJSON()
-    }
-    
-    // Update if exists based on path
-    mutating func didInsert(_ inserted: InsertionSuccess) {
-        trackId = inserted.rowID
-    }
-    
-    // MARK: - Associations
-    
-    // MARK: - Equatable
-    
-    static func == (lhs: FullTrack, rhs: FullTrack) -> Bool {
-        lhs.id == rhs.id
-    }
-    
-    // MARK: - Hashable
-    
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(id)
-    }
-}
-
-// MARK: - Audio Format
-
-extension FullTrack: AudioFormatDescribing {}
-
-// MARK: - Quality Scoring
-
-extension FullTrack {
-    /// Calculate a quality score for duplicate detection
-    /// Higher score = better quality
-    var qualityScore: Int {
-        var score = 0
-        
-        let formatExtension = format.lowercased()
-        let bitrateValue = bitrate ?? 0
-        
-        // Format scoring (lossless > high bitrate lossy > low bitrate)
-        if isLossless {
-            switch formatExtension {
-            case "dsf", "dff":
-                score += 1200
-            default:
-                score += 1000
-            }
-        } else {
-            switch formatExtension {
-            case "mp3":
-                score += bitrateValue >= 320 ? 800 : bitrateValue >= 256 ? 600 : bitrateValue >= 192 ? 400 : 200
-            case "aac", "m4a":
-                score += bitrateValue >= 256 ? 700 : bitrateValue >= 192 ? 500 : 300
-            case "ogg":
-                score += bitrateValue >= 192 ? 600 : 400
-            case "opus", "oga":
-                score += bitrateValue >= 128 ? 650 : 450
-            case "mpc":
-                score += bitrateValue >= 192 ? 600 : 400
-            case "spx":
-                score += 300
-            default:
-                score += 100
-            }
-        }
-        
-        // Metadata completeness
-        if !title.isEmpty && title != "Unknown Title" { score += 50 }
-        if !artist.isEmpty && artist != "Unknown Artist" { score += 50 }
-        if !album.isEmpty && album != "Unknown Album" { score += 50 }
-        if albumArtist != nil { score += 25 }
-        if trackNumber != nil { score += 25 }
-        if year != "Unknown Year" { score += 25 }
-        if artworkData != nil { score += 100 }
-        
-        // File characteristics
-        if let sampleRate = sampleRate {
-            if sampleRate >= 96000 { score += 100 } else if sampleRate >= 48000 { score += 50 }
-        }
-        
-        if let bitDepth = bitDepth {
-            if bitDepth >= 24 { score += 50 }
-        }
-        
-        return score
     }
 }

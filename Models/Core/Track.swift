@@ -89,8 +89,7 @@ struct Track: Identifiable, Equatable, Hashable, FetchableRecord, PersistableRec
 
     /// Cached dominant colors only. `nil` = not computed yet; empty = no usable
     /// colors. Use `loadDominantColors()` to populate the cache.
-    @MainActor
-    var cachedDominantColors: [PlatformColor]? {
+    @MainActor var cachedDominantColors: [PlatformColor]? {
         guard let original = albumArtworkData else { return [] }
         let artworkIdentity = ArtworkCacheKey.trackColorIdentity(albumId: albumId, trackID: id)
         return ImageUtils.cachedDominantColorsIfAvailable(id: artworkIdentity, imageData: original)
@@ -105,8 +104,7 @@ struct Track: Identifiable, Equatable, Hashable, FetchableRecord, PersistableRec
 
     /// Cached area-average artwork color: `nil` = not computed yet; empty = no
     /// artwork or undecodable. Use `loadAverageArtworkColor()` to populate it.
-    @MainActor
-    var cachedAverageArtworkColor: [PlatformColor]? {
+    @MainActor var cachedAverageArtworkColor: [PlatformColor]? {
         // The thumbnail: it is there the moment a track becomes current,
         // while the full artwork arrives later, and an average needs no detail.
         guard let original = displayArtwork else { return [] }
@@ -255,154 +253,5 @@ struct Track: Identifiable, Equatable, Hashable, FetchableRecord, PersistableRec
         container[Columns.trackNumber] = trackNumber
         container[Columns.discNumber] = discNumber
         container[Columns.albumId] = albumId
-    }
-    
-    // MARK: - Relationships
-    
-    // MARK: - Equatable
-    
-    static func == (lhs: Track, rhs: Track) -> Bool {
-        lhs.id == rhs.id
-    }
-    
-    // MARK: - Hashable
-    
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(id)
-    }
-}
-
-// MARK: - Audio Format
-
-extension Track: AudioFormatDescribing {}
-
-// MARK: - Helper Methods
-
-extension Track {
-    /// Computed property for artwork
-    var artworkData: Data? {
-        albumArtworkData
-    }
-
-    /// The artwork a list row should render when already attached to the
-    /// track. Scroll lists usually arrive without either field and load via
-    /// `ArtworkTile`; mosaic headers may preload a few thumbnails.
-    var displayArtwork: Data? {
-        albumArtworkThumbnail ?? albumArtworkData
-    }
-
-    var sortableLastPlayedDate: Date {
-        lastPlayedDate ?? .distantPast
-    }
-}
-
-// MARK: - Update Helpers
-
-extension Track {
-    /// Create a copy with updated favorite status
-    func withFavoriteStatus(_ isFavorite: Bool) -> Track {
-        var copy = self
-        copy.isFavorite = isFavorite
-        copy.dateFavorited = isFavorite ? Date() : nil
-        return copy
-    }
-
-    /// Queue and list-context copies must not carry artwork payloads: assigning
-    /// thousands of `Data` blobs into `@Published currentQueue` stalls the main
-    /// actor. Now Playing and detail screens load artwork on demand.
-    func withoutArtwork() -> Track {
-        var copy = self
-        copy.albumArtworkData = nil
-        copy.albumArtworkThumbnail = nil
-        return copy
-    }
-}
-
-// MARK: - Database Query Helpers
-
-extension Track {
-    /// Fetch only the columns needed for lightweight Track
-    static var lightweightSelection: [Column] {
-        [
-            Columns.trackId,
-            Columns.folderId,
-            Columns.path,
-            Columns.title,
-            Columns.artist,
-            Columns.album,
-            Columns.composer,
-            Columns.genre,
-            Columns.year,
-            Columns.duration,
-            Columns.format,
-            Columns.lossless,
-            Columns.codec,
-            Columns.bitrate,
-            Columns.sampleRate,
-            Columns.channels,
-            Columns.dateAdded,
-            Columns.isFavorite,
-            Columns.dateFavorited,
-            Columns.playCount,
-            Columns.lastPlayedDate,
-            Columns.albumArtist,
-            Columns.trackNumber,
-            Columns.discNumber,
-            Columns.albumId,
-            Columns.isDuplicate
-        ]
-    }
-    
-    /// Request for fetching lightweight tracks
-    static func lightweightRequest() -> QueryInterfaceRequest<Track> {
-        let request = Track.all()
-        if UserDefaults.standard.bool(forKey: "hideDuplicateTracks") {
-            return request.filter(Columns.isDuplicate == false)
-        }
-        return request
-    }
-}
-
-// MARK: - Duplicate Detection
-
-extension Track {
-    /// Generate a canonical key for duplicate detection
-    var duplicateKey: String {
-        TrackDeduplication.canonicalKey(for: self)
-    }
-}
-// MARK: - Full Track Loading
-
-extension Track {
-    /// Async version for fetching FullTrack
-    /// - Parameter dbQueue: Any database reader (a `DatabaseQueue` or `DatabasePool`)
-    /// - Returns: FullTrack with all metadata, or nil if not found
-    func fullTrack(using dbQueue: any DatabaseReader) async throws -> FullTrack? {
-        guard let trackId = trackId else { return nil }
-
-        return try await dbQueue.read { db in
-            try FullTrack
-                .filter(FullTrack.Columns.trackId == trackId)
-                .fetchOne(db)
-        }
-    }
-}
-
-// MARK: - Album Track Numbers
-
-extension Track {
-    /// Whether the tags' track numbers can number an album's tracks: every
-    /// track has one, none repeats within a disc, and none is above 40.
-    /// Files downloaded from services often carry their position in a source
-    /// playlist instead (77, 470), which must not show as track numbers.
-    // ponytail: a fixed 40 without the tagged track total (not loaded into
-    // `Track`); read `total_tracks` if real albums longer than 40 show up.
-    static func hasPlausibleTrackNumbers(_ tracks: [Track]) -> Bool {
-        var seen = Set<[Int]>()
-        for track in tracks {
-            guard let number = track.trackNumber, (1...40).contains(number),
-                  seen.insert([track.discNumber ?? 1, number]).inserted else { return false }
-        }
-        return true
     }
 }
