@@ -21,29 +21,37 @@ enum SpotlightRouter {
 
         switch domain {
         case SpotlightDomain.track:
-            guard let trackId = Int64(value),
-                  let track = libraryManager.databaseManager.getTracks(byIds: [trackId]).first else {
-                return nil
-            }
-            guard let albumId = track.albumId,
-                  let album = albumEntity(forAlbumId: albumId, libraryManager: libraryManager) else {
-                return .allTracks
-            }
-            return .album(album)
-
+            return trackDestination(for: value, libraryManager: libraryManager)
         case SpotlightDomain.album:
             guard let albumId = Int64(value) else { return nil }
-            guard let album = albumEntity(forAlbumId: albumId, libraryManager: libraryManager) else {
-                return .allTracks
-            }
-            return .album(album)
-
+            return albumDestination(forAlbumId: albumId, libraryManager: libraryManager)
         case SpotlightDomain.artist:
             return .artist(name: value)
-
         default:
             return nil
         }
+    }
+
+    private static func trackDestination(
+        for value: String,
+        libraryManager: LibraryManager
+    ) -> LibraryDestination? {
+        guard let trackId = Int64(value),
+              let track = libraryManager.databaseManager.getTracks(byIds: [trackId]).first else {
+            return nil
+        }
+        guard let albumId = track.albumId else { return .allTracks }
+        return albumDestination(forAlbumId: albumId, libraryManager: libraryManager)
+    }
+
+    private static func albumDestination(
+        forAlbumId albumId: Int64,
+        libraryManager: LibraryManager
+    ) -> LibraryDestination {
+        guard let album = albumEntity(forAlbumId: albumId, libraryManager: libraryManager) else {
+            return .allTracks
+        }
+        return .album(album)
     }
 
     /// "track:42" -> ("track", "42"); a colon inside the value (artist names)

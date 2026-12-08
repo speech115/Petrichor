@@ -62,18 +62,19 @@ struct ArtworkTile: View {
     let data: Data?
     /// Stable cache key (album id for list rows). Rows without one decode
     /// per appearance and are not cached.
-    var cacheKey: String? = nil
+    var cacheKey: String?
     var cornerRadius: CGFloat = 6
     /// Placeholder glyph size, following Dynamic Type. Capped at 36 so the
     /// icon never outgrows the smallest tile that hosts it (a 44 pt row).
-    @ScaledMetric(relativeTo: .body) var iconSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .body)
+    var iconSize: CGFloat = 16
     var placeholderIcon: String = Icons.musicNote
     /// Largest decoded edge in physical pixels. A 44-point row needs about
     /// 132 pixels on a 3x phone, not the source image's full dimensions.
     var maxPixelSize: CGFloat = 180
     /// Fetches the artwork for rows that arrive without any, called at most
     /// once per appearance and never on the main thread.
-    var loader: ArtworkDataLoader? = nil
+    var loader: ArtworkDataLoader?
 
     @State private var decodedImage: UIImage?
     @State private var decodedImageKey: String?
@@ -183,7 +184,7 @@ struct ArtworkTile: View {
         }
     }
 
-    private static nonisolated func downsample(_ data: Data, maxPixelSize: CGFloat) -> UIImage? {
+    nonisolated private static func downsample(_ data: Data, maxPixelSize: CGFloat) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -207,8 +208,7 @@ struct ArtworkTile: View {
         Color.clear
             .overlay {
                 Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
+                    .resizable().scaledToFill()
             }
             .clipped()
     }

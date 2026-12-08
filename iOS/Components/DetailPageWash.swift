@@ -111,7 +111,8 @@ extension View {
 
 private struct DetailPageFillModifier: ViewModifier {
     let tint: Color?
-    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.colorScheme)
+    private var systemScheme
 
     func body(content: Content) -> some View {
         let fill = tint.map(PageFill.init)

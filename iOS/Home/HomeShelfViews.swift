@@ -18,174 +18,6 @@ struct HomeTilePressStyle: ButtonStyle {
     }
 }
 
-// MARK: - Top Picks Editorial Cards
-
-struct HomeTopPickItem: Identifiable {
-    enum ArtworkKind {
-        case album(AlbumEntity)
-        case mosaic([Data])
-    }
-
-    let id: String
-    let eyebrow: String
-    let title: String
-    let subtitle: String
-    let artwork: ArtworkKind
-    let destination: LibraryDestination?
-    let zoomID: DetailZoomID?
-    let onPlay: () -> Void
-}
-
-struct HomeTopPicksShelf: View {
-    let items: [HomeTopPickItem]
-    let zoomNamespace: Namespace.ID
-
-    @Environment(\.dynamicTypeSize)
-    private var dynamicTypeSize
-
-    private static let cardWidth: CGFloat = 196
-    private static let cornerRadius: CGFloat = 14
-    private var lineLimit: Int? { dynamicTypeSize.isAccessibilitySize ? nil : 1 }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: String(localized: "Top Picks"))
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(items) { item in
-                        topPickCard(item)
-                    }
-                }
-                .scrollTargetLayout()
-            }
-            .contentMargins(.horizontal, 16, for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned)
-        }
-    }
-
-    @ViewBuilder
-    private func topPickCard(_ item: HomeTopPickItem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(item.eyebrow)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.primary.opacity(0.72))
-                .lineLimit(lineLimit)
-                .fixedSize(horizontal: false, vertical: true)
-
-            cardBody(item)
-                .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
-                .shadow(color: .black.opacity(0.14), radius: 10, y: 6)
-        }
-        .frame(width: Self.cardWidth, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private func cardBody(_ item: HomeTopPickItem) -> some View {
-        let artworkWithPlay = ZStack(alignment: .bottomTrailing) {
-            if let destination = item.destination {
-                NavigationLink(value: destination) {
-                    cardArtwork(item)
-                        .frame(width: Self.cardWidth, height: Self.cardWidth)
-                        .modifier(OptionalZoomSource(zoomID: item.zoomID, namespace: zoomNamespace, cornerRadius: 0))
-                }
-                .buttonStyle(HomeTilePressStyle())
-                .accessibilityHidden(true)
-            } else {
-                Button(action: item.onPlay) {
-                    cardArtwork(item)
-                        .frame(width: Self.cardWidth, height: Self.cardWidth)
-                }
-                .buttonStyle(HomeTilePressStyle())
-                .accessibilityHidden(true)
-            }
-
-            Button(action: item.onPlay) {
-                Image(systemName: Icons.playFill)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.black)
-                    .frame(width: 44, height: 44)
-                    .background(Color.white, in: Circle())
-                    .shadow(color: .black.opacity(0.24), radius: 8, y: 3)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(HomeTilePressStyle())
-            .accessibilityLabel(String(localized: "Play \(item.title)"))
-            .padding(10)
-        }
-
-        VStack(spacing: 0) {
-            artworkWithPlay
-            if let destination = item.destination {
-                NavigationLink(value: destination) {
-                    cardFooter(item)
-                }
-                .buttonStyle(.plain)
-            } else {
-                Button(action: item.onPlay) {
-                    cardFooter(item)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func cardArtwork(_ item: HomeTopPickItem) -> some View {
-        switch item.artwork {
-        case .album(let album):
-            ArtworkTile(
-                data: album.displayArtwork,
-                cacheKey: album.albumId.map(ArtworkCacheKey.album),
-                cornerRadius: 0,
-                iconSize: 44,
-                maxPixelSize: 480
-            )
-        case .mosaic(let covers):
-            ArtworkMosaic(covers: covers, cornerRadius: 0)
-        }
-    }
-
-    /// Solid deep charcoal footer guarantees WCAG AA (>12:1) text contrast
-    /// regardless of the cover's dominant brightness.
-    private func cardFooter(_ item: HomeTopPickItem) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(item.title)
-                .font(.headline)
-                .foregroundStyle(Color.white)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                .minimumScaleFactor(0.85)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(item.subtitle)
-                .font(.footnote)
-                .foregroundStyle(Color.white.opacity(0.92))
-                .lineLimit(lineLimit)
-                .minimumScaleFactor(0.85)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(width: Self.cardWidth, alignment: .leading)
-        .frame(minHeight: 58, alignment: .leading)
-        .background(Color(red: 0.11, green: 0.11, blue: 0.13))
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct OptionalZoomSource: ViewModifier {
-    let zoomID: DetailZoomID?
-    let namespace: Namespace.ID
-    let cornerRadius: CGFloat
-
-    func body(content: Content) -> some View {
-        if let zoomID {
-            content.detailZoomSource(zoomID, in: namespace, cornerRadius: cornerRadius)
-        } else {
-            content
-        }
-    }
-}
-
 // MARK: - Circular Favorite Artists Shelf
 
 struct HomeArtistsShelf: View {
@@ -215,10 +47,7 @@ struct HomeArtistsShelf: View {
     }
 
     private func artistTile(_ artist: ArtistEntity) -> some View {
-        let pin = HomePin.artist(artist.name)
-        let isPinned = HomePinStore.shared.isPinned(pin)
-
-        return VStack(spacing: 8) {
+        VStack(spacing: 8) {
             NavigationLink(value: LibraryDestination.artist(name: artist.name)) {
                 artistAvatar(artist)
                     .frame(width: Self.avatarSide, height: Self.avatarSide)
@@ -240,14 +69,7 @@ struct HomeArtistsShelf: View {
             .buttonStyle(.plain)
         }
         .contextMenu {
-            Button {
-                HomePinStore.shared.toggle(pin)
-            } label: {
-                Label(
-                    isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home"),
-                    systemImage: isPinned ? "pin.slash" : "pin"
-                )
-            }
+            HomePinContextMenuButton(pin: .artist(artist.name))
         }
     }
 
@@ -305,10 +127,7 @@ struct HomePlaylistsShelf: View {
     }
 
     private func playlistTile(_ playlist: Playlist) -> some View {
-        let pin = HomePin.playlist(playlist.id)
-        let isPinned = HomePinStore.shared.isPinned(pin)
-
-        return NavigationLink(value: LibraryDestination.playlist(playlist.id)) {
+        NavigationLink(value: LibraryDestination.playlist(playlist.id)) {
             VStack(alignment: .leading, spacing: 6) {
                 PlaylistArtworkView(
                     playlist: playlist,
@@ -319,32 +138,45 @@ struct HomePlaylistsShelf: View {
                 .frame(width: Self.cardSide, height: Self.cardSide)
                 .detailZoomSource(.playlist(playlist.id), in: zoomNamespace, cornerRadius: 10)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(PlaylistDisplay.name(for: playlist))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(lineLimit)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(TrackCountText.songs(playlist.trackCount))
-                        .font(.caption)
-                        .foregroundStyle(Color.secondaryText)
-                        .lineLimit(lineLimit)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
+                playlistTileLabels(playlist)
             }
             .frame(width: Self.cardSide, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(HomeTilePressStyle())
         .contextMenu {
-            Button {
-                HomePinStore.shared.toggle(pin)
-            } label: {
-                Label(
-                    isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home"),
-                    systemImage: isPinned ? "pin.slash" : "pin"
-                )
-            }
+            HomePinContextMenuButton(pin: .playlist(playlist.id))
+        }
+    }
+
+    private func playlistTileLabels(_ playlist: Playlist) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(PlaylistDisplay.name(for: playlist))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(lineLimit)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(TrackCountText.songs(playlist.trackCount))
+                .font(.caption)
+                .foregroundStyle(Color.secondaryText)
+                .lineLimit(lineLimit)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct HomePinContextMenuButton: View {
+    let pin: HomePin
+
+    var body: some View {
+        let isPinned = HomePinStore.shared.isPinned(pin)
+        Button {
+            HomePinStore.shared.toggle(pin)
+        } label: {
+            Label(
+                isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home"),
+                systemImage: isPinned ? "pin.slash" : "pin"
+            )
         }
     }
 }

@@ -93,9 +93,8 @@ extension ToastCenter {
             makeFavorite
                 ? String(localized: "Added to Favorites")
                 : String(localized: "Removed from Favorites"),
-            systemImage: makeFavorite ? Icons.starFill : Icons.star,
-            undo: { playlistManager.toggleFavorite(for: [track], setTo: !makeFavorite) }
-        )
+            systemImage: makeFavorite ? Icons.starFill : Icons.star
+        ) { playlistManager.toggleFavorite(for: [track], setTo: !makeFavorite) }
     }
 }
 

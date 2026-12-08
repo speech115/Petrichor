@@ -17,7 +17,8 @@ struct TrackInfoSheet: View {
     let track: Track
 
     @EnvironmentObject private var libraryManager: LibraryManager
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dismiss)
+    private var dismiss
 
     @State private var fullTrack: FullTrack?
     @State private var loadFailed = false
@@ -154,63 +155,29 @@ enum TrackInfoFields {
     static func details(for track: FullTrack) -> [Item] {
         var items: [Item] = []
 
-        if let albumArtist = track.albumArtist, !albumArtist.isEmpty {
-            items.append(Item(label: String(localized: "Album Artist"), value: albumArtist))
-        }
-
+        appendIfPresent(String(localized: "Album Artist"), track.albumArtist, to: &items)
         items.append(Item(
             label: String(localized: "Duration"),
             value: HelperUtils.formattedShortDuration(track.duration)
         ))
-
-        if let trackNumber = track.trackNumber {
-            items.append(Item(
-                label: String(localized: "Track"),
-                value: track.totalTracks.map { String(localized: "\(trackNumber) of \($0)") } ?? "\(trackNumber)"
-            ))
-        }
-
-        if let discNumber = track.discNumber {
-            items.append(Item(
-                label: String(localized: "Disc"),
-                value: track.totalDiscs.map { String(localized: "\(discNumber) of \($0)") } ?? "\(discNumber)"
-            ))
-        }
-
+        appendNumber(String(localized: "Track"), value: track.trackNumber, total: track.totalTracks, to: &items)
+        appendNumber(String(localized: "Disc"), value: track.discNumber, total: track.totalDiscs, to: &items)
         appendIfKnown(String(localized: "Genre"), track.genre, unknown: "Unknown Genre", to: &items)
         appendIfKnown(String(localized: "Year"), track.year, unknown: "Unknown Year", to: &items)
         appendIfKnown(String(localized: "Composer"), track.composer, unknown: "Unknown Composer", to: &items)
-
-        if let releaseDate = track.releaseDate, !releaseDate.isEmpty {
-            items.append(Item(label: String(localized: "Release Date"), value: releaseDate))
-        }
+        appendIfPresent(String(localized: "Release Date"), track.releaseDate, to: &items)
 
         if let extended = track.extendedMetadata {
-            for (label, value) in [
+            appendPairs([
                 (String(localized: "Conductor"), extended.conductor),
                 (String(localized: "Producer"), extended.producer),
                 (String(localized: "Label"), extended.label),
                 (String(localized: "Publisher"), extended.publisher),
                 (String(localized: "ISRC"), extended.isrc)
-            ] {
-                if let value, !value.isEmpty {
-                    items.append(Item(label: label, value: value))
-                }
-            }
+            ], to: &items)
         }
 
-        if let bpm = track.bpm, bpm > 0 {
-            items.append(Item(label: String(localized: "BPM"), value: "\(bpm)"))
-        }
-
-        if track.playCount > 0 {
-            items.append(Item(label: String(localized: "Play Count"), value: "\(track.playCount)"))
-        }
-
-        if let lastPlayed = track.lastPlayedDate {
-            items.append(Item(label: String(localized: "Last Played"), value: formatted(lastPlayed)))
-        }
-
+        appendPlayStats(for: track, to: &items)
         return items
     }
 
@@ -219,32 +186,16 @@ enum TrackInfoFields {
             Item(label: String(localized: "Format"), value: track.format.uppercased())
         ]
 
-        if let codec = track.codecDisplay {
-            items.append(Item(label: String(localized: "Codec"), value: codec))
-        }
-
-        if let bitrate = track.bitrateDisplay {
-            items.append(Item(label: String(localized: "Bitrate"), value: bitrate))
-        }
-
-        if let sampleRate = track.sampleRateDisplay {
-            items.append(Item(label: String(localized: "Sample Rate"), value: sampleRate))
-        }
-
-        if let bitDepth = track.bitDepth, bitDepth > 0 {
-            items.append(Item(label: String(localized: "Bit Depth"), value: String(localized: "\(bitDepth)-bit")))
-        }
-
-        if let channels = track.channelsDisplay {
-            items.append(Item(label: String(localized: "Channels"), value: channels))
-        }
-
-        if let fileSize = track.fileSize, fileSize > 0 {
-            items.append(Item(
-                label: String(localized: "File Size"),
-                value: ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
-            ))
-        }
+        appendPairs([
+            (String(localized: "Codec"), track.codecDisplay),
+            (String(localized: "Bitrate"), track.bitrateDisplay),
+            (String(localized: "Sample Rate"), track.sampleRateDisplay),
+            (String(localized: "Bit Depth"), track.bitDepth.flatMap { $0 > 0 ? String(localized: "\($0)-bit") : nil }),
+            (String(localized: "Channels"), track.channelsDisplay),
+            (String(localized: "File Size"), track.fileSize.flatMap {
+                $0 > 0 ? ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) : nil
+            })
+        ], to: &items)
 
         items.append(Item(label: String(localized: "File Path"), value: LibraryPathStore.storedPath(for: track.url)))
 
@@ -253,6 +204,35 @@ enum TrackInfoFields {
         }
 
         return items
+    }
+
+    private static func appendIfPresent(_ label: String, _ value: String?, to items: inout [Item]) {
+        guard let value, !value.isEmpty else { return }
+        items.append(Item(label: label, value: value))
+    }
+
+    private static func appendPairs(_ pairs: [(String, String?)], to items: inout [Item]) {
+        for (label, value) in pairs {
+            appendIfPresent(label, value, to: &items)
+        }
+    }
+
+    private static func appendNumber(_ label: String, value: Int?, total: Int?, to items: inout [Item]) {
+        guard let value else { return }
+        let formatted = total.map { String(localized: "\(value) of \($0)") } ?? "\(value)"
+        items.append(Item(label: label, value: formatted))
+    }
+
+    private static func appendPlayStats(for track: FullTrack, to items: inout [Item]) {
+        if let bpm = track.bpm, bpm > 0 {
+            items.append(Item(label: String(localized: "BPM"), value: "\(bpm)"))
+        }
+        if track.playCount > 0 {
+            items.append(Item(label: String(localized: "Play Count"), value: "\(track.playCount)"))
+        }
+        if let lastPlayed = track.lastPlayedDate {
+            items.append(Item(label: String(localized: "Last Played"), value: formatted(lastPlayed)))
+        }
     }
 
     private static func appendIfKnown(

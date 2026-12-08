@@ -140,30 +140,10 @@ extension LibraryManager {
     func importLibraryPlaylistsIfNeeded() async {
         let playlistsDirectory = LibraryPathStore.libraryRoot
             .appendingPathComponent("Petrichor-Playlists", isDirectory: true)
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: playlistsDirectory,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        )) ?? []
-        let m3uFiles = files.filter {
-            let ext = $0.pathExtension.lowercased()
-            return ext == "m3u" || ext == "m3u8"
-        }
-        guard !m3uFiles.isEmpty else { return }
-
         var importedMtimes = userDefaults.dictionary(forKey: Self.m3uImportMtimesKey)
             as? [String: TimeInterval] ?? [:]
 
-        var changedFiles: [(url: URL, mtime: TimeInterval)] = []
-        for file in m3uFiles {
-            let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?
-                .contentModificationDate?.timeIntervalSince1970 ?? 0
-            let lastImported = importedMtimes[file.lastPathComponent]
-            // Same tolerance as `libraryContentsDiffer` for filesystem clock jitter.
-            if lastImported == nil || abs((lastImported ?? 0) - mtime) > TimeConstants.filesystemMtimeTolerance {
-                changedFiles.append((file, mtime))
-            }
-        }
+        let changedFiles = changedM3UFiles(in: playlistsDirectory, importedMtimes: importedMtimes)
         guard !changedFiles.isEmpty else { return }
         Logger.info("Found \(changedFiles.count) new or changed M3U playlist file(s), importing")
 
@@ -180,6 +160,31 @@ extension LibraryManager {
             importedMtimes[entry.url.lastPathComponent] = entry.mtime
         }
         userDefaults.set(importedMtimes, forKey: Self.m3uImportMtimesKey)
+    }
+
+    private func changedM3UFiles(
+        in playlistsDirectory: URL,
+        importedMtimes: [String: TimeInterval]
+    ) -> [(url: URL, mtime: TimeInterval)] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: playlistsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        let m3uFiles = files.filter {
+            let ext = $0.pathExtension.lowercased()
+            return ext == "m3u" || ext == "m3u8"
+        }
+
+        return m3uFiles.compactMap { file in
+            let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate?.timeIntervalSince1970 ?? 0
+            let lastImported = importedMtimes[file.lastPathComponent]
+            // Same tolerance as `libraryContentsDiffer` for filesystem clock jitter.
+            let isChanged = lastImported == nil
+                || abs((lastImported ?? 0) - mtime) > TimeConstants.filesystemMtimeTolerance
+            return isChanged ? (file, mtime) : nil
+        }
     }
 }
 

@@ -59,8 +59,10 @@ struct PlayerTransport: View {
     /// The transport is a fixed composition: the glyphs scale with Dynamic
     /// Type but each stays inside the frame its button owns (62/44 pt).
     /// The caps below are those frames minus a small margin.
-    @ScaledMetric(relativeTo: .title) private var playPauseIconSize: CGFloat = 42
-    @ScaledMetric(relativeTo: .title) private var transportIconSize: CGFloat = 32
+    @ScaledMetric(relativeTo: .title)
+    private var playPauseIconSize: CGFloat = 42
+    @ScaledMetric(relativeTo: .title)
+    private var transportIconSize: CGFloat = 32
 
     // MARK: - Center
 

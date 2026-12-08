@@ -36,14 +36,13 @@ final class AudioSessionController {
         self.wantsPlayback = wantsPlayback
     }
 
-    private var isObserving = false
+    private var observerTokens: [NSObjectProtocol] = []
 
     /// Activates the session before playback starts. Returns false when the
     /// system refuses, as it does during a phone call: AVPlayer would then sit
     /// in "waiting to play" over silence while the app showed it playing.
     func activate() -> Bool {
-        if !isObserving {
-            isObserving = true
+        if observerTokens.isEmpty {
             observe()
             do {
                 try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
@@ -64,24 +63,30 @@ final class AudioSessionController {
 
     private func observe() {
         let session = AVAudioSession.sharedInstance()
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleInterruption(_:)),
-            name: AVAudioSession.interruptionNotification,
-            object: session
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleRouteChange(_:)),
-            name: AVAudioSession.routeChangeNotification,
-            object: session
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleMediaServicesReset(_:)),
-            name: AVAudioSession.mediaServicesWereResetNotification,
-            object: nil
-        )
+        let center = NotificationCenter.default
+        observerTokens = [
+            center.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: session,
+                queue: nil
+            ) { [weak self] notification in
+                Self.handleInterruption(notification, target: self)
+            },
+            center.addObserver(
+                forName: AVAudioSession.routeChangeNotification,
+                object: session,
+                queue: nil
+            ) { [weak self] notification in
+                Self.handleRouteChange(notification, target: self)
+            },
+            center.addObserver(
+                forName: AVAudioSession.mediaServicesWereResetNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                Self.handleMediaServicesReset(target: self)
+            }
+        ]
     }
 
     /// Sets the category and activates the session. A media services reset
@@ -98,26 +103,31 @@ final class AudioSessionController {
 
     /// Posted with a nil object on iOS 27, and twice for one "Reset All Media
     /// Services": the work is debounced so the player is rebuilt once.
-    @objc nonisolated private func handleMediaServicesReset(_ notification: Notification) {
+    nonisolated private static func handleMediaServicesReset(target: AudioSessionController?) {
         Logger.info("Audio media services were reset")
-        DispatchQueue.main.async { [weak self] in
+        DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.pendingMediaServicesReset?.cancel()
-                let work = DispatchWorkItem { [weak self] in
-                    MainActor.assumeIsolated {
-                        self?.configureSession()
-                        self?.onMediaServicesReset()
-                    }
-                }
-                self.pendingMediaServicesReset = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+                target?.scheduleMediaServicesReset()
             }
         }
     }
 
-    deinit {
-        NotificationCenter.default.removeObserver(self)
+    private func scheduleMediaServicesReset() {
+        pendingMediaServicesReset?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.configureSession()
+                self?.onMediaServicesReset()
+            }
+        }
+        pendingMediaServicesReset = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    isolated deinit {
+        for token in observerTokens {
+            NotificationCenter.default.removeObserver(token)
+        }
     }
 
     // MARK: - Notifications
@@ -127,30 +137,23 @@ final class AudioSessionController {
     // backend state. The main-queue FIFO hop mirrors
     // `AVQueuePlayerBackend.enqueueAVFoundationEvent`.
 
-    @objc nonisolated private func handleInterruption(_ notification: Notification) {
+    nonisolated private static func handleInterruption(_ notification: Notification, target: AudioSessionController?) {
         guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
 
         switch type {
         case .began:
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.interruption.began(wantsPlayback: self.wantsPlayback())
-                    Logger.info("Audio interruption began, resumes on end: \(self.interruption.resumesOnEnd)")
-                    self.onPause()
+                    target?.handleInterruptionBegan()
                 }
             }
         case .ended:
             let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume)
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self else { return }
-                    let resumes = self.interruption.ended(shouldResume: shouldResume)
-                    Logger.info("Audio interruption ended, should resume: \(shouldResume), resuming: \(resumes)")
-                    guard resumes else { return }
-                    self.onResume()
+                    target?.handleInterruptionEnded(shouldResume: shouldResume)
                 }
             }
         @unknown default:
@@ -158,7 +161,20 @@ final class AudioSessionController {
         }
     }
 
-    @objc nonisolated private func handleRouteChange(_ notification: Notification) {
+    private func handleInterruptionBegan() {
+        interruption.began(wantsPlayback: wantsPlayback())
+        Logger.info("Audio interruption began, resumes on end: \(interruption.resumesOnEnd)")
+        onPause()
+    }
+
+    private func handleInterruptionEnded(shouldResume: Bool) {
+        let resumes = interruption.ended(shouldResume: shouldResume)
+        Logger.info("Audio interruption ended, should resume: \(shouldResume), resuming: \(resumes)")
+        guard resumes else { return }
+        onResume()
+    }
+
+    nonisolated private static func handleRouteChange(_ notification: Notification, target: AudioSessionController?) {
         guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
               let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
 
@@ -169,12 +185,12 @@ final class AudioSessionController {
         // staying the output.
         let onPhoneOutput = outputs.contains { $0.portType == .builtInSpeaker || $0.portType == .builtInReceiver }
         if reason == .oldDeviceUnavailable, onPhoneOutput {
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     // Headphones unplugged mid-call: the call's end must not
                     // resume playback through the speaker.
-                    self?.interruption.outputMovedToPhone()
-                    self?.onPause()
+                    target?.interruption.outputMovedToPhone()
+                    target?.onPause()
                 }
             }
         }

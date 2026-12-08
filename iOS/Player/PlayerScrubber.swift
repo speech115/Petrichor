@@ -18,8 +18,10 @@ struct PlayerScrubber: View {
     let playbackManager: PlaybackManager
     @ObservedObject private var playbackPresentation: PlaybackPresentationObservation
     @ObservedObject private var playbackProgressState: PlaybackProgressState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion)
+    private var reduceMotion
+    @Environment(\.dynamicTypeSize)
+    private var dynamicTypeSize
 
     private enum ScrubPhase {
         case idle

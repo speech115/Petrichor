@@ -27,8 +27,10 @@ extension EnvironmentValues {
 struct EqualizerBars: View {
     var animating: Bool
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.playerSurfaceCoversContent) private var playerSurfaceCoversContent
+    @Environment(\.accessibilityReduceMotion)
+    private var reduceMotion
+    @Environment(\.playerSurfaceCoversContent)
+    private var playerSurfaceCoversContent
 
     private static let barHeights: [CGFloat] = [14, 20, 10]
     private static let speeds: [Double] = [6.0, 4.6, 7.4]

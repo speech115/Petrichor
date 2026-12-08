@@ -29,7 +29,8 @@ struct TrackRow: View {
     var menuContext: TrackContextMenu.MenuContext = .library
     var showsTrackNumber = false
 
-    @ScaledMetric(relativeTo: .body) private var trackNumberWidth: CGFloat = 40
+    @ScaledMetric(relativeTo: .body)
+    private var trackNumberWidth: CGFloat = 40
 
     var body: some View {
         HStack(spacing: 0) {
@@ -100,8 +101,7 @@ struct TrackRow: View {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
-    @ViewBuilder
-    private var contextMenuContent: some View {
+    @ViewBuilder private var contextMenuContent: some View {
         Button(action: onPlay) {
             Label(String(localized: "Play"), systemImage: Icons.playFill)
         }
@@ -222,7 +222,7 @@ extension TrackRow: Equatable {
         switch (lhs, rhs) {
         case (.library, .library):
             return true
-        case (.playlist(let left), .playlist(let right)):
+        case let (.playlist(left), .playlist(right)):
             return left.id == right.id
                 && left.dateModified == right.dateModified
                 && left.tracks.count == right.tracks.count
