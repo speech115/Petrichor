@@ -1,7 +1,7 @@
 import Foundation
 
 extension LibraryManager {
-    private static let filterItemFetchers: [LibraryFilterType: @Sendable (DatabaseManager) -> [LibraryFilterItem]] = [
+    nonisolated private static let filterItemFetchers: [LibraryFilterType: @Sendable (DatabaseManager) -> [LibraryFilterItem]] = [
         .artists: { $0.getArtistFilterItems() },
         .albumArtists: { $0.getAlbumArtistFilterItems() },
         .composers: { $0.getComposerFilterItems() },
