@@ -21,7 +21,6 @@ struct AVAssetMetadataReader: MetadataReader {
         artworkCache: ArtworkCompressionCache?
     ) async -> TrackMetadata {
         var metadata = TrackMetadata(url: url)
-
         let asset = AVURLAsset(url: url)
 
         do {
@@ -32,43 +31,10 @@ struct AVAssetMetadataReader: MetadataReader {
             )
 
             await map(metadataItems, into: &metadata)
-
-            let seconds = duration.seconds
-            if seconds.isFinite, seconds > 0 {
-                metadata.duration = await MetadataMapping.validatedDuration(
-                    seconds,
-                    codec: metadata.codec,
-                    url: url,
-                    sourceName: "AVAsset"
-                )
-            }
-
+            await applyValidatedDuration(duration, url: url, into: &metadata)
             if let audioTrack {
-                do {
-                    let (dataRate, formatDescriptions) = try await (
-                        audioTrack.load(.estimatedDataRate),
-                        audioTrack.load(.formatDescriptions)
-                    )
-                    if dataRate > 0 {
-                        // AVAsset reports bytes/sec; Petrichor stores and displays kbps.
-                        metadata.bitrate = Int((dataRate * 8) / 1000)
-                    }
-                    if let formatDescription = formatDescriptions.first {
-                        if let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(formatDescription)?.pointee {
-                            if asbd.mSampleRate > 0 {
-                                metadata.sampleRate = Int(asbd.mSampleRate)
-                            }
-                            if asbd.mChannelsPerFrame > 0 {
-                                metadata.channels = Int(asbd.mChannelsPerFrame)
-                            }
-                        }
-                        metadata.codec = Self.codecName(for: formatDescription.mediaSubType)
-                    }
-                } catch {
-                    Logger.warning("Failed to read audio properties for \(url.lastPathComponent): \(error.localizedDescription)")
-                }
+                await applyAudioProperties(from: audioTrack, url: url, into: &metadata)
             }
-
             metadata.lossless = MetadataMapping.isTrackLossless(
                 codec: metadata.codec,
                 fileExtension: url.pathExtension,
@@ -79,15 +45,44 @@ struct AVAssetMetadataReader: MetadataReader {
         }
 
         // Artwork: prefer the embedded front cover, fall back to external.
-        if metadata.artworkData == nil, let externalArtwork = externalArtwork {
+        if metadata.artworkData == nil, let externalArtwork {
             metadata.artworkData = externalArtwork
         }
 
-        // The filename fallback and the "Unknown Artist" placeholder are
-        // applied later, in shared code (`DMMetadata.swift` / the shared
-        // `FilenameMetadataFallback`), so both targets agree.
-
         return metadata
+    }
+
+    private func applyValidatedDuration(_ duration: CMTime, url: URL, into metadata: inout TrackMetadata) async {
+        let seconds = duration.seconds
+        guard seconds.isFinite, seconds > 0 else { return }
+        metadata.duration = await MetadataMapping.validatedDuration(
+            seconds,
+            codec: metadata.codec,
+            url: url,
+            sourceName: "AVAsset"
+        )
+    }
+
+    private func applyAudioProperties(from audioTrack: AVAssetTrack, url: URL, into metadata: inout TrackMetadata) async {
+        do {
+            let (dataRate, formatDescriptions) = try await (
+                audioTrack.load(.estimatedDataRate),
+                audioTrack.load(.formatDescriptions)
+            )
+            if dataRate > 0 {
+                // AVAsset reports bytes/sec; Petrichor stores and displays kbps.
+                metadata.bitrate = Int((dataRate * 8) / 1000)
+            }
+            if let formatDescription = formatDescriptions.first {
+                if let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(formatDescription)?.pointee {
+                    if asbd.mSampleRate > 0 { metadata.sampleRate = Int(asbd.mSampleRate) }
+                    if asbd.mChannelsPerFrame > 0 { metadata.channels = Int(asbd.mChannelsPerFrame) }
+                }
+                metadata.codec = Self.codecName(for: formatDescription.mediaSubType)
+            }
+        } catch {
+            Logger.warning("Failed to read audio properties for \(url.lastPathComponent): \(error.localizedDescription)")
+        }
     }
 
     // MARK: - Mapping
@@ -96,72 +91,48 @@ struct AVAssetMetadataReader: MetadataReader {
         var byKey: [String: AVMetadataItem] = [:]
         for item in items {
             guard let key = item.commonKey?.rawValue ?? item.identifier?.rawValue else { continue }
-            if byKey[key] == nil {
-                byKey[key] = item
-            }
+            if byKey[key] == nil { byKey[key] = item }
         }
 
-        // `AVMetadataItem.value` and friends are deprecated since iOS 16 in
-        // favor of `load(...)`, which is also the non-blocking path: values
-        // load asynchronously instead of pinning the caller thread on I/O.
-        //
-        // A missing tag (no matching item) is normal and silent. A thrown
-        // load error is different: the tag is present but AVFoundation
-        // couldn't decode it (a truncated or malformed frame), and that goes
-        // to the log via `Self.loggedLoad` instead of collapsing into the
-        // same `nil` a missing tag produces — see ticket 08 / the ticket 03
-        // review this fixes.
+        await mapTextTags(from: items, into: &metadata)
+        await mapDateTags(from: items, byKey: byKey, into: &metadata)
+        await mapTrackAndArtworkTags(from: items, into: &metadata)
+    }
+
+    private func mapTextTags(from items: [AVMetadataItem], into metadata: inout TrackMetadata) async {
         let url = metadata.url
+        metadata.title = await loadString(for: .commonKeyTitle, in: items, url: url)
+        metadata.artist = await loadString(for: .commonKeyArtist, in: items, url: url)
+        metadata.album = await loadString(for: .commonKeyAlbumName, in: items, url: url)
+        metadata.albumArtist = await loadTag(
+            commonKey: AVMetadataKey(rawValue: "albumArtist"),
+            rawKeys: ["©ART", "TPE2"],
+            in: items,
+            url: url
+        )
+        metadata.composer = await loadTag(
+            commonKey: AVMetadataKey(rawValue: "composer"),
+            rawKeys: ["©wrt", "TCOM"],
+            in: items,
+            url: url
+        )
+        metadata.genre = await loadTag(
+            commonKey: AVMetadataKey(rawValue: "genre"),
+            rawKeys: ["©gen", "TCON", "gnre"],
+            in: items,
+            url: url
+        )
+    }
 
-        func string(for commonKey: AVMetadataKey) async -> String? {
-            guard let item = items.first(where: { $0.commonKey == commonKey }) else { return nil }
-            let value = await Self.loggedLoad(tag: commonKey.rawValue, url: url) { try await item.load(.value) }
-            return stringValue(value)
-        }
-
-        func string(forRawKeys keys: [String], in items: [AVMetadataItem]) async -> String? {
-            for key in keys {
-                guard let item = items.first(where: { ($0.key as? String)?.lowercased() == key.lowercased() }) else {
-                    continue
-                }
-                let value = await Self.loggedLoad(tag: key, url: url) { try await item.load(.value) }
-                if let string = stringValue(value) {
-                    return string
-                }
-            }
-            return nil
-        }
-
-        func stringValue(_ value: Any?) -> String? {
-            if let string = value as? String {
-                return string.isEmpty ? nil : string
-            }
-            if let number = value as? NSNumber {
-                return number.stringValue
-            }
-            return nil
-        }
-
-        metadata.title = await string(for: .commonKeyTitle)
-        metadata.artist = await string(for: .commonKeyArtist)
-        metadata.album = await string(for: .commonKeyAlbumName)
-        // `??` is an autoclosure, so the fallback must load in a separate step.
-        metadata.albumArtist = await string(for: AVMetadataKey(rawValue: "albumArtist"))
-        if metadata.albumArtist == nil {
-            metadata.albumArtist = await string(forRawKeys: ["©ART", "TPE2"], in: items)
-        }
-        metadata.composer = await string(for: AVMetadataKey(rawValue: "composer"))
-        if metadata.composer == nil {
-            metadata.composer = await string(forRawKeys: ["©wrt", "TCOM"], in: items)
-        }
-        metadata.genre = await string(for: AVMetadataKey(rawValue: "genre"))
-        if metadata.genre == nil {
-            metadata.genre = await string(forRawKeys: ["©gen", "TCON", "gnre"], in: items)
-        }
-
+    private func mapDateTags(
+        from items: [AVMetadataItem],
+        byKey: [String: AVMetadataItem],
+        into metadata: inout TrackMetadata
+    ) async {
+        let url = metadata.url
         if let yearItem = byKey[AVMetadataIdentifier.id3MetadataYear.rawValue] {
             let value = await Self.loggedLoad(tag: "year", url: url) { try await yearItem.load(.value) }
-            metadata.year = stringValue(value)
+            metadata.year = Self.extractStringValue(value)
             metadata.releaseDate = metadata.year
         } else if let dateItem = byKey[AVMetadataIdentifier.id3MetadataRecordingTime.rawValue]
                     ?? items.first(where: { $0.commonKey == .commonKeyCreationDate }) {
@@ -171,7 +142,10 @@ struct AVAssetMetadataReader: MetadataReader {
             metadata.releaseDate = cleaned
             metadata.year = MetadataMapping.year(fromDateString: cleaned ?? "")
         }
+    }
 
+    private func mapTrackAndArtworkTags(from items: [AVMetadataItem], into metadata: inout TrackMetadata) async {
+        let url = metadata.url
         if let trackNumberItem = items.first(where: { $0.identifier == .id3MetadataTrackNumber }) {
             let trackInfo = await Self.trackNumberInfo(from: trackNumberItem, url: url)
             metadata.trackNumber = trackInfo.number
@@ -198,13 +172,50 @@ struct AVAssetMetadataReader: MetadataReader {
         }
     }
 
+    private func loadTag(
+        commonKey: AVMetadataKey,
+        rawKeys: [String],
+        in items: [AVMetadataItem],
+        url: URL
+    ) async -> String? {
+        if let match = await loadString(for: commonKey, in: items, url: url) {
+            return match
+        }
+        return await loadString(forRawKeys: rawKeys, in: items, url: url)
+    }
+
+    private func loadString(for commonKey: AVMetadataKey, in items: [AVMetadataItem], url: URL) async -> String? {
+        guard let item = items.first(where: { $0.commonKey == commonKey }) else { return nil }
+        let value = await Self.loggedLoad(tag: commonKey.rawValue, url: url) { try await item.load(.value) }
+        return Self.extractStringValue(value)
+    }
+
+    private func loadString(forRawKeys keys: [String], in items: [AVMetadataItem], url: URL) async -> String? {
+        for key in keys {
+            guard let item = items.first(where: { ($0.key as? String)?.lowercased() == key.lowercased() }) else {
+                continue
+            }
+            let value = await Self.loggedLoad(tag: key, url: url) { try await item.load(.value) }
+            if let string = Self.extractStringValue(value) {
+                return string
+            }
+        }
+        return nil
+    }
+
+    private static func extractStringValue(_ value: (any NSCopying & NSObjectProtocol)?) -> String? {
+        if let string = value as? String {
+            return string.isEmpty ? nil : string
+        }
+        if let number = value as? NSNumber {
+            return number.stringValue
+        }
+        return nil
+    }
+
     /// Loads an item's property, treating a missing value as expected
     /// (returns `nil` silently — most tags on most files are simply absent)
     /// and a thrown error as diagnostic-worthy (logs, then returns `nil`).
-    /// The reader's contract to its caller does not change either way:
-    /// `map(_:into:)` always returns a best-effort `TrackMetadata`, never
-    /// throws. This only makes the "tag present but undecodable" case
-    /// visible instead of indistinguishable from "tag absent".
     private static func loggedLoad<Value>(
         tag: String,
         url: URL,
