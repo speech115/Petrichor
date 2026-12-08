@@ -56,22 +56,46 @@ struct TrackListScreen<Header: View, Row: View>: View {
 
     @ObservedObject private var screenCache = LibraryScreenCache.shared
 
-    @State private var snapshot: LibraryScreenCache.Tracks?
-    @State private var snapshotIdentity: AnyHashable?
+    private struct LoadedSnapshot {
+        let identity: AnyHashable
+        let tracks: LibraryScreenCache.Tracks
+    }
+
+    private enum LoadPhase {
+        case loading(showsSpinner: Bool, spinnerTask: Task<Void, Never>?)
+        case loaded
+
+        var isLoading: Bool {
+            if case .loading = self { return true }
+            return false
+        }
+
+        var showsSpinner: Bool {
+            if case .loading(let shows, _) = self { return shows }
+            return false
+        }
+
+        var spinnerTask: Task<Void, Never>? {
+            if case .loading(_, let task) = self { return task }
+            return nil
+        }
+    }
+
+    @State private var loadedSnapshot: LoadedSnapshot?
 
     private var presentation: LibraryScreenCache.Tracks? {
         if let initialRows {
             return LibraryScreenCache.Tracks(rows: initialRows, sections: sectioner(initialRows))
         }
-        if snapshotIdentity == identity, let snapshot { return snapshot }
+        if let loadedSnapshot, loadedSnapshot.identity == identity {
+            return loadedSnapshot.tracks
+        }
         return LibraryScreenCache.shared.trackList(identity, revision: libraryManager.libraryRevision)
     }
 
     private var tracks: [Track] { presentation?.rows ?? [] }
     private var sections: [IndexedSection<Track>] { presentation?.sections ?? [] }
-    @State private var isLoading = true
-    @State private var showsSpinner = false
-    @State private var spinnerTask: Task<Void, Never>?
+    @State private var loadPhase: LoadPhase = .loading(showsSpinner: false, spinnerTask: nil)
 
     /// A list that arrives in 30 ms feels slower behind a spinner than with no
     /// spinner at all: the eye reads the flash as the wait. Most of these loads
@@ -93,10 +117,10 @@ struct TrackListScreen<Header: View, Row: View>: View {
             }
         }
         .overlay {
-            if presentation == nil, showsSpinner, sections.isEmpty, libraryManager.shouldShowMainUI {
+            if presentation == nil, loadPhase.showsSpinner, sections.isEmpty, libraryManager.shouldShowMainUI {
                 ProgressView()
                     .transition(.opacity)
-            } else if !isLoading, showEmptyState, sections.isEmpty, libraryManager.shouldShowMainUI {
+            } else if !loadPhase.isLoading, showEmptyState, sections.isEmpty, libraryManager.shouldShowMainUI {
                 ContentUnavailableView(emptyTitle, systemImage: emptyIcon)
                     .transition(.opacity)
             }
@@ -109,7 +133,7 @@ struct TrackListScreen<Header: View, Row: View>: View {
             await loadRows()
         }
         .onDisappear {
-            spinnerTask?.cancel()
+            loadPhase.spinnerTask?.cancel()
         }
     }
 
@@ -169,62 +193,28 @@ struct TrackListScreen<Header: View, Row: View>: View {
         // rendering directly from `initialRows` avoids a second reload + List diff.
         // Only warm the first screen of row artwork off-main without mutating state.
         if let initialRows {
-            if isLoading {
+            if loadPhase.isLoading {
+                loadPhase.spinnerTask?.cancel()
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    isLoading = false
-                    showsSpinner = false
-                }
+                withTransaction(transaction) { loadPhase = .loaded }
             }
             onRowsChange?(initialRows)
             await LibraryScreenCache.prepareArtwork(initialRows, database: libraryManager.databaseManager)
             return
         }
 
-        isLoading = true
         scheduleSpinner()
 
         let revision = libraryManager.libraryRevision
         let trackRevision = screenCache.trackRevision
         let requestedIdentity = identity
-        let prepared: LibraryScreenCache.Tracks
-        var needsArtworkPrewarm = false
-        if let cached = LibraryScreenCache.shared.trackList(identity, revision: revision) {
-            prepared = cached
-        } else {
-            let loader = load
-            let sectioner = sectioner
-            prepared = await Task.detached(priority: .userInitiated) {
-                let rows = await loader()
-                return LibraryScreenCache.Tracks(rows: rows, sections: sectioner(rows))
-            }.value
-            needsArtworkPrewarm = true
-        }
+        let (prepared, needsArtworkPrewarm) = await prepareTracks(revision: revision)
         guard !Task.isCancelled, libraryManager.libraryRevision == revision,
               screenCache.trackRevision == trackRevision else { return }
-        spinnerTask?.cancel()
+        loadPhase.spinnerTask?.cancel()
         LibraryScreenCache.shared.store(prepared, identity: requestedIdentity, revision: revision)
-        // If the host already switched to live `initialRows` while `load()` was
-        // running (e.g., `SinglePlaylistObservation` hydrated tracks), avoid
-        // triggering a duplicate `List` diff by mutating `snapshot`.
-        if initialRows == nil {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                snapshot = prepared
-                snapshotIdentity = requestedIdentity
-                isLoading = false
-                showsSpinner = false
-            }
-        } else if isLoading {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                isLoading = false
-                showsSpinner = false
-            }
-        }
+        applyLoadedTracks(prepared, identity: requestedIdentity)
         onRowsChange?(prepared.rows)
         if needsArtworkPrewarm {
             await LibraryScreenCache.prepareArtwork(
@@ -233,14 +223,44 @@ struct TrackListScreen<Header: View, Row: View>: View {
         }
     }
 
+    private func prepareTracks(revision: Int) async -> (tracks: LibraryScreenCache.Tracks, needsArtworkPrewarm: Bool) {
+        if let cached = LibraryScreenCache.shared.trackList(identity, revision: revision) {
+            return (cached, false)
+        }
+        let loader = load
+        let sectioner = sectioner
+        let built = await Task.detached(priority: .userInitiated) {
+            let rows = await loader()
+            return LibraryScreenCache.Tracks(rows: rows, sections: sectioner(rows))
+        }.value
+        return (built, true)
+    }
+
+    private func applyLoadedTracks(_ prepared: LibraryScreenCache.Tracks, identity requestedIdentity: AnyHashable) {
+        // Avoid duplicate `List` diff if `initialRows` arrived while loading.
+        if initialRows == nil {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                loadedSnapshot = LoadedSnapshot(identity: requestedIdentity, tracks: prepared)
+                loadPhase = .loaded
+            }
+        } else if loadPhase.isLoading {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { loadPhase = .loaded }
+        }
+    }
+
     private func scheduleSpinner() {
-        spinnerTask?.cancel()
-        spinnerTask = Task { @MainActor in
+        loadPhase.spinnerTask?.cancel()
+        let task = Task { @MainActor in
             try? await Task.sleep(for: spinnerDelay)
-            guard !Task.isCancelled, isLoading else { return }
+            guard !Task.isCancelled, loadPhase.isLoading else { return }
             withAnimation(.easeOut(duration: AnimationDuration.standardDuration)) {
-                showsSpinner = true
+                loadPhase = .loading(showsSpinner: true, spinnerTask: loadPhase.spinnerTask)
             }
         }
+        loadPhase = .loading(showsSpinner: false, spinnerTask: task)
     }
 }

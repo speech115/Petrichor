@@ -14,6 +14,26 @@
 import SwiftUI
 import UIKit
 
+private struct ArtistHeaderAppearance {
+    var photoData: Data?
+    var tintSource: Data?
+    var headerTint: Color?
+    var scrolledAway = false
+}
+
+private enum ArtistBioState {
+    case none
+    case collapsed(String)
+    case expanded(String)
+
+    var text: String? {
+        switch self {
+        case .none: return nil
+        case .collapsed(let bio), .expanded(let bio): return bio
+        }
+    }
+}
+
 struct ArtistPage: View {
     @EnvironmentObject private var libraryManager: LibraryManager
     @EnvironmentObject private var playbackManager: PlaybackManager
@@ -24,15 +44,28 @@ struct ArtistPage: View {
 
     @State private var tracks: [Track] = []
     @State private var albums: [AlbumEntity] = []
-    @State private var photoData: Data?
-    /// Small photo for the page color, read on its own so the color does not
-    /// wait for the discography query that brings the full photo.
-    @State private var tintSource: Data?
-    @State private var headerTint: Color?
-    @State private var bio: String?
+    @State private var appearance = ArtistHeaderAppearance()
+    @State private var bioState: ArtistBioState = .none
     @State private var loadTask: Task<Void, Never>?
-    @State private var showingBio = false
-    @State private var headerScrolledAway = false
+
+    private var isShowingBio: Binding<Bool> {
+        Binding(
+            get: {
+                if case .expanded = bioState { return true }
+                return false
+            },
+            set: { expanded in
+                switch (expanded, bioState) {
+                case (true, .collapsed(let text)):
+                    bioState = .expanded(text)
+                case (false, .expanded(let text)):
+                    bioState = .collapsed(text)
+                default:
+                    break
+                }
+            }
+        )
+    }
 
     private static let topSongCount = 5
     private static let headerScrollAway: CGFloat = 310
@@ -78,9 +111,9 @@ struct ArtistPage: View {
                 }
             }
 
-            if let bio, !bio.isEmpty {
+            if let bio = bioState.text, !bio.isEmpty {
                 Section {
-                    Button { showingBio = true } label: {
+                    Button { bioState = .expanded(bio) } label: {
                         Text(bio)
                             .font(.subheadline)
                             .foregroundStyle(Color.secondaryText)
@@ -99,18 +132,18 @@ struct ArtistPage: View {
             }
         }
         .listStyle(.plain)
-        .detailPageFill(headerTint)
-        .sheet(isPresented: $showingBio) {
+        .detailPageFill(appearance.headerTint)
+        .sheet(isPresented: isShowingBio) {
             bioSheet
         }
         .navigationBarTitleDisplayMode(.inline)
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top > Self.headerScrollAway
         } action: { _, isAway in
-            withAnimation(.snappy) { headerScrolledAway = isAway }
+            withAnimation(.snappy) { appearance.scrolledAway = isAway }
         }
         .toolbar {
-            if headerScrolledAway {
+            if appearance.scrolledAway {
                 ToolbarItem(placement: .principal) {
                     Button(action: playAll) {
                         Label(displayName, systemImage: Icons.playFill)
@@ -137,11 +170,11 @@ struct ArtistPage: View {
                 )
             }
         }
-        .detailHeaderTint(cacheID: artistName, imageData: tintSource ?? photoData, tint: $headerTint)
+        .detailHeaderTint(cacheID: artistName, imageData: appearance.tintSource ?? appearance.photoData, tint: $appearance.headerTint)
         .task(id: artistName) {
             let database = libraryManager.databaseManager
             let name = artistName
-            tintSource = await Task.detached(priority: .userInitiated) {
+            appearance.tintSource = await Task.detached(priority: .userInitiated) {
                 database.getArtistArtworkThumbnail(name: name)
             }.value
         }
@@ -184,12 +217,14 @@ struct ArtistPage: View {
                 .padding(.top, 16)
 
             HStack(spacing: 28) {
-                Button { showingBio = true } label: {
+                Button {
+                    if let bio = bioState.text { bioState = .expanded(bio) }
+                } label: {
                     HeroCircleLabel(systemImage: "info", side: 48)
                 }
                 .buttonStyle(.plain)
-                .disabled(bio?.isEmpty ?? true)
-                .opacity(bio?.isEmpty ?? true ? 0.4 : 1)
+                .disabled(bioState.text?.isEmpty ?? true)
+                .opacity(bioState.text?.isEmpty ?? true ? 0.4 : 1)
                 .accessibilityLabel(String(localized: "Biography"))
 
                 HeroPlayButton(shape: .circle, isDisabled: tracks.isEmpty, action: playAll)
@@ -256,49 +291,16 @@ struct ArtistPage: View {
     private var bioSheet: some View {
         NavigationStack {
             ScrollView {
-                Text(bio ?? "")
+                Text(bioState.text ?? "")
                     .font(.body)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(20)
             }
             .navigationTitle(displayName)
             .navigationBarTitleDisplayMode(.inline)
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top > Self.headerScrollAway
-        } action: { _, isAway in
-            withAnimation(.snappy) { headerScrolledAway = isAway }
-        }
-        .toolbar {
-            if headerScrolledAway {
-                ToolbarItem(placement: .principal) {
-                    Button(action: playAll) {
-                        Label(displayName, systemImage: Icons.playFill)
-                            .labelStyle(.titleAndIcon)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 6)
-                    }
-                    .buttonStyle(.glass)
-                    .disabled(tracks.isEmpty)
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                let pin = HomePin.artist(artistName)
-                let isPinned = HomePinStore.shared.isPinned(pin)
-                Button {
-                    HomePinStore.shared.toggle(pin)
-                } label: {
-                    Image(systemName: isPinned ? "pin.fill" : "pin")
-                }
-                .accessibilityLabel(
-                    isPinned ? String(localized: "Unpin from Home") : String(localized: "Pin to Home")
-                )
-            }
-        }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Done")) { showingBio = false }
+                    Button(String(localized: "Done")) { isShowingBio.wrappedValue = false }
                 }
             }
         }
@@ -308,7 +310,7 @@ struct ArtistPage: View {
     private var photo: some View {
         Group {
             // The thumbnail fills in while the discography query runs.
-            if let photo = photoData ?? tintSource {
+            if let photo = appearance.photoData ?? appearance.tintSource {
                 ArtworkTile(
                     data: photo,
                     cacheKey: ArtworkCacheKey.artistDetail(artistName),
@@ -371,7 +373,15 @@ struct ArtistPage: View {
         guard !Task.isCancelled else { return }
         tracks = loaded.tracks
         albums = loaded.albums
-        photoData = loaded.photo
-        bio = loaded.bio
+        appearance.photoData = loaded.photo
+        if let loadedBio = loaded.bio {
+            if case .expanded = bioState {
+                bioState = .expanded(loadedBio)
+            } else {
+                bioState = .collapsed(loadedBio)
+            }
+        } else {
+            bioState = .none
+        }
     }
 }

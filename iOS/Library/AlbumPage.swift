@@ -12,6 +12,13 @@
 import SwiftUI
 import UIKit
 
+private struct AlbumHeaderAppearance {
+    var artworkData: Data?
+    var tintSource: Data?
+    var headerTint: Color?
+    var scrolledAway = false
+}
+
 struct AlbumPage: View {
     @EnvironmentObject private var libraryManager: LibraryManager
     @EnvironmentObject private var playbackManager: PlaybackManager
@@ -19,14 +26,9 @@ struct AlbumPage: View {
 
     let album: AlbumEntity
     let zoomNamespace: Namespace.ID
-    @State private var artworkData: Data?
-    /// Small cover for the page color: a thumbnail reads from the database and
-    /// samples in milliseconds, where the full cover held the color back.
-    @State private var tintSource: Data?
-    @State private var headerTint: Color?
+    @State private var appearance = AlbumHeaderAppearance()
     @State private var moreByArtist: [AlbumEntity] = []
     @State private var tracks: [Track] = []
-    @State private var headerScrolledAway = false
     @State private var showingArtist = false
 
     /// Roughly where the header's Play row passes under the navigation bar.
@@ -49,15 +51,15 @@ struct AlbumPage: View {
             },
             row: { track, context in trackRow(track, context: context) }
         )
-        .detailPageFill(headerTint)
+        .detailPageFill(appearance.headerTint)
         .navigationBarTitleDisplayMode(.inline)
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top > Self.headerScrollAway
         } action: { _, isAway in
-            withAnimation(.snappy) { headerScrolledAway = isAway }
+            withAnimation(.snappy) { appearance.scrolledAway = isAway }
         }
         .toolbar {
-            if headerScrolledAway {
+            if appearance.scrolledAway {
                 ToolbarItem(placement: .principal) {
                     Button { playAll(tracks) } label: {
                         Label(String(localized: "Play"), systemImage: Icons.playFill)
@@ -74,20 +76,24 @@ struct AlbumPage: View {
         }
         // The full cover last: before the thumbnail migration reaches an
         // album it may be the only image there is.
-        .detailHeaderTint(cacheID: tintCacheID, imageData: tintSource ?? album.displayArtwork ?? artworkData, tint: $headerTint)
+        .detailHeaderTint(
+            cacheID: tintCacheID,
+            imageData: appearance.tintSource ?? album.displayArtwork ?? appearance.artworkData,
+            tint: $appearance.headerTint
+        )
         .task(id: album.albumId) {
             let database = libraryManager.databaseManager
             let albumId = album.albumId
             if album.displayArtwork == nil, let albumId {
-                tintSource = await Task.detached(priority: .userInitiated) {
+                appearance.tintSource = await Task.detached(priority: .userInitiated) {
                     database.getAlbumArtworkThumbnail(albumId: albumId)
                 }.value
             }
             if let existing = album.artworkData {
-                artworkData = existing
+                appearance.artworkData = existing
                 return
             }
-            artworkData = await Task.detached(priority: .utility) {
+            appearance.artworkData = await Task.detached(priority: .utility) {
                 database.getArtworkData(albumId: albumId, trackId: nil)
             }.value
         }
@@ -159,7 +165,7 @@ struct AlbumPage: View {
             Button { showingArtist = true } label: {
                 // Accent on the plain page, as Apple Music; on a filled page
                 // the accent loses to the fill, so the text stays primary.
-                label.foregroundStyle(headerTint == nil ? Color.accentColor : Color.primary)
+                label.foregroundStyle(appearance.headerTint == nil ? Color.accentColor : Color.primary)
             }
             .buttonStyle(.plain)
         } else {
@@ -216,7 +222,7 @@ struct AlbumPage: View {
     private var artwork: some View {
         ArtworkTile(
             // The thumbnail fills in while the full cover loads.
-            data: artworkData ?? album.displayArtwork ?? tintSource,
+            data: appearance.artworkData ?? album.displayArtwork ?? appearance.tintSource,
             cacheKey: album.albumId.map(ArtworkCacheKey.albumDetail),
             cornerRadius: 12,
             iconSize: 60,

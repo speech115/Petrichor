@@ -1,28 +1,26 @@
 //
 // NowPlayingScreen (iOS)
 //
-// The full-screen player, laid out the way Apple Music lays its own out: one
-// artwork-tinted surface edge to edge, a grabber, the cover as the hero, then
-// title, scrubber, transport, volume and the lyrics / AirPlay / queue row.
-// Shuffle and repeat are in the queue panel, as in Apple Music.
-//
-// The surface ignores the safe areas on purpose. The previous version drew
-// its gradient inside a NavigationStack's content area, which left the status
-// bar and the home indicator painted in the plain window background — the
-// white bands above and below the cover. There is no navigation bar here at
-// all: the grabber dismisses on tap, a downward drag dismisses on release,
-// and the track menu lives next to the title.
-//
-// Queue and lyrics replace the large artwork; the controls below hold still.
+// Full-screen player: artwork-tinted surface edge to edge, grabber, cover,
+// title, scrubber, transport, volume, and lyrics / AirPlay / queue controls.
+// Dismissal uses the system zoom transition's interactive gesture; interactive
+// sliders stay isolated through `ZoomDismissGuard`.
 //
 
 import SwiftUI
 import UIKit
 
 struct NowPlayingScreen: View {
-    private enum PanelKind: Equatable {
-        case queue
-        case lyrics
+    private struct PaletteState {
+        var palette = PlayerPalette.neutral
+        var hasApplied = false
+        var task: Task<Void, Never>?
+    }
+
+    private struct TrackTransitionState {
+        var displayedTrack: Track?
+        var slidesForward = true
+        var lastQueueIndex: Int?
     }
 
     @Binding var isPresented: Bool
@@ -37,46 +35,18 @@ struct NowPlayingScreen: View {
     @Environment(\.accessibilityReduceMotion)
     private var reduceMotion
 
-    /// The cover's share of the screen backs off at accessibility text sizes:
-    /// title and artist use a real, uncapped text style (`.title2`), and at
-    /// the largest categories that block alone can need well over 150pt more
-    /// than it does at the default size. A fixed 44% for the artwork left no
-    /// room to absorb that, and the controls below ran off the bottom of the
-    /// screen — this is what the "may be clipped at larger Dynamic Type
-    /// sizes" audit finding was catching.
     @Environment(\.dynamicTypeSize)
     private var dynamicTypeSize
 
-    @State private var palette = PlayerPalette.neutral
-    @State private var hasAppliedPalette = false
-    @State private var paletteTask: Task<Void, Never>?
+    @State private var paletteState = PaletteState()
     @State private var fineSamplingTask: Task<Void, Never>?
-    @State private var panelKind: PanelKind?
-    /// The cover shrinks into the panel header and grows back out of it,
-    /// instead of one copy fading while another fades in elsewhere.
+    @State private var activePanel: NowPlayingPanel = .artwork
+    /// The cover shrinks into the panel header and grows back out of it.
     @Namespace private var artworkNamespace
-    /// What the cover and the title row are showing. One update behind
-    /// `track`, on purpose: the swap has to happen *inside* the animation that
-    /// carries it, and `onChange` only fires once the new track has already
-    /// been rendered. Everything else on the screen reads `track` directly.
-    @State private var displayedTrack: Track?
-    /// Set from the queue index before the swap, so the cover leaves towards
-    /// the side the new one arrives from.
-    @State private var slidesForward = true
-    @State private var lastQueueIndex: Int?
-    /// Counts taps on the star, so its bounce and haptic answer the tap and
-    /// not a skip to a track that happens to differ in favorite state.
+    /// Delayed by one step on track change so title transitions animate inside `withAnimation`.
+    @State private var transitionState = TrackTransitionState()
     @State private var favoriteTaps = 0
-    /// Keeps the zoom dismissal off the seek bar and the volume slider.
     @State private var dismissGuard = ZoomDismissGuard()
-
-    // The player is a fixed composition: title, scrubber, transport, volume
-    // and accessory share the space the artwork leaves. Glyphs scale with
-    // Dynamic Type but stay capped, so at the largest accessibility size
-    // nothing grows past its slot or crowds its neighbour.
-    @ScaledMetric(relativeTo: .subheadline) private var chipIconSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .caption) private var volumeIconSize: CGFloat = 12
-    @ScaledMetric(relativeTo: .body) private var accessoryIconSize: CGFloat = 20
 
     init(
         isPresented: Binding<Bool>,
@@ -96,39 +66,20 @@ struct NowPlayingScreen: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                background
-
+                PlayerBackground(palette: paletteState.palette, isPlaying: playbackPresentation.isPlaying)
                 content(in: geometry.size)
             }
         }
         .zoomDismissGuard(dismissGuard)
-        // Keep the player's controls legible on its dark artwork surface
-        // without changing the color scheme of the playlist underneath it.
+        // Keep dark appearance on the player surface without changing underlying screens.
         .environment(\.colorScheme, .dark)
         .trackActionSheets(isActive: true, playlistManager: playlistManager)
         .toastHost()
         .onAppear {
-            PerfSignposts.endOpenNowPlaying()
-            displayedTrack = track
-            lastQueueIndex = playlistManager.currentQueueIndex
-            // Paint from cache before the first layout so zoom doesn't flash
-            // neutral gray then recolor; skip the async path on a warm hit.
-            if let cached = PlayerPalette.cachedPalette(for: track, useArtworkColors: useArtworkColors) {
-                palette = cached
-                hasAppliedPalette = true
-            } else {
-                updatePalette()
-            }
-            // Fine scrubber sampling fights the open zoom for main-thread time.
-            fineSamplingTask?.cancel()
-            fineSamplingTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(Int(TimeConstants.zoomTransitionSettle * 1000)))
-                guard !Task.isCancelled else { return }
-                playbackManager.setFineProgressSampling(true)
-            }
+            handleAppear()
         }
         .onDisappear {
-            paletteTask?.cancel()
+            paletteState.task?.cancel()
             fineSamplingTask?.cancel()
             playbackManager.setFineProgressSampling(false)
         }
@@ -137,10 +88,8 @@ struct NowPlayingScreen: View {
             updatePalette()
         }
         .onChange(of: track?.artworkData?.count) { _, _ in
-            // The current track arrives with a thumbnail and is enriched with
-            // full artwork once audio starts. That is the same track, so it
-            // lands without a transition — animating it would replay the slide.
-            displayedTrack = track
+            // Full artwork arriving for the same track skips directional slide transition.
+            transitionState.displayedTrack = track
             updatePalette()
         }
         .onChange(of: useArtworkColors) { _, _ in
@@ -148,127 +97,128 @@ struct NowPlayingScreen: View {
         }
     }
 
-    // MARK: - Background
-
-    private var background: some View {
-        PlayerBackground(palette: palette, isPlaying: playbackPresentation.isPlaying)
+    private func handleAppear() {
+        PerfSignposts.endOpenNowPlaying()
+        transitionState.displayedTrack = track
+        transitionState.lastQueueIndex = playlistManager.currentQueueIndex
+        if let cached = PlayerPalette.cachedPalette(for: track, useArtworkColors: useArtworkColors) {
+            paletteState.palette = cached
+            paletteState.hasApplied = true
+        } else {
+            updatePalette()
+        }
+        // Fine scrubber sampling waits until the open zoom settles.
+        fineSamplingTask?.cancel()
+        fineSamplingTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(TimeConstants.zoomTransitionSettle * 1000)))
+            guard !Task.isCancelled else { return }
+            playbackManager.setFineProgressSampling(true)
+        }
     }
 
     private func updatePalette() {
-        paletteTask?.cancel()
+        paletteState.task?.cancel()
         let sourceTrack = track
         let sourceTrackID = sourceTrack?.id
         let shouldUseArtwork = useArtworkColors
 
-        paletteTask = Task { @MainActor in
-            // A skipped-to track turns current before its artwork is loaded.
-            // Painting it neutral meanwhile dipped the surface to grey between
-            // two covers; the old one holds until the artwork lands (which
-            // restarts this task) or plainly isn't coming.
-            if shouldUseArtwork, hasAppliedPalette, let sourceTrack, sourceTrack.displayArtwork == nil {
+        paletteState.task = Task { @MainActor in
+            if shouldUseArtwork, paletteState.hasApplied, let sourceTrack, sourceTrack.displayArtwork == nil {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, track?.id == sourceTrackID else { return }
             }
-            // Read again: the artwork may have arrived during the wait.
             let resolved = await PlayerPalette.make(for: track, useArtworkColors: shouldUseArtwork)
-            guard !Task.isCancelled,
-                  track?.id == sourceTrackID,
-                  useArtworkColors == shouldUseArtwork else { return }
-            // Faded in even the first time: on a cold cache the player opens
-            // on the neutral palette, and a one-frame switch read as a flash.
-            withAnimation(.easeInOut(duration: hasAppliedPalette ? 0.25 : 0.35)) {
-                palette = resolved
+            guard !Task.isCancelled, track?.id == sourceTrackID, useArtworkColors == shouldUseArtwork else { return }
+            withAnimation(.easeInOut(duration: paletteState.hasApplied ? 0.25 : 0.35)) {
+                paletteState.palette = resolved
             }
-            hasAppliedPalette = true
+            paletteState.hasApplied = true
         }
     }
 
     // MARK: - Content
 
     private func content(in size: CGSize) -> some View {
-        // The cover takes what the controls leave, capped so it never becomes
-        // a letterbox on a short screen or a wall on a tall one. At
-        // accessibility text sizes the title/artist block below needs
-        // significantly more height (a real, uncapped text style), so the
-        // cover gives back some of its share to keep the controls on screen.
         let artworkRatio: CGFloat = dynamicTypeSize.isAccessibilitySize ? 0.30 : 0.44
         let artworkSide = max(0, min(size.width - 56, size.height * artworkRatio))
         let controlSpacing: CGFloat = dynamicTypeSize.isAccessibilitySize ? 14 : 22
 
         return VStack(spacing: 0) {
             grabber
-
-            if let panelKind {
-                HStack(spacing: 14) {
-                    // Apple Music's way back to the big cover: tap the small one.
-                    Button(action: dismissPanel) {
-                        artwork
-                            .matchedGeometryEffect(id: "artwork", in: artworkNamespace)
-                            .frame(width: 64, height: 64)
-                    }
-                    .buttonStyle(TransportButtonStyle())
-                    .accessibilityLabel(String(localized: "Close"))
-                    titleRow
-                        .matchedGeometryEffect(id: "title", in: artworkNamespace, properties: .position, anchor: .trailing)
-                }
-                .padding(.horizontal, 28)
-                .padding(.top, 8)
-                .padding(.bottom, 12)
-
-                // Straight on the player surface, as in Apple Music: the
-                // panel rises a little and fades in once the cover is on its
-                // way up, and leaves at once so it never sits under the title
-                // travelling back down.
-                panelContent(for: panelKind)
-                    .frame(maxHeight: .infinity)
-                    .transition(panelTransition)
-            } else {
-                Spacer(minLength: 12)
-                // The cover cross-fades in place on a track change rather
-                // than sliding: a slid-in tile is a new view with nothing
-                // decoded yet, and showed a placeholder until it was.
-                swipeableCover
-                // Apple Music's pause cue: the cover steps back while paused.
-                .animation(coverScaleAnimation) {
-                    $0.scaleEffect(playbackPresentation.isPlaying ? 1 : 0.78)
-                }
-                .matchedGeometryEffect(id: "artwork", in: artworkNamespace)
-                .frame(width: artworkSide, height: artworkSide)
-                Spacer(minLength: 12)
-                // The big title rides up with the cover into the header
-                // rather than fading where it stood, over the opening list.
-                titleRow
-                    .matchedGeometryEffect(id: "title", in: artworkNamespace, properties: .position, anchor: .trailing)
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, controlSpacing)
-            }
-
-            // Scrubber, transport, volume and the accessory row hold still
-            // while a panel opens or closes, as in Apple Music: only what is
-            // above them changes.
-            VStack(spacing: controlSpacing) {
-                PlayerScrubber(
-                    palette: palette,
-                    playbackManager: playbackManager
-                )
-                .blocksZoomDismiss(dismissGuard, id: "scrubber")
-                PlayerTransport(
-                    palette: palette,
-                    playbackManager: playbackManager,
-                    playlistManager: playlistManager
-                )
-                volumeRow
-                accessoryRow
-            }
-            .padding(.horizontal, 28)
-            .padding(.bottom, 8)
+            upperContent(artworkSide: artworkSide, controlSpacing: controlSpacing)
+            lowerControls(spacing: controlSpacing)
         }
         .padding(.top, 8)
         .padding(.bottom, 16)
         .contentShape(Rectangle())
     }
 
-    // MARK: - Grabber
+    @ViewBuilder
+    private func upperContent(artworkSide: CGFloat, controlSpacing: CGFloat) -> some View {
+        if activePanel == .artwork {
+            Spacer(minLength: 12)
+            swipeableCover
+                .animation(coverScaleAnimation) {
+                    $0.scaleEffect(playbackPresentation.isPlaying ? 1 : 0.78)
+                }
+                .matchedGeometryEffect(id: "artwork", in: artworkNamespace)
+                .frame(width: artworkSide, height: artworkSide)
+            Spacer(minLength: 12)
+            titleRowView
+                .matchedGeometryEffect(id: "title", in: artworkNamespace, properties: .position, anchor: .trailing)
+                .padding(.horizontal, 28)
+                .padding(.bottom, controlSpacing)
+        } else {
+            HStack(spacing: 14) {
+                Button(action: dismissPanel) {
+                    artwork
+                        .matchedGeometryEffect(id: "artwork", in: artworkNamespace)
+                        .frame(width: 64, height: 64)
+                }
+                .buttonStyle(TransportButtonStyle())
+                .accessibilityLabel(String(localized: "Close"))
+                titleRowView
+                    .matchedGeometryEffect(id: "title", in: artworkNamespace, properties: .position, anchor: .trailing)
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+
+            panelContent(for: activePanel)
+                .frame(maxHeight: .infinity)
+                .transition(panelTransition)
+        }
+    }
+
+    private func lowerControls(spacing: CGFloat) -> some View {
+        VStack(spacing: spacing) {
+            PlayerScrubber(palette: paletteState.palette, playbackManager: playbackManager)
+                .blocksZoomDismiss(dismissGuard, id: "scrubber")
+            PlayerTransport(palette: paletteState.palette, playbackManager: playbackManager, playlistManager: playlistManager)
+            NowPlayingVolumeRow(palette: paletteState.palette, dismissGuard: dismissGuard)
+            NowPlayingAccessoryRow(
+                activePanel: activePanel,
+                hasTrack: track != nil,
+                palette: paletteState.palette,
+                onTogglePanel: togglePanel
+            )
+        }
+        .padding(.horizontal, 28)
+        .padding(.bottom, 8)
+    }
+
+    private var titleRowView: some View {
+        NowPlayingTitleRow(
+            displayedTrack: transitionState.displayedTrack,
+            currentTrack: track,
+            palette: paletteState.palette,
+            isCompact: activePanel != .artwork,
+            titleTransition: titleTransition,
+            playlistManager: playlistManager,
+            favoriteTaps: $favoriteTaps,
+            onNavigate: navigate
+        )
+    }
 
     private var grabber: some View {
         Button {
@@ -284,7 +234,7 @@ struct NowPlayingScreen: View {
         .accessibilityLabel(String(localized: "Close"))
     }
 
-    // MARK: - Artwork
+    // MARK: - Artwork & Transitions
 
     private var coverScaleAnimation: Animation {
         reduceMotion
@@ -293,12 +243,8 @@ struct NowPlayingScreen: View {
     }
 
     private var titleTransition: AnyTransition {
-        directionalTransition(distance: 20)
-    }
-
-    private func directionalTransition(distance: CGFloat) -> AnyTransition {
         guard !reduceMotion else { return .opacity }
-        let entering = slidesForward ? distance : -distance
+        let entering: CGFloat = transitionState.slidesForward ? 20 : -20
         return .asymmetric(
             insertion: .opacity.combined(with: .offset(x: entering)),
             removal: .opacity.combined(with: .offset(x: -entering))
@@ -307,39 +253,30 @@ struct NowPlayingScreen: View {
 
     private func advanceDisplayedTrack() {
         let index = playlistManager.currentQueueIndex
-        if let lastQueueIndex {
-            slidesForward = index >= lastQueueIndex
+        if let lastIndex = transitionState.lastQueueIndex {
+            transitionState.slidesForward = index >= lastIndex
         }
-        lastQueueIndex = index
+        transitionState.lastQueueIndex = index
 
         let animation: Animation = reduceMotion
             ? .easeInOut(duration: AnimationDuration.mediumDuration)
             : .spring(response: 0.32, dampingFraction: 0.9)
         withAnimation(animation) {
-            displayedTrack = track
+            transitionState.displayedTrack = track
         }
     }
 
-    // MARK: - Cover swipe
-
-    /// Music's full-player swipe: a sideways swipe on the cover skips to the
-    /// next or previous song. The cover stays put and cross-fades; only the
-    /// title and artist slide, as on a skip from the buttons.
     private var swipeableCover: some View {
         artwork
             .contentShape(Rectangle())
             .gesture(coverSwipe)
     }
 
-    /// Sideways only (`HorizontalPanGesture`): a pull down on the cover
-    /// must stay the system's dismissal.
     private var coverSwipe: HorizontalPanGesture {
         HorizontalPanGesture { _ in
         } onEnded: { dx, velocity in
             let swiped = abs(dx) > 40 || (abs(dx) > 12 && abs(velocity) > 400)
             guard swiped else { return }
-            // The neighbouring song itself: a swipe back never just
-            // restarts the current one, as Previous does after a few seconds.
             guard let neighbor = playlistManager.adjacentQueueTrack(forward: dx < 0) else { return }
             playlistManager.playFromQueue(at: neighbor.index)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -347,8 +284,6 @@ struct NowPlayingScreen: View {
     }
 
     private var artwork: some View {
-        // The title and artist right below name the content; the cover
-        // itself adds nothing VoiceOver cannot already say.
         CrossfadeArtwork(
             artwork: playbackPresentation.artwork,
             cornerRadius: 12,
@@ -359,191 +294,24 @@ struct NowPlayingScreen: View {
         .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
     }
 
-    // MARK: - Title
-
-    private var titleRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                // A real text style, not a raw size: the audit's Dynamic Type
-                // check only accepts fonts that scale fully with a text
-                // style — capping the type size (via `.dynamicTypeSize`) is
-                // itself flagged as "partially unsupported". No line limit
-                // either: the audit flags any clipping risk, and letting the
-                // title/artist wrap at the largest accessibility sizes is
-                // the only way to keep the style uncapped without clipping.
-                MarqueeText(text: displayedTrack?.title ?? "", font: panelKind == nil ? .title2.weight(.bold) : .headline)
-                    .foregroundColor(palette.foreground)
-                    // The Dynamic Type audit is scoped to these two elements:
-                    // they must stay uncapped, real text styles.
-                    .accessibilityIdentifier("NowPlayingTitle")
-                Menu {
-                    if let track = displayedTrack {
-                        ForEach(ArtistParser.parse(
-                            track.artist,
-                            unknownPlaceholder: LibraryFilterType.artists.unknownPlaceholder,
-                            role: LibraryFilterType.artists.artistRole
-                        ), id: \.self) { artist in
-                            Button(artist) { navigate(to: .artists, value: artist) }
-                        }
-                        Button("Show Album") { navigate(to: .albums, value: track.album) }
-                    }
-                } label: {
-                    MarqueeText(text: displayedTrack?.displayArtist ?? "", font: panelKind == nil ? .title2 : .subheadline)
-                        .foregroundColor(palette.secondary)
-                }
-                .accessibilityIdentifier("NowPlayingArtist")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // Travels with the cover but half as far — the names sit in a
-            // narrower column, and matching the cover's 40pt there overshoots.
-            .id(displayedTrack?.id)
-            .transition(titleTransition)
-            .titleSwipeNavigation(
-                onPrevious: { playlistManager.playPreviousTrack() },
-                onNext: { playlistManager.playNextTrack() }
-            )
-
-            if let track {
-                // A pair of bare glyphs, as in Apple Music, on touching
-                // 44 pt hit targets.
-                HStack(spacing: 0) {
-                    Button {
-                        favoriteTaps += 1
-                        ToastCenter.shared.toggleFavorite(track, playlistManager: playlistManager)
-                    } label: {
-                        chipLabel(icon: track.isFavorite ? Icons.starFill : Icons.star)
-                        .symbolEffect(.bounce, value: favoriteTaps)
-                        // Music lights a favorite: the filled star wears a
-                        // soft glow of its own colour; an empty one has none.
-                        .shadow(color: palette.foreground.opacity(track.isFavorite ? 0.4 : 0), radius: 6)
-                        .animation(.easeOut(duration: 0.25), value: track.isFavorite)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Favorite"))
-                    .sensoryFeedback(.selection, trigger: favoriteTaps)
-
-                    Menu {
-                        TrackMenuContent(track: track, playlistManager: playlistManager)
-                    } label: {
-                        chipLabel(icon: "ellipsis")
-                    }
-                    // Music keeps Favorite and Share on top even when the
-                    // menu opens upwards, with white glyphs, not tinted ones.
-                    .menuOrder(.fixed)
-                    .tint(.primary)
-                    .accessibilityLabel(String(localized: "Track menu"))
-                }
-                // The trailing hit area overhangs the content edge so the
-                // ellipsis glyph, not its invisible frame, lines up with
-                // the scrubber's end.
-                .padding(.trailing, -12)
-            }
-        }
-    }
-
-    private func chipLabel(icon: String) -> some View {
-        Image(systemName: icon)
-            // Without a circle behind it the glyph carries the control alone,
-            // so it is full-strength and Apple Music's size.
-            .font(.system(size: min(chipIconSize, 26), weight: .semibold))
-            .foregroundColor(palette.foreground)
-            .contentTransition(.symbolEffect(.replace.offUp))
-            // A 44pt hit target around the bare glyph clears the HIG floor.
-            .frame(width: 44, height: 44)
-            .contentShape(Circle())
-    }
-
-    // MARK: - Volume
-
-    private var volumeRow: some View {
-        HStack(spacing: 10) {
-            // Glyphs frame the system slider; the slider itself is the control.
-            Image(systemName: "speaker.fill")
-                .accessibilityHidden(true)
-            SystemVolumeSlider(tint: UIColor.white.withAlphaComponent(0.85))
-                .frame(height: 24)
-                .blocksZoomDismiss(dismissGuard, id: "volume")
-            Image(systemName: "speaker.wave.3.fill")
-                .accessibilityHidden(true)
-        }
-        .font(.system(size: min(volumeIconSize, 16)))
-        .foregroundColor(palette.secondary)
-    }
-
-    // MARK: - Lyrics / AirPlay / Queue
-
-    private var accessoryRow: some View {
-        HStack(spacing: 0) {
-            accessoryButton(.lyrics, label: String(localized: "Lyrics")) {
-                Image(systemName: Icons.lyricsBubble)
-            }
-            .disabled(track == nil)
-
-            AirPlayButton(tint: UIColor.white.withAlphaComponent(0.75))
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-
-            accessoryButton(.queue, label: String(localized: "Queue")) {
-                Image(systemName: Icons.queueList)
-            }
-        }
-        .padding(.horizontal, 24)
-        // Only these buttons open and close the panels, so the change itself
-        // is the tap.
-        .sensoryFeedback(.selection, trigger: panelKind)
-    }
-
-    /// Lit while its panel is open, the way Apple Music lights these: a solid
-    /// light circle behind a dark glyph. The
-    /// lit button is also how the panel closes, so its state has to read at
-    /// a glance rather than as a slightly brighter icon.
-    private func accessoryButton<Glyph: View>(
-        _ kind: PanelKind,
-        label: String,
-        @ViewBuilder glyph: () -> Glyph
-    ) -> some View {
-        let isActive = panelKind == kind
-        return Button {
-            presentPanel(kind)
-        } label: {
-            glyph()
-                .font(.system(size: min(accessoryIconSize, 24)))
-                .foregroundColor(isActive ? Color.black.opacity(0.8) : palette.accessory)
-                .frame(width: 38, height: 38)
-                .background {
-                    Circle()
-                        .fill(palette.control)
-                        .opacity(isActive ? 1 : 0)
-                        .scaleEffect(isActive ? 1 : 0.7)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(TransportButtonStyle())
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(isActive ? .isSelected : [])
-    }
-
     // MARK: - Panels
 
     @ViewBuilder
-    private func panelContent(for kind: PanelKind) -> some View {
-        switch kind {
+    private func panelContent(for panel: NowPlayingPanel) -> some View {
+        switch panel {
         case .queue:
             NowPlayingQueuePanel(
-                palette: palette,
+                palette: paletteState.palette,
                 playbackManager: playbackManager,
                 playlistManager: playlistManager
             )
         case .lyrics:
             NowPlayingLyricsPanel(playbackManager: playbackManager)
+        case .artwork:
+            EmptyView()
         }
     }
 
-    /// A spring, not a timing curve: a second tap mid-flight turns the panel
-    /// around from wherever it is, at the speed it was moving, instead of
-    /// layering a fresh curve on top of the unfinished one.
     private var panelAnimation: Animation? {
         reduceMotion ? nil : .smooth(duration: 0.3)
     }
@@ -557,15 +325,15 @@ struct NowPlayingScreen: View {
         )
     }
 
-    private func presentPanel(_ kind: PanelKind) {
+    private func togglePanel(_ panel: NowPlayingPanel) {
         withAnimation(panelAnimation) {
-            panelKind = panelKind == kind ? nil : kind
+            activePanel = activePanel == panel ? .artwork : panel
         }
     }
 
     private func dismissPanel() {
         withAnimation(panelAnimation) {
-            panelKind = nil
+            activePanel = .artwork
         }
     }
 
@@ -576,14 +344,4 @@ struct NowPlayingScreen: View {
             userInfo: ["filterType": filter, "filterValue": value]
         )
     }
-
-    // MARK: - Dismissal
-
-    // Dismissal is the system zoom transition's interactive gesture: the
-    // presented surface can be grabbed mid-flight and pulled down, or closed
-    // with the grabber. No custom drag lives here — a `DragGesture` on the
-    // content would claim the pan and starve the system gesture, which is the
-    // "only responds after the animation ends" feel. The seek bar and the
-    // volume slider are kept out of it by `ZoomDismissGuard`: the system grabs
-    // a touch on them too while the opening zoom settles.
 }
