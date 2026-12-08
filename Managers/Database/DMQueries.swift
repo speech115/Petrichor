@@ -186,15 +186,27 @@ extension DatabaseManager {
         }
     }
 
-    /// Find a track by its file path
+    /// Find a track by its file path, falling back across NFC/NFD Unicode
+    /// canonical forms so M3U entries match paths stored with decomposed Cyrillic.
     func findTrackByPath(_ path: String) async -> Track? {
         let storedPath = LibraryPathStore.storedPath(for: URL(fileURLWithPath: path))
+        let candidates = canonicalPathVariants(for: storedPath)
         do {
             return try await dbQueue.read { db in
-                if let track = try Track.filter(Track.Columns.path == storedPath).fetchOne(db) {
-                    return track
+                if let exact = try Track.filter(Track.Columns.path == storedPath).fetchOne(db) {
+                    return exact
                 }
-                return try Track.filter(Track.Columns.path.collating(.nocase) == storedPath).fetchOne(db)
+                for candidate in candidates where candidate != storedPath {
+                    if let track = try Track.filter(Track.Columns.path == candidate).fetchOne(db) {
+                        return track
+                    }
+                }
+                for candidate in candidates {
+                    if let track = try Track.filter(Track.Columns.path.collating(.nocase) == candidate).fetchOne(db) {
+                        return track
+                    }
+                }
+                return nil
             }
         } catch {
             Logger.error("Failed to query track by path: \(error)")
@@ -206,7 +218,9 @@ extension DatabaseManager {
     func tracksByFilenames(_ filenames: [String]) async -> [Track] {
         do {
             return try await dbQueue.read { db in
-                let lowercasedFilenames = filenames.map { $0.lowercased() }
+                let lowercasedFilenames = Array(Set(
+                    filenames.flatMap { Self.canonicalVariants(for: $0.lowercased()) }
+                ))
                 return try Track
                     .filter(lowercasedFilenames.contains(Track.Columns.filename.lowercased))
                     .fetchAll(db)
@@ -215,6 +229,19 @@ extension DatabaseManager {
             Logger.error("Failed to query tracks by filenames: \(error)")
             return []
         }
+    }
+
+    private func canonicalPathVariants(for path: String) -> [String] {
+        Self.canonicalVariants(for: path)
+    }
+
+    private static func canonicalVariants(for value: String) -> [String] {
+        var variants = [value]
+        let nfc = value.precomposedStringWithCanonicalMapping
+        if nfc != value { variants.append(nfc) }
+        let nfd = value.decomposedStringWithCanonicalMapping
+        if nfd != value && nfd != nfc { variants.append(nfd) }
+        return variants
     }
 
     /// Narrow M3U seam primitive: every stored filename — the candidate pool for renamed-file fallback.

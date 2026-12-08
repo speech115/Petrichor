@@ -9,6 +9,12 @@ import Foundation
 
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
+    private static var isUnitTestHost: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    private var externalLibraryObserver: NSObjectProtocol?
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         AppDelegate.registerUserDefaultsDefaults()
 
@@ -62,11 +68,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        Task { await AppCoordinator.shared?.libraryManager.applyPeerJournal() }
+        guard !Self.isUnitTestHost else { return }
+        AppCoordinator.shared?.libraryManager.reconcileMacLibraryInBackground()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         Logger.info("App is terminating...")
+        if let observer = externalLibraryObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+            externalLibraryObserver = nil
+        }
         if let coordinator = AppCoordinator.shared {
             coordinator.savePlaybackState()
             coordinator.playbackManager.stopGracefully()
@@ -97,6 +108,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         observeDockRefreshNotification("PlaybackStateChanged")
         observeDockRefreshNotification("CurrentTrackChanged")
+        if !Self.isUnitTestHost {
+            externalLibraryObserver = LibraryManager.observeExternalLibraryChanges()
+            AppCoordinator.shared?.libraryManager.reconcileMacLibraryInBackground()
+        }
         Logger.info("App finished launching")
     }
 
