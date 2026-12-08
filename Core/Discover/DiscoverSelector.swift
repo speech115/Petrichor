@@ -44,6 +44,12 @@ enum DiscoverSelector {
         return key.isEmpty ? "unknown" : key
     }
 
+    private struct SelectionContext {
+        let now: Date
+        let cooldown: TimeInterval
+        let artistLastShown: [String: Date]
+    }
+
     static func select(
         from candidates: [DiscoverCandidate],
         limit: Int,
@@ -57,67 +63,52 @@ enum DiscoverSelector {
         guard limit > 0, !candidates.isEmpty else { return [] }
 
         var rng = SplitMix64(seed: seed ?? UInt64.random(in: 1...UInt64.max))
-        let artistLastShown = buildArtistLastShownMap(from: candidates)
-
+        let context = SelectionContext(
+            now: now,
+            cooldown: cooldownInterval,
+            artistLastShown: buildArtistLastShownMap(from: candidates)
+        )
         let baseEligible = candidates.filter {
-            !$0.isDuplicate
-                && !$0.isFavorite
-                && $0.discoverHeardAt == nil
-                && !explicitExclusions.contains($0.trackId)
+            !$0.isDuplicate && !$0.isFavorite && $0.discoverHeardAt == nil && !explicitExclusions.contains($0.trackId)
         }
-
         let unplayedAll = baseEligible.filter { $0.playCount == 0 }
         let forgottenAll = baseEligible.filter { candidate in
             guard (1...2).contains(candidate.playCount) else { return false }
-            guard let lastPlayed = candidate.lastPlayedDate else { return true }
-            return now.timeIntervalSince(lastPlayed) >= forgottenMinAge
+            return candidate.lastPlayedDate.map { now.timeIntervalSince($0) >= forgottenMinAge } ?? true
         }
 
-        let forgottenTarget = min(
-            forgottenAll.count,
-            max(0, Int((Double(limit) * forgottenRatio).rounded()))
-        )
+        let forgottenTarget = min(forgottenAll.count, max(0, Int((Double(limit) * forgottenRatio).rounded())))
         let unplayedTarget = limit - forgottenTarget
-
-        let unplayedPool = cooledDownPool(from: unplayedAll, target: unplayedTarget, now: now, cooldown: cooldownInterval)
-        let forgottenPool = cooledDownPool(from: forgottenAll, target: forgottenTarget, now: now, cooldown: cooldownInterval)
-
         var state = SelectionState()
-        let pickedUnplayed = pickDiverse(
-            from: unplayedPool,
-            count: unplayedTarget,
-            now: now,
-            artistLastShown: artistLastShown,
-            state: &state,
-            rng: &rng
-        )
-        let pickedForgotten = pickDiverse(
-            from: forgottenPool,
-            count: forgottenTarget,
-            now: now,
-            artistLastShown: artistLastShown,
-            state: &state,
-            rng: &rng
-        )
 
+        let pickedUnplayed = pickPool(unplayedAll, count: unplayedTarget, context: context, state: &state, rng: &rng)
+        let pickedForgotten = pickPool(forgottenAll, count: forgottenTarget, context: context, state: &state, rng: &rng)
         var combined = interleave(primary: pickedUnplayed, secondary: pickedForgotten)
 
-        // Top up if either bucket had fewer items than its quota.
         if combined.count < limit {
-            let remaining = limit - combined.count
-            let fallbackPool = cooledDownPool(from: baseEligible, target: remaining, now: now, cooldown: cooldownInterval)
-            let extras = pickDiverse(
-                from: fallbackPool,
-                count: remaining,
-                now: now,
-                artistLastShown: artistLastShown,
-                state: &state,
-                rng: &rng
+            combined.append(
+                contentsOf: pickPool(baseEligible, count: limit - combined.count, context: context, state: &state, rng: &rng)
             )
-            combined.append(contentsOf: extras)
         }
-
         return combined.map(\.trackId)
+    }
+
+    private static func pickPool(
+        _ candidates: [DiscoverCandidate],
+        count: Int,
+        context: SelectionContext,
+        state: inout SelectionState,
+        rng: inout SplitMix64
+    ) -> [DiscoverCandidate] {
+        let pool = cooledDownPool(from: candidates, target: count, now: context.now, cooldown: context.cooldown)
+        return pickDiverse(
+            from: pool,
+            count: count,
+            now: context.now,
+            artistLastShown: context.artistLastShown,
+            state: &state,
+            rng: &rng
+        )
     }
 
     // MARK: - Helpers
@@ -181,38 +172,49 @@ enum DiscoverSelector {
 
         for artistCap in [1, 2, Int.max] {
             while picked.count < count {
-                let eligible = shuffled.filter { candidate in
-                    guard !state.usedTrackIds.contains(candidate.trackId) else { return false }
-                    guard (state.artistCounts[candidate.primaryArtistKey] ?? 0) < artistCap else { return false }
-                    if artistCap == 1, let album = candidate.albumKey, (state.albumCounts[album] ?? 0) >= 1 {
-                        return false
-                    }
-                    return true
-                }
+                let eligible = shuffled.filter { isEligible($0, artistCap: artistCap, state: state) }
                 guard !eligible.isEmpty else { break }
 
-                let sampleCount = min(eligible.count, 60)
                 let best = pickHighestScored(
-                    in: eligible.prefix(sampleCount),
+                    in: eligible.prefix(min(eligible.count, 60)),
                     now: now,
                     artistLastShown: artistLastShown,
                     state: state,
                     rng: &rng
                 )
-
-                picked.append(best)
-                state.usedTrackIds.insert(best.trackId)
-                state.artistCounts[best.primaryArtistKey, default: 0] += 1
-                if let album = best.albumKey {
-                    state.albumCounts[album, default: 0] += 1
-                }
-                state.folderCounts[best.folderKey, default: 0] += 1
-                state.pickedTotal += 1
+                recordPick(best, into: &picked, state: &state)
             }
             if picked.count >= count { break }
         }
-
         return picked
+    }
+
+    private static func isEligible(
+        _ candidate: DiscoverCandidate,
+        artistCap: Int,
+        state: SelectionState
+    ) -> Bool {
+        guard !state.usedTrackIds.contains(candidate.trackId) else { return false }
+        guard (state.artistCounts[candidate.primaryArtistKey] ?? 0) < artistCap else { return false }
+        if artistCap == 1, let album = candidate.albumKey, (state.albumCounts[album] ?? 0) >= 1 {
+            return false
+        }
+        return true
+    }
+
+    private static func recordPick(
+        _ candidate: DiscoverCandidate,
+        into picked: inout [DiscoverCandidate],
+        state: inout SelectionState
+    ) {
+        picked.append(candidate)
+        state.usedTrackIds.insert(candidate.trackId)
+        state.artistCounts[candidate.primaryArtistKey, default: 0] += 1
+        if let album = candidate.albumKey {
+            state.albumCounts[album, default: 0] += 1
+        }
+        state.folderCounts[candidate.folderKey, default: 0] += 1
+        state.pickedTotal += 1
     }
 
     private static func pickHighestScored(
@@ -269,35 +271,5 @@ enum DiscoverSelector {
             }
         }
         return result
-    }
-}
-
-private struct SplitMix64 {
-    private var state: UInt64
-
-    init(seed: UInt64) {
-        self.state = seed == 0 ? 0x9E37_79B9_7F4A_7C15 : seed
-    }
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
-
-    mutating func nextUnitDouble() -> Double {
-        Double(next() >> 11) / Double(1 << 53)
-    }
-
-    mutating func shuffle<T>(_ array: inout [T]) {
-        guard array.count > 1 else { return }
-        for idx in stride(from: array.count - 1, through: 1, by: -1) {
-            let swapIndex = Int(next() % UInt64(idx + 1))
-            if idx != swapIndex {
-                array.swapAt(idx, swapIndex)
-            }
-        }
     }
 }

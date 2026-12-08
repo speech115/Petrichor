@@ -225,7 +225,7 @@ struct PlaylistSourceLogo: View {
                 Image(source.asset)
                     .resizable()
                     .renderingMode(.template)
-                    .aspectRatio(contentMode: .fit)
+                    .scaledToFit()
                     .foregroundStyle(source.mark)
                     .frame(width: side * source.markScale, height: side * source.markScale)
             }

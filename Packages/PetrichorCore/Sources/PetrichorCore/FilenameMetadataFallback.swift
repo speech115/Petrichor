@@ -40,8 +40,8 @@ public enum FilenameMetadataFallback {
         }
 
         let artist = parts[0].trimmingCharacters(in: .whitespaces)
-        let title = parts.dropFirst().joined(separator: separator)
-            .trimmingCharacters(in: .whitespaces)
+        let rawTitle = parts.dropFirst().joined(separator: separator)
+        let title = rawTitle.trimmingCharacters(in: .whitespaces)
         return (artist, title)
     }
 }

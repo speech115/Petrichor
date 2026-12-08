@@ -18,6 +18,32 @@ struct HomeTrackSignal: Sendable, Hashable {
 }
 
 enum HomeFeedBuilder {
+    private struct AlbumActivityBucket {
+        var plays = 0
+        var favorites = 0
+        var earliestPlay: Date?
+        var latestPlay: Date?
+    }
+
+    private static func aggregateActivity(
+        from tracks: [HomeTrackSignal],
+        excluding: Set<Int64>
+    ) -> [Int64: AlbumActivityBucket] {
+        var buckets: [Int64: AlbumActivityBucket] = [:]
+        for track in tracks {
+            guard let albumId = track.albumId, !excluding.contains(albumId) else { continue }
+            var bucket = buckets[albumId] ?? AlbumActivityBucket()
+            bucket.plays += max(0, track.playCount)
+            if track.isFavorite { bucket.favorites += 1 }
+            if let played = track.lastPlayedDate,
+               bucket.latestPlay.map({ played > $0 }) ?? true {
+                bucket.latestPlay = played
+            }
+            buckets[albumId] = bucket
+        }
+        return buckets
+    }
+
     /// Albums ranked by total play count (with favorite tie-break), excluding
     /// albums with zero plays.
     static func heavyRotationAlbumIDs(
@@ -26,30 +52,14 @@ enum HomeFeedBuilder {
         limit: Int = 10
     ) -> [Int64] {
         guard limit > 0 else { return [] }
-        struct Bucket {
-            var plays = 0
-            var favorites = 0
-            var latestPlay: Date = .distantPast
-        }
-
-        var buckets: [Int64: Bucket] = [:]
-        for track in tracks {
-            guard let albumId = track.albumId, !excluding.contains(albumId) else { continue }
-            var bucket = buckets[albumId] ?? Bucket()
-            bucket.plays += max(0, track.playCount)
-            if track.isFavorite { bucket.favorites += 1 }
-            if let played = track.lastPlayedDate, played > bucket.latestPlay {
-                bucket.latestPlay = played
-            }
-            buckets[albumId] = bucket
-        }
-
-        return buckets
+        return aggregateActivity(from: tracks, excluding: excluding)
             .filter { $0.value.plays > 0 }
             .sorted { lhs, rhs in
                 if lhs.value.plays != rhs.value.plays { return lhs.value.plays > rhs.value.plays }
                 if lhs.value.favorites != rhs.value.favorites { return lhs.value.favorites > rhs.value.favorites }
-                if lhs.value.latestPlay != rhs.value.latestPlay { return lhs.value.latestPlay > rhs.value.latestPlay }
+                let lhsDate = lhs.value.latestPlay ?? .distantPast
+                let rhsDate = rhs.value.latestPlay ?? .distantPast
+                if lhsDate != rhsDate { return lhsDate > rhsDate }
                 return lhs.key < rhs.key
             }
             .prefix(limit)
@@ -89,47 +99,30 @@ enum HomeFeedBuilder {
     ) -> [Int64] {
         guard limit > 0 else { return [] }
         let cutoff = now.addingTimeInterval(-Double(max(1, staleDays)) * 86_400)
-
-        struct Bucket {
-            var plays = 0
-            var favorites = 0
-            var latestPlay: Date?
-        }
-
-        var buckets: [Int64: Bucket] = [:]
-        for track in tracks {
-            guard let albumId = track.albumId, !excluding.contains(albumId) else { continue }
-            var bucket = buckets[albumId] ?? Bucket()
-            bucket.plays += max(0, track.playCount)
-            if track.isFavorite { bucket.favorites += 1 }
-            if let played = track.lastPlayedDate {
-                if let existing = bucket.latestPlay {
-                    if played > existing { bucket.latestPlay = played }
-                } else {
-                    bucket.latestPlay = played
-                }
-            }
-            buckets[albumId] = bucket
-        }
-
-        return buckets
-            .filter { _, bucket in
-                let isLoved = bucket.favorites > 0 || bucket.plays >= 2
-                guard isLoved else { return false }
-                guard let latest = bucket.latestPlay else { return bucket.favorites > 0 }
-                return latest < cutoff
-            }
-            .sorted { lhs, rhs in
-                let lhsScore = lhs.value.favorites * 3 + lhs.value.plays
-                let rhsScore = rhs.value.favorites * 3 + rhs.value.plays
-                if lhsScore != rhsScore { return lhsScore > rhsScore }
-                let lhsDate = lhs.value.latestPlay ?? .distantPast
-                let rhsDate = rhs.value.latestPlay ?? .distantPast
-                if lhsDate != rhsDate { return lhsDate < rhsDate }
-                return lhs.key < rhs.key
-            }
+        return aggregateActivity(from: tracks, excluding: excluding)
+            .filter { _, bucket in isRediscoverEligible(bucket, cutoff: cutoff) }
+            .sorted { lhs, rhs in isHigherRediscoverPriority(lhs, rhs) }
             .prefix(limit)
             .map(\.key)
+    }
+
+    private static func isRediscoverEligible(_ bucket: AlbumActivityBucket, cutoff: Date) -> Bool {
+        guard bucket.favorites > 0 || bucket.plays >= 2 else { return false }
+        guard let latest = bucket.latestPlay else { return bucket.favorites > 0 }
+        return latest < cutoff
+    }
+
+    private static func isHigherRediscoverPriority(
+        _ lhs: (key: Int64, value: AlbumActivityBucket),
+        _ rhs: (key: Int64, value: AlbumActivityBucket)
+    ) -> Bool {
+        let lhsScore = lhs.value.favorites * 3 + lhs.value.plays
+        let rhsScore = rhs.value.favorites * 3 + rhs.value.plays
+        if lhsScore != rhsScore { return lhsScore > rhsScore }
+        let lhsDate = lhs.value.latestPlay ?? .distantPast
+        let rhsDate = rhs.value.latestPlay ?? .distantPast
+        if lhsDate != rhsDate { return lhsDate < rhsDate }
+        return lhs.key < rhs.key
     }
 
     /// Artists ranked by listening affinity (`playCount + favorites * 4`),

@@ -102,6 +102,8 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				AppDelegate.swift,
+				PetrichorFileAndHelpCommands.swift,
+				PetrichorPlaybackCommands.swift,
 				WindowDelegate.swift,
 			);
 			target = 55A000000000000000000020 /* PetrichoriOS */;

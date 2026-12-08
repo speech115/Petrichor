@@ -41,13 +41,28 @@ final class LyricsStore: ObservableObject {
         if !forceReload, let cached, cached.trackId == track.id {
             return cached
         }
-
-        // Join an in-progress load for the same track rather than starting another.
         if !forceReload, let existing = inFlight[track.id] {
             return try await existing.task.value.lyrics
         }
 
         let trackId = track.id
+        resetStaleLoads(keeping: trackId, forceReload: forceReload)
+        let requestId = UUID()
+        let task = makeLoadTask(track: track, trackId: trackId, dbQueue: dbQueue, databaseManager: databaseManager)
+        inFlight[trackId] = (requestId, task)
+        defer { if inFlight[trackId]?.id == requestId { inFlight[trackId] = nil } }
+
+        let result = try await task.value
+        guard inFlight[trackId]?.id == requestId else { throw CancellationError() }
+        if case .online = result.source, !result.lyrics.hasTimed {
+            timedUpgradeAttempted = true
+        }
+        cached = result.lyrics
+        startTimedUpgradeIfNeeded(for: trackId, lyrics: result.lyrics, fullTrack: result.fullTrack, databaseManager: databaseManager)
+        return result.lyrics
+    }
+
+    private func resetStaleLoads(keeping trackId: String, forceReload: Bool) {
         let obsoleteTrackIds = inFlight.keys.filter { forceReload || $0 != trackId }
         for obsoleteTrackId in obsoleteTrackIds {
             inFlight[obsoleteTrackId]?.task.cancel()
@@ -58,36 +73,19 @@ final class LyricsStore: ObservableObject {
             timedUpgradeTask = nil
             timedUpgradeAttempted = false
         }
-        let requestId = UUID()
-        let task = Task { () throws -> LoadResult in
-            let result = try await LyricsLoader.loadLyrics(
-                for: track,
-                using: dbQueue,
-                databaseManager: databaseManager
-            )
+    }
+
+    private func makeLoadTask(
+        track: Track,
+        trackId: String,
+        dbQueue: any DatabaseReader,
+        databaseManager: DatabaseManager?
+    ) -> Task<LoadResult, Error> {
+        Task { () throws -> LoadResult in
+            let result = try await LyricsLoader.loadLyrics(for: track, using: dbQueue, databaseManager: databaseManager)
             let lyrics = Lyrics(trackId: trackId, lines: result.lyrics, hasTimed: result.lyrics.hasTimedLyrics)
             return LoadResult(lyrics: lyrics, source: result.source, fullTrack: result.fullTrack)
         }
-        inFlight[trackId] = (requestId, task)
-        defer {
-            if inFlight[trackId]?.id == requestId {
-                inFlight[trackId] = nil
-            }
-        }
-
-        let result = try await task.value
-        guard inFlight[trackId]?.id == requestId else { throw CancellationError() }
-        if case .online = result.source, !result.lyrics.hasTimed {
-            timedUpgradeAttempted = true
-        }
-        cached = result.lyrics
-        startTimedUpgradeIfNeeded(
-            for: trackId,
-            lyrics: result.lyrics,
-            fullTrack: result.fullTrack,
-            databaseManager: databaseManager
-        )
-        return result.lyrics
     }
 
     private func startTimedUpgradeIfNeeded(
