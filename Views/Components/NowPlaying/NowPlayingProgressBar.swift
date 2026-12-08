@@ -8,6 +8,7 @@
 // the shared SeekScrub module, same as the main player's progress slider.
 //
 
+import PetrichorCore
 import SwiftUI
 
 struct NowPlayingProgressBar: View {

@@ -90,7 +90,7 @@ def strip_comment(line: str) -> str:
 
 
 def iter_swift_files(root: pathlib.Path) -> list[pathlib.Path]:
-    excluded = {".git", ".build", "DerivedData", ".scratch", ".spm"}
+    excluded = {".git", ".build", "DerivedData", ".scratch", ".spm", ".claude"}
     files: list[pathlib.Path] = []
     for path in sorted(root.rglob("*.swift")):
         if any(part in excluded for part in path.parts):

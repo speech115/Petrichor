@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import PetrichorCore
 
 enum LyricsLoader {
     /// Load structured lyrics for a track

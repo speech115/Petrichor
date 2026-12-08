@@ -1,4 +1,5 @@
 import Foundation
+import PetrichorCore
 import Testing
 @testable import Petrichor
 
@@ -34,6 +35,7 @@ import Testing
     ])
 }
 
+#if os(iOS)
 @Test func m3uRelativeEntriesResolveFromDocumentsRoot() {
     let sourceDirectory = LibraryPathStore.libraryRoot
         .appendingPathComponent("Petrichor-Playlists")
@@ -55,6 +57,7 @@ import Testing
     #expect(stored == "Spotify/Shazam/0019 - Rik Schaffer - Ruff Ryder.mp3")
     #expect(!stored.hasPrefix("/"))
 }
+#endif
 
 @MainActor
 @Test func m3uParsingIgnoresEmptyFileAndComments() {

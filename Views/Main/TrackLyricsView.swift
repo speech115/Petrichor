@@ -1,3 +1,4 @@
+import PetrichorCore
 import SwiftUI
 
 /// The main window's lyrics panel, as in the Music app: full height, no

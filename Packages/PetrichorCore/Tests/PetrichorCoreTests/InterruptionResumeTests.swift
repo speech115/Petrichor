@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import Petrichor
+import PetrichorCore
 
 /// `InterruptionResume` decides whether music comes back after a call. The
 /// system's notifications do not arrive in one tidy order: on 2026-11-10 a
@@ -29,7 +29,7 @@ private enum InterruptionEvent: CustomStringConvertible {
     #expect(resumes, "music did not come back after the call")
 }
 
-@Test(arguments: FuzzText.seeds(200))
+@Test(arguments: deterministicSeeds(200))
 func repeatedBeganNotificationsNeverChangeTheOutcome(seed: UInt64) {
     var rng = SeededGenerator(seed: seed)
     let wantsAtStart = Bool.random(using: &rng)
@@ -61,7 +61,7 @@ func repeatedBeganNotificationsNeverChangeTheOutcome(seed: UInt64) {
     )
 }
 
-@Test(arguments: FuzzText.seeds(50))
+@Test(arguments: deterministicSeeds(50))
 func anInterruptionNeverStartsMusicThatWasNotPlaying(seed: UInt64) {
     var rng = SeededGenerator(seed: seed)
     var interruption = InterruptionResume()

@@ -10,6 +10,7 @@
 // local to iOS.
 //
 
+import PetrichorCore
 import SwiftUI
 
 struct PlayerScrubber: View {

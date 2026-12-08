@@ -36,6 +36,7 @@
 import CoreSpotlight
 import Foundation
 import GRDB
+import PetrichorCore
 import UniformTypeIdentifiers
 
 /// Identifier prefixes, also the `domainIdentifier` of the indexed items.
