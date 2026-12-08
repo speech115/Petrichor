@@ -223,9 +223,7 @@ struct TrackLyricsContent: View {
         }
 
         currentLineIndex = -1
-        let loadedTrackId = track.id
-
-        if !forceReload, let cached = libraryManager.cachedLyrics(for: loadedTrackId) {
+        if !forceReload, let cached = libraryManager.cachedLyrics(for: track.id) {
             apply(cached)
             return
         }
@@ -234,16 +232,16 @@ struct TrackLyricsContent: View {
         lyricLines = []
         fetchFailed = false
         hasTimedLyrics = false   // Reset until we know
+        fetchLyrics(for: track, forceReload: forceReload)
+    }
 
+    private func fetchLyrics(for track: Track, forceReload: Bool) {
+        let loadedTrackId = track.id
         Task {
             do {
                 // Shared cache + single-flight: concurrent lyrics views (main window,
                 // mini player, immersive) for the same track load only once.
-                let result = try await libraryManager.lyrics(
-                    for: track,
-                    forceReload: forceReload
-                )
-
+                let result = try await libraryManager.lyrics(for: track, forceReload: forceReload)
                 await MainActor.run {
                     guard currentTrack?.id == loadedTrackId else { return }
                     apply(result)

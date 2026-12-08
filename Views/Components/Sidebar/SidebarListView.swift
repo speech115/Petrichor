@@ -255,17 +255,12 @@ private struct SidebarReorderDropDelegate<Item: SidebarItem>: DropDelegate {
 
         var reordered = items
         let movedItem = reordered.remove(at: fromIndex)
-
         let toIndex = fromIndex < targetIndex ? targetIndex - 1 : targetIndex
-        let clampedIndex = max(reorderableFromIndex, min(toIndex, reordered.count))
-        reordered.insert(movedItem, at: clampedIndex)
-
+        reordered.insert(movedItem, at: max(reorderableFromIndex, min(toIndex, reordered.count)))
         onReorder(reordered)
         return true
     }
 }
-
-// MARK: - End Drop Delegate
 
 /// Moves the dragged item to the end of the reorderable region (drops below the last row).
 private struct SidebarEndDropDelegate<Item: SidebarItem>: DropDelegate {
@@ -293,9 +288,7 @@ private struct SidebarEndDropDelegate<Item: SidebarItem>: DropDelegate {
         }
 
         var reordered = items
-        let movedItem = reordered.remove(at: fromIndex)
-        reordered.append(movedItem)
-
+        reordered.append(reordered.remove(at: fromIndex))
         onReorder(reordered)
         return true
     }

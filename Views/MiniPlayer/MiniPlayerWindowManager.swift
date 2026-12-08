@@ -39,6 +39,17 @@ final class MiniPlayerWindowManager: NSObject {
             return
         }
 
+        let window = createWindow(coordinator: coordinator)
+        // We persist the frame ourselves: NSWindow's autosave remaps onto the main
+        // display in multi-monitor setups.
+        restoreFrame(into: window)
+        self.window = window
+
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func createWindow(coordinator: AppCoordinator) -> NSWindow {
         let root = MiniPlayerView()
             .environmentObject(coordinator.playbackManager)
             .environmentObject(coordinator.playbackManager.playbackProgressState)
@@ -67,15 +78,7 @@ final class MiniPlayerWindowManager: NSObject {
         window.isExcludedFromWindowsMenu = true
         window.collectionBehavior = [.fullScreenAuxiliary]
         window.delegate = self
-
-        // We persist the frame ourselves: NSWindow's autosave remaps onto the main
-        // display in multi-monitor setups.
-        restoreFrame(into: window)
-
-        self.window = window
-
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        return window
     }
 
     /// Restores the saved global frame (origin encodes the display) when it's still

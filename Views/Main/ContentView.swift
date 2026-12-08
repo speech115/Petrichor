@@ -22,7 +22,7 @@ struct ContentView: View {
     /// An album or artist page shown over the current section, with a back button.
     @State private var detailEntity: (any Entity)?
     @State private var windowDelegate = WindowDelegate()
-    @State private var shouldFocusSearch = false
+    @State private var searchFieldFocus: SearchPage.FieldFocus = .automatic
 
     // Sidebar selection state (owned here, passed as bindings to sidebars + content views)
     @State private var selectedPlaylist: Playlist?
@@ -68,10 +68,7 @@ struct ContentView: View {
             // Search is a sidebar section, as in the Music app: ⌥⌘F opens it
             // and puts the cursor in its field.
             selectedTab = .search
-            shouldFocusSearch = false
-            DispatchQueue.main.async {
-                shouldFocusSearch = true
-            }
+            searchFieldFocus = .searchField(UUID())
         }
         .onReceive(NotificationCenter.default.publisher(for: .goToLibraryFilter)) { notification in
             if let filterType = notification.userInfo?["filterType"] as? LibraryFilterType,
@@ -206,7 +203,7 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 case .search:
-                    SearchPage(shouldFocusField: shouldFocusSearch) { detailEntity = $0 }
+                    SearchPage(fieldFocus: searchFieldFocus) { detailEntity = $0 }
 
                 case .discover:
                     DiscoverView()

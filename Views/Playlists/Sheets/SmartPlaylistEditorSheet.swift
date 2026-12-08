@@ -1,49 +1,25 @@
 import SwiftUI
 
-// MARK: - Editable Rule
-
-/// Mutable mirror of `SmartPlaylistCriteria.Rule` used while editing in the sheet
-/// (the stored model's fields are `let`). Converted back to `Rule` on save.
-private struct EditableRule: Identifiable {
-    let id = UUID()
-    var field: SmartField = .artist
-    var condition: SmartPlaylistCriteria.Condition = .contains
-    var value: String = ""
-
-    /// A rule is complete (and worth saving) when its value editor always carries a
-    /// value (boolean / date) or the user supplied a valid one (text / number / duration).
-    var isComplete: Bool {
-        switch field.valueKind {
-        case .boolean, .date:
-            return true
-        case .duration:
-            return SmartPlaylistDuration.seconds(from: value.trimmingCharacters(in: .whitespacesAndNewlines)) != nil
-        case .text, .number:
-            return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-    }
-}
-
 // MARK: - Smart Playlist Editor Sheet
 
 struct SmartPlaylistEditorSheet: View {
     @EnvironmentObject var playlistManager: PlaylistManager
     @Binding var isPresented: Bool
 
-    private let editingPlaylistID: UUID?
+    let editingPlaylistID: UUID?
 
-    @State private var name: String
-    @State private var matchType: SmartPlaylistCriteria.MatchType
-    @State private var rules: [EditableRule]
-    @State private var limitEnabled: Bool
-    @State private var limitValue: Int
-    @State private var sortField: SmartField
-    @State private var sortAscending: Bool
-    @State private var autoUpdate: Bool
+    @State var name: String
+    @State var matchType: SmartPlaylistCriteria.MatchType
+    @State var rules: [EditableRule]
+    @State var limitEnabled: Bool
+    @State var limitValue: Int
+    @State var sortField: SmartField
+    @State var sortAscending: Bool
+    @State var autoUpdate: Bool
 
     // Live "Matches N songs" count. nil while a count is in flight (debounced).
-    @State private var matchCount: Int?
-    @State private var countTask: Task<Void, Never>?
+    @State var matchCount: Int?
+    @State var countTask: Task<Void, Never>?
 
     init(isPresented: Binding<Bool>, editingPlaylist: Playlist?) {
         self._isPresented = isPresented
@@ -224,240 +200,5 @@ struct SmartPlaylistEditorSheet: View {
             }
             .toggleStyle(.checkbox)
         }
-    }
-
-    // MARK: - Actions
-
-    private func addRule(after rule: EditableRule) {
-        guard let index = rules.firstIndex(where: { $0.id == rule.id }) else {
-            rules.append(EditableRule())
-            return
-        }
-        rules.insert(EditableRule(), at: index + 1)
-    }
-
-    private func removeRule(_ rule: EditableRule) {
-        guard rules.count > 1 else { return }
-        rules.removeAll { $0.id == rule.id }
-    }
-
-    /// Converts the in-progress editor rows into persisted rules, dropping incomplete ones.
-    private func buildValidRules() -> [SmartPlaylistCriteria.Rule] {
-        rules.compactMap { rule -> SmartPlaylistCriteria.Rule? in
-            guard rule.isComplete else { return nil }
-            var value = rule.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            // Duration is edited as H:MM:SS but persisted (and compared) as seconds.
-            if rule.field.valueKind == .duration, let seconds = SmartPlaylistDuration.seconds(from: value) {
-                value = String(Int(seconds))
-            }
-            return SmartPlaylistCriteria.Rule(field: rule.field.rawValue, condition: rule.condition, value: value)
-        }
-    }
-
-    private func save() {
-        let validRules = buildValidRules()
-        guard !validRules.isEmpty else { return }
-
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let criteria = SmartPlaylistCriteria(
-            matchType: matchType,
-            rules: validRules,
-            limit: limitEnabled ? max(1, limitValue) : nil,
-            sortBy: limitEnabled ? sortField.rawValue : "dateAdded",
-            sortAscending: limitEnabled ? sortAscending : true,
-            autoUpdate: autoUpdate
-        )
-
-        if let editingID = editingPlaylistID {
-            playlistManager.updateSmartPlaylistCriteria(playlistID: editingID, name: trimmedName, criteria: criteria)
-        } else {
-            playlistManager.createSmartPlaylist(name: trimmedName, criteria: criteria)
-        }
-
-        isPresented = false
-    }
-
-    // MARK: - Live Match Count
-
-    /// Cheap signature of the rule-defining inputs so the count only re-runs on real edits
-    /// (the limit/sort/auto-update options don't change how many tracks match).
-    private var criteriaSignature: String {
-        matchType.rawValue + "|" + rules
-            .map { "\($0.field.rawValue):\($0.condition.rawValue):\($0.value)" }
-            .joined(separator: ";")
-    }
-
-    /// Footer text: nil when there are no complete rules to count, a placeholder while the
-    /// debounced query is in flight, otherwise "Matches N songs".
-    private var matchSummary: String? {
-        guard rules.contains(where: { $0.isComplete }) else { return nil }
-        guard let count = matchCount else { return String(localized: "Checking matches…") }
-        return String(localized: "Matches \(HelperUtils.songCount(count))")
-    }
-
-    private func scheduleMatchCount() {
-        countTask?.cancel()
-
-        let validRules = buildValidRules()
-        guard !validRules.isEmpty else {
-            matchCount = 0
-            return
-        }
-
-        matchCount = nil // mark in flight so the footer shows the placeholder
-        let criteria = SmartPlaylistCriteria(matchType: matchType, rules: validRules)
-
-        countTask = Task {
-            try? await Task.sleep(nanoseconds: TimeConstants.searchDebounceDuration)
-            guard !Task.isCancelled else { return }
-
-            let count = await playlistManager.countMatches(for: criteria)
-
-            await MainActor.run {
-                guard !Task.isCancelled else { return }
-                matchCount = count
-            }
-        }
-    }
-}
-
-// MARK: - Rule Row Layout
-
-/// Shared widths/spacing so every control in a rule row lines up across rows. The widths
-/// are kept small enough that a full row fits inside the sheet without overflowing, which
-/// is what previously compressed the dropdowns and ate the side padding.
-private enum RuleLayout {
-    static let fieldWidth: CGFloat = 150
-    static let operatorWidth: CGFloat = 150
-    static let valueWidth: CGFloat = 150
-    static let spacing: CGFloat = 8
-}
-
-// MARK: - Smart Rule Row
-
-private struct SmartRuleRow: View {
-    @Binding var rule: EditableRule
-    let canRemove: Bool
-    let onAdd: () -> Void
-    let onRemove: () -> Void
-
-    var body: some View {
-        HStack(spacing: RuleLayout.spacing) {
-            Picker("", selection: $rule.field) {
-                ForEach(SmartField.allCases) { field in
-                    Text(field.displayName).tag(field)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .frame(width: RuleLayout.fieldWidth)
-            .onChange(of: rule.field) { _, newField in
-                // Keep operator/value valid for the newly-selected field.
-                if !newField.operators.contains(rule.condition) {
-                    rule.condition = newField.operators.first ?? .equals
-                }
-                rule.value = newField.defaultValue
-            }
-
-            Picker("", selection: conditionBinding) {
-                ForEach(rule.field.operators, id: \.self) { condition in
-                    Text(condition.displayName(for: rule.field.valueKind)).tag(condition)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .frame(width: RuleLayout.operatorWidth)
-
-            valueEditor
-
-            Spacer(minLength: 0)
-
-            Button(action: onRemove) {
-                Image(systemName: "minus")
-                    .frame(width: 14, height: 14)
-            }
-            .buttonStyle(.bordered)
-            .disabled(!canRemove)
-            .help("Remove rule")
-
-            Button(action: onAdd) {
-                Image(systemName: "plus")
-                    .frame(width: 14, height: 14)
-            }
-            .buttonStyle(.bordered)
-            .help("Add rule")
-        }
-    }
-
-    @ViewBuilder private var valueEditor: some View {
-        switch rule.field.valueKind {
-        case .text:
-            TextField("Value", text: $rule.value)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: RuleLayout.valueWidth)
-
-        case .number:
-            TextField("Value", text: $rule.value)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: RuleLayout.valueWidth)
-                .onChange(of: rule.value) { _, newValue in
-                    let digits = newValue.filter { $0.isNumber }
-                    if digits != newValue { rule.value = digits }
-                }
-
-        case .duration:
-            TextField("H:MM:SS", text: $rule.value)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: RuleLayout.valueWidth)
-                .onChange(of: rule.value) { _, newValue in
-                    let allowed = newValue.filter { $0.isNumber || $0 == ":" }
-                    if allowed != newValue { rule.value = allowed }
-                }
-
-        case .date:
-            DatePicker("", selection: dateBinding, displayedComponents: [.date])
-                .labelsHidden()
-                .datePickerStyle(.field)
-                .frame(width: RuleLayout.valueWidth)
-
-        case .boolean:
-            Picker("", selection: boolBinding) {
-                Text("Yes").tag(true)
-                Text("No").tag(false)
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .frame(width: RuleLayout.valueWidth)
-        }
-    }
-
-    /// Coerces the operator selection to always be one of the current field's valid
-    /// operators. Without this, switching to a field whose operator set excludes the
-    /// previously-selected condition leaves the menu holding a value that is no longer
-    /// an option.
-    private var conditionBinding: Binding<SmartPlaylistCriteria.Condition> {
-        Binding(
-            get: {
-                let operators = rule.field.operators
-                return operators.contains(rule.condition) ? rule.condition : (operators.first ?? .equals)
-            },
-            set: { rule.condition = $0 }
-        )
-    }
-
-    /// Bridges the stored "yyyy-MM-dd" value string to the Date the picker edits.
-    private var dateBinding: Binding<Date> {
-        Binding(
-            get: { SmartPlaylistDate.date(from: rule.value) ?? Date() },
-            set: { rule.value = SmartPlaylistDate.string(from: $0) }
-        )
-    }
-
-    /// Bridges the stored "true"/"false" value string to a Bool the picker edits.
-    private var boolBinding: Binding<Bool> {
-        Binding(
-            get: { rule.value.lowercased() == "true" },
-            set: { rule.value = $0 ? "true" : "false" }
-        )
     }
 }

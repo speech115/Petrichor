@@ -192,7 +192,12 @@ struct MergeEntitySheet: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(filteredCandidates) { candidate in
-                        candidateRow(candidate)
+                        MergeCandidateRow(
+                            candidate: candidate,
+                            isSelected: selectedIds.contains(candidate.id)
+                        ) {
+                            toggleCandidateSelection(candidate.id)
+                        }
                         if candidate.id != filteredCandidates.last?.id {
                             Divider().padding(.leading, 44)
                         }
@@ -202,47 +207,11 @@ struct MergeEntitySheet: View {
         }
     }
 
-    private func candidateRow(_ candidate: MergeCandidate) -> some View {
-        HStack(spacing: 12) {
-            Toggle(isOn: Binding(
-                get: { selectedIds.contains(candidate.id) },
-                set: { isOn in
-                    if isOn { selectedIds.insert(candidate.id) } else { selectedIds.remove(candidate.id) }
-                }
-            )) {
-                EmptyView()
-            }
-            #if os(macOS)
-            .toggleStyle(.checkbox)
-            #else
-            .toggleStyle(.switch)
-            #endif
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(candidate.name)
-                    .font(.body)
-                    .lineLimit(1)
-
-                if let subtitle = candidate.subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer()
-
-            Text(HelperUtils.songCount(candidate.trackCount))
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .monospacedDigit()
-        }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if selectedIds.contains(candidate.id) { selectedIds.remove(candidate.id) } else { selectedIds.insert(candidate.id) }
+    private func toggleCandidateSelection(_ candidateId: String) {
+        if selectedIds.contains(candidateId) {
+            selectedIds.remove(candidateId)
+        } else {
+            selectedIds.insert(candidateId)
         }
     }
 

@@ -111,7 +111,7 @@ struct ArtistImageSheet: View {
             if let platformImage = PlatformImage(data: result.imageData) {
                 Image(platformImage: platformImage)
                     .resizable()
-                    .aspectRatio(contentMode: .fill)
+                    .scaledToFill()
                     .frame(width: 140, height: 140)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .overlay(
@@ -216,32 +216,13 @@ struct ArtistImageSheet: View {
             request.setValue(AppInfo.userAgent, forHTTPHeaderField: "User-Agent")
 
             let (bytes, response) = try await AppInfo.urlSession.bytes(for: request)
-            guard let httpResponse = response as? HTTPURLResponse,
-                  httpResponse.statusCode == 200 else {
-                Logger.error("Failed to download image from URL: \(url)")
-                return []
-            }
-
-            // Reject when size is over the limit
-            if response.expectedContentLength > maxBytes {
-                Logger.error("Image size is too large: \(response.expectedContentLength) > \(maxBytes)")
-                return []
-            }
-
-            var data = Data()
-            if response.expectedContentLength > 0 {
-                data.reserveCapacity(Int(response.expectedContentLength))
-            }
-            for try await byte in bytes {
-                data.append(byte)
-                if data.count > maxBytes {
-                    Logger.error("Image size is too large: \(response.expectedContentLength) > \(maxBytes)")
-                    return []
-                }
-            }
-
-            guard !data.isEmpty, PlatformImage(data: data) != nil else {
-                Logger.error("Image is empty or invalid: \(response.expectedContentLength)")
+            guard isValidImageResponse(response, url: url, maxBytes: maxBytes),
+                  let data = try await collectImageData(
+                      bytes,
+                      expectedLength: response.expectedContentLength,
+                      maxBytes: maxBytes
+                  ),
+                  PlatformImage(data: data) != nil else {
                 return []
             }
 
@@ -249,5 +230,41 @@ struct ArtistImageSheet: View {
         } catch {
             return []
         }
+    }
+
+    private func isValidImageResponse(_ response: URLResponse, url: URL, maxBytes: Int64) -> Bool {
+        guard let httpResponse = response as? HTTPURLResponse,
+              httpResponse.statusCode == 200 else {
+            Logger.error("Failed to download image from URL: \(url)")
+            return false
+        }
+        if response.expectedContentLength > maxBytes {
+            Logger.error("Image size is too large: \(response.expectedContentLength) > \(maxBytes)")
+            return false
+        }
+        return true
+    }
+
+    private func collectImageData(
+        _ bytes: URLSession.AsyncBytes,
+        expectedLength: Int64,
+        maxBytes: Int64
+    ) async throws -> Data? {
+        var data = Data()
+        if expectedLength > 0 {
+            data.reserveCapacity(Int(expectedLength))
+        }
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count > maxBytes {
+                Logger.error("Image size is too large: \(expectedLength) > \(maxBytes)")
+                return nil
+            }
+        }
+        guard !data.isEmpty else {
+            Logger.error("Image is empty or invalid: \(expectedLength)")
+            return nil
+        }
+        return data
     }
 }
