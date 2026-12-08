@@ -94,7 +94,7 @@ struct SidebarItemRow<Item: SidebarItem>: View {
                 if let platformImage = PlatformImage(data: data) {
                     Image(platformImage: platformImage)
                         .resizable()
-                        .aspectRatio(contentMode: .fill)
+                        .scaledToFill()
                 } else {
                     symbolView(item.icon ?? Icons.musicNoteList)
                 }

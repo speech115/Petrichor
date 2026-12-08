@@ -3,7 +3,6 @@ import SwiftUI
 import AppKit
 
 struct IconOnlyDropdown<Item: Hashable>: View {
-
     let items: [Item]
     @Binding var selection: Item
     let iconProvider: (Item) -> String

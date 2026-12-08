@@ -102,7 +102,7 @@ struct CrossfadeArtwork: View {
                 .overlay {
                     Image(platformImage: image)
                         .resizable()
-                        .aspectRatio(contentMode: .fill)
+                        .scaledToFill()
                 }
                 .clipped()
         }
@@ -164,7 +164,7 @@ struct CrossfadeArtwork: View {
         return "\(artwork.trackID)#\(data.count)@\(Int(maxPixelSize.rounded(.up)))"
     }
 
-    private nonisolated static func downsample(_ data: Data, maxPixelSize: CGFloat) -> CGImage? {
+    nonisolated private static func downsample(_ data: Data, maxPixelSize: CGFloat) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,

@@ -7,8 +7,13 @@ struct SearchPage: View {
     @EnvironmentObject var libraryManager: LibraryManager
     @EnvironmentObject var playlistManager: PlaylistManager
 
-    /// Flips to true when ⌘F asks for the cursor in the field.
-    var shouldFocusField = false
+    enum FieldFocus: Equatable {
+        case automatic
+        case searchField(UUID)
+    }
+
+    /// Transitions to `.searchField` when ⌘F asks for the cursor in the field.
+    var fieldFocus: FieldFocus = .automatic
     let onOpen: (any Entity) -> Void
 
     @State private var selectedTrackID: String?
@@ -116,12 +121,12 @@ struct SearchPage: View {
             prompt: Text("Library")
         )
         .onAppear {
-            if shouldFocusField {
+            if case .searchField = fieldFocus {
                 isSearchPresented = true
             }
         }
-        .onChange(of: shouldFocusField) { _, shouldFocus in
-            if shouldFocus {
+        .onChange(of: fieldFocus) { _, newFocus in
+            if case .searchField = newFocus {
                 isSearchPresented = true
             }
         }

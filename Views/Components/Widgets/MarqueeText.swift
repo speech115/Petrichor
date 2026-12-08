@@ -3,7 +3,6 @@ import SwiftUI
 import AppKit
 
 struct MarqueeText: View {
-
     let text: String
     let font: Font
     let color: Color
@@ -151,24 +150,8 @@ private class MarqueeNSView: NSView {
         let startX = textWidth / 2
         let endX = -scrollDistance + textWidth / 2
         
-        animation.values = [
-            startX,
-            startX,
-            endX,
-            endX,
-            startX,
-            startX
-        ]
-        
-        animation.keyTimes = [
-            0.0,
-            0.1,
-            0.45,
-            0.55,
-            0.9,
-            1.0
-        ]
-        
+        animation.values = [startX, startX, endX, endX, startX, startX]
+        animation.keyTimes = [0.0, 0.1, 0.45, 0.55, 0.9, 1.0]
         animation.timingFunctions = [
             CAMediaTimingFunction(name: .linear),
             CAMediaTimingFunction(name: .easeInEaseOut),
