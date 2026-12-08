@@ -134,7 +134,6 @@ extension PlaybackManager {
     /// Syncs app state to an engine-driven advance - the engine moved to the next
     /// entry on its own. The audio is already playing.
     func handleEngineAdvance(to entryId: AudioEntryId, track: Track) {
-        restoredUITrack = nil
         currentTrack = track
         currentFullTrack = nil
         currentEntryId = entryId
@@ -168,8 +167,7 @@ extension PlaybackManager {
     /// Seats `track` as the playback subject and fires the per-track side effects.
     /// The single definition of what it means for a track to become current.
     func adoptCurrentEntry(_ entryId: AudioEntryId, track: Track, at position: Double = 0) {
-        pendingPlayOnRestore = false
-        restoredUITrack = nil
+        pendingStart = .none
         restoredPosition = 0
         currentTrack = track
         currentFullTrack = nil
@@ -264,7 +262,7 @@ extension PlaybackManager {
     private func beginEngineSession(
         _ entries: [QueueEntry], startingAt index: Int, entryId: AudioEntryId, resumeAt: Double
     ) {
-        pendingRestoreResume = resumeAt > 0 ? (entryId, resumeAt) : nil
+        pendingStart = resumeAt > 0 ? .resumeWhenPaused(entryId, at: resumeAt) : .none
         // Replacing a *paused* session in place hands the incoming track the outgoing
         // one's transport position; while playing, in-place keeps the switch seamless.
         if resumeAt == 0, audioPlayer.state == .paused {
@@ -282,7 +280,7 @@ extension PlaybackManager {
         }
 
         clearInjectedNext()
-        pendingRestoreResume = nil
+        pendingStart = .none
         adoptCurrentEntry(mirror[index].entryId, track: playlistManager.currentQueue[index])
         audioPlayer.playQueueEntry(at: engineIndex)
         Logger.info("Jumped to queue entry: \(playlistManager.currentQueue[index].title)")

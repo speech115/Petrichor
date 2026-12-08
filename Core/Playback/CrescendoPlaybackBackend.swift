@@ -1,9 +1,9 @@
 //
 // CrescendoPlaybackBackend
 //
-// The Crescendo-backed `PlaybackBackend`. It wraps `CrescendoPlayer` and reports
-// events to the `PlaybackEngine` facade. This is the only playback file that
-// imports Crescendo.
+// The macOS `PlaybackEngine`. It wraps `CrescendoPlayer` and reports its
+// callbacks as `PlaybackEvent`s. This is the only playback file that imports
+// Crescendo.
 //
 // Concurrency: `PlaybackBackend` is `@MainActor`, and so is this backend by
 // conformance; `CrescendoPlayer` and `CrescendoPlayerDelegate` are `@MainActor`
@@ -16,7 +16,7 @@ import Foundation
 final class CrescendoPlaybackBackend: PlaybackBackend, CrescendoPlayerDelegate {
     // MARK: - Backend Surface
 
-    weak var backendDelegate: PlaybackBackendDelegate?
+    var onEvent: (PlaybackEvent) -> Void = { _ in }
 
     var volume: Float {
         get { player.volume }
@@ -54,14 +54,18 @@ final class CrescendoPlaybackBackend: PlaybackBackend, CrescendoPlayerDelegate {
 
     private let player: CrescendoPlayer
 
-    // Effects state. Crescendo applies all effects as property sets, so there is
-    // no graph to build; we keep the user-facing state here and push it down.
-    private var eqEnabled = false
-    private var currentEQGains = [Float](repeating: 0, count: 10)
-    private var stereoWideningEnabled = false
-    private var userPreampGain: Float = 0
-
-    private static let flatEQGains = [Float](repeating: 0, count: 10)
+    /// Crescendo applies every effect as a property set, so there is no graph to
+    /// build: each change pushes the whole value down.
+    var effects = AudioEffects() {
+        didSet {
+            // Crescendo's width is mid/side (1.0 neutral); SFB used a Haas delay.
+            player.stereoWidth = effects.stereoWidening ? 2.0 : 1.0
+            // Disabled EQ is flat gains, not `effectsEnabled`, which would also
+            // bypass preamp and width.
+            player.equalizerGains = effects.engineGains
+            player.preampGain = effects.enginePreamp
+        }
+    }
 
     // MARK: - Initialization
 
@@ -77,11 +81,9 @@ final class CrescendoPlaybackBackend: PlaybackBackend, CrescendoPlayerDelegate {
         installLogBridge()
     }
 
-    // MARK: - Playback Control
-
     // MARK: - Queue
 
-    func setQueue(_ entries: [QueueEntry], startingAt index: Int, startPaused: Bool) {
+    func setQueue(_ entries: [QueueEntry], startingAt index: Int, startPaused: Bool = false) {
         let mapped = entries.map { CrescendoQueueEntry(url: $0.url, entryId: CrescendoEntryId(id: $0.entryId.id)) }
         player.setQueue(mapped, startingAt: index, startPaused: startPaused)
     }
@@ -114,7 +116,7 @@ final class CrescendoPlaybackBackend: PlaybackBackend, CrescendoPlayerDelegate {
         player.clearQueue()
     }
 
-    func playQueueEntry(at index: Int, startPaused: Bool) {
+    func playQueueEntry(at index: Int, startPaused: Bool = false) {
         player.play(at: index, startPaused: startPaused)
     }
 
@@ -141,69 +143,11 @@ final class CrescendoPlaybackBackend: PlaybackBackend, CrescendoPlayerDelegate {
     func pause() { player.pause() }
     func resume() { player.resume() }
     func stop() { player.stop() }
-    func togglePlayPause() { player.togglePlayPause() }
 
     @discardableResult
     func seek(to time: Double) -> Bool {
         guard time >= 0 else { return false }
         return player.seek(to: time)
-    }
-
-    // MARK: - Audio Effects
-
-    func setStereoWidening(enabled: Bool) {
-        stereoWideningEnabled = enabled
-        // Crescendo uses a mid/side width (1.0 neutral); SFB used a Haas delay, so
-        // the two engines sound slightly different here.
-        player.stereoWidth = enabled ? 2.0 : 1.0
-    }
-
-    func isStereoWideningEnabled() -> Bool { stereoWideningEnabled }
-
-    func setEQEnabled(_ enabled: Bool) {
-        eqEnabled = enabled
-        pushEQGains()
-        pushEffectivePreamp()
-    }
-
-    func isEQEnabled() -> Bool { eqEnabled }
-
-    func applyEQPreset(_ preset: EqualizerPreset) {
-        currentEQGains = preset.gains
-        pushEQGains()
-        pushEffectivePreamp()
-    }
-
-    func applyEQCustom(gains: [Float]) {
-        guard gains.count == 10 else {
-            Logger.warning("Equalizer gains array must contain exactly 10 values, got \(gains.count)")
-            return
-        }
-        currentEQGains = gains
-        pushEQGains()
-        pushEffectivePreamp()
-    }
-
-    func setPreamp(_ gain: Float) {
-        userPreampGain = max(-12, min(12, gain))
-        pushEffectivePreamp()
-    }
-
-    func getPreamp() -> Float { userPreampGain }
-
-    // Disabled EQ is expressed as flat (all-zero) gains rather than Crescendo's
-    // `effectsEnabled`, which would bypass preamp and width too.
-    private func pushEQGains() {
-        let gains = eqEnabled ? currentEQGains : Self.flatEQGains
-        player.equalizerGains = gains
-    }
-
-    private func pushEffectivePreamp() {
-        let compensation = EqualizerHeadroomCompensation.gainOffset(
-            eqEnabled: eqEnabled,
-            gains: currentEQGains
-        )
-        player.preampGain = userPreampGain + compensation
     }
 
     // MARK: - Logging bridge
@@ -226,7 +170,7 @@ final class CrescendoPlaybackBackend: PlaybackBackend, CrescendoPlayerDelegate {
     // MARK: - CrescendoPlayerDelegate
 
     func playerDidStartPlaying(_ player: CrescendoPlayer, entryId: CrescendoEntryId) {
-        backendDelegate?.backendDidStartPlaying(with: AudioEntryId(id: entryId.id))
+        onEvent(.started(AudioEntryId(id: entryId.id)))
     }
 
     func playerDidChangeState(
@@ -234,7 +178,7 @@ final class CrescendoPlaybackBackend: PlaybackBackend, CrescendoPlayerDelegate {
         from oldState: CrescendoPlayerState,
         to newState: CrescendoPlayerState
     ) {
-        backendDelegate?.backendStateChanged(with: Self.mapState(newState), previous: Self.mapState(oldState))
+        onEvent(.stateChanged(from: Self.mapState(oldState), to: Self.mapState(newState)))
     }
 
     func playerDidFinishPlaying(
@@ -244,20 +188,11 @@ final class CrescendoPlaybackBackend: PlaybackBackend, CrescendoPlayerDelegate {
         progress: TimeInterval,
         duration: TimeInterval
     ) {
-        backendDelegate?.backendDidFinishPlaying(
-            entryId: AudioEntryId(id: entryId.id),
-            stopReason: Self.mapStopReason(reason),
-            progress: progress,
-            duration: duration
-        )
+        onEvent(.finished(AudioEntryId(id: entryId.id), Self.mapStopReason(reason)))
     }
 
     func playerDidEncounterError(_ player: CrescendoPlayer, error: CrescendoError, entryId: CrescendoEntryId?) {
-        backendDelegate?.backendUnexpectedError(error: Self.mapError(error))
-    }
-
-    func playerDidFinishBuffering(_ player: CrescendoPlayer, entryId: CrescendoEntryId) {
-        backendDelegate?.backendDidFinishBuffering(with: AudioEntryId(id: entryId.id))
+        onEvent(.failed(Self.mapError(error)))
     }
 
     func playerDidSkipQueueEntry(
@@ -267,7 +202,7 @@ final class CrescendoPlaybackBackend: PlaybackBackend, CrescendoPlayerDelegate {
         reason: CrescendoError
     ) {
         Logger.warning("Crescendo skipped \(url.lastPathComponent): \(reason.localizedDescription)")
-        backendDelegate?.backendDidSkipQueueEntry(entryId: AudioEntryId(id: entryId.id))
+        onEvent(.skipped(AudioEntryId(id: entryId.id)))
     }
 
     // MARK: - Mapping

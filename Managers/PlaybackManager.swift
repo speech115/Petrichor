@@ -90,7 +90,7 @@ final class PlaybackPresentationObservation: ObservableObject {
 @MainActor
 class PlaybackManager: NSObject, ObservableObject {
     let playbackProgressState = PlaybackProgressState()
-    
+
     // MARK: - Published Properties
 
     @Published var currentTrack: Track? {
@@ -121,34 +121,45 @@ class PlaybackManager: NSObject, ObservableObject {
             audioPlayer.volume = volume
         }
     }
-    @Published var restoredUITrack: Track?
     let rowObservation = PlaybackRowObservation()
     lazy var availabilityObservation = PlaybackAvailabilityObservation(manager: self)
     lazy var presentationObservation = PlaybackPresentationObservation(manager: self)
 
     // MARK: - Private Properties
-    
+
     let audioPlayer: PlaybackEngine
     var currentFullTrack: FullTrack?
     private var progressUpdateTimer: DispatchSourceTimer?
-    private var fineProgressSampling = false
-    // Reference count of views requesting fine sampling (e.g. main-window and
-    // mini-player lyrics can be visible at once); sampling stays fine while > 0.
+    /// Views requesting fine progress sampling (main-window and mini-player lyrics
+    /// can be visible at once); sampling stays fine while any are.
     private var fineSamplingConsumers = 0
     // Detects a pinned engine position (see watchProgressForFreeze).
     private let progressFreezeWatchdog = ProgressFreezeWatchdog()
     var restoredPosition: Double = 0
 
-    /// Position to seek to and resume from once a restored track settles in
-    /// `.paused` (see `audioPlayerStateChanged`). Deferring to that transition
-    /// instead of a fixed delay ensures the asset is open before the resume lands,
-    /// avoiding the stuck-paused race on the async Crescendo backend. Carries the
-    /// entry identity so a normal user-pause never trips the restore.
-    var pendingRestoreResume: (entryId: AudioEntryId, position: Double)?
+    /// A start the engine cannot take yet. The two cases never overlap: the latch
+    /// is released by the adoption that queues the resume.
+    enum PendingStart: Equatable {
+        case none
+        /// Play pressed before the restored track finished loading; honored by
+        /// `prepareTrackForRestoration` once the track lands.
+        case playWhenLoaded
+        /// Seek and resume once this entry's paused load settles in `.paused`.
+        /// Waiting for that transition instead of a fixed delay ensures the asset
+        /// is open before the resume lands (the stuck-paused race on the async
+        /// Crescendo backend); the entry identity keeps a user pause from tripping it.
+        case resumeWhenPaused(AudioEntryId, at: Double)
+    }
 
-    /// Play pressed before the restored track finished loading; honored by
-    /// `prepareTrackForRestoration` once the track lands.
-    var pendingPlayOnRestore = false
+    var pendingStart = PendingStart.none
+
+    /// Sound settings; every change reaches the engine and `UserDefaults`.
+    var effects = AudioEffects() {
+        didSet {
+            audioPlayer.effects = effects
+            effects.save(to: .standard)
+        }
+    }
 
     // MARK: - Engine queue mirror
 
@@ -180,9 +191,9 @@ class PlaybackManager: NSObject, ObservableObject {
         /// The `currentQueue` position this entry occupies once it starts.
         let standsInFor: Int
     }
-    
+
     // MARK: - Dependencies
-    
+
     let libraryManager: LibraryManager
     let playlistManager: PlaylistManager
     // Transport commands only; the engine publishes the Now Playing info tile.
@@ -195,14 +206,15 @@ class PlaybackManager: NSObject, ObservableObject {
         self.playlistManager = playlistManager
         self.remoteCommandManager = RemoteCommandManager()
         self.audioPlayer = PlaybackEngine()
-        
+
         super.init()
-        
-        self.audioPlayer.delegate = self
+
+        self.audioPlayer.onEvent = { [weak self] in self?.handle($0) }
         self.audioPlayer.volume = volume
-        
+        self.audioPlayer.effects = AudioEffects(defaults: .standard)
+        self.effects = audioPlayer.effects
+
         startProgressUpdateTimer()
-        restoreAudioEffectsSettings()
         observeRepeatModeForLookahead()
     }
 
@@ -211,9 +223,9 @@ class PlaybackManager: NSObject, ObservableObject {
         audioPlayer.stop()
         progressUpdateTimer?.cancel()
     }
-    
+
     // MARK: - Player State Management
-    
+
     func restoreUIState(_ uiState: PlaybackUIState) {
         var tempTrack = Track(url: URL(fileURLWithPath: "/restored"))
         tempTrack.title = uiState.trackTitle
@@ -221,16 +233,13 @@ class PlaybackManager: NSObject, ObservableObject {
         tempTrack.album = uiState.trackAlbum
         tempTrack.albumArtworkData = uiState.artworkData
         tempTrack.duration = uiState.trackDuration
-        
-        restoredUITrack = tempTrack
+
         currentTrack = tempTrack
         restoredPosition = uiState.playbackPosition
         volume = uiState.volume
     }
-    
-    func prepareTrackForRestoration(_ track: Track, at position: Double) {
-        restoredUITrack = nil
 
+    func prepareTrackForRestoration(_ track: Track, at position: Double) {
         Task {
             do {
                 guard let fullTrack = try await track.fullTrack(using: libraryManager.databaseManager.dbQueue) else {
@@ -251,9 +260,9 @@ class PlaybackManager: NSObject, ObservableObject {
                     self.currentTime = position
                     self.enrichCurrentTrackArtwork(track, publishingMetadata: false)
 
-                    if self.pendingPlayOnRestore {
+                    if self.pendingStart == .playWhenLoaded {
                         // Play was pressed while this fetch was in flight; honor it now
-                        self.pendingPlayOnRestore = false
+                        self.pendingStart = .none
                         self.startPlayback(of: fullTrack, lightweightTrack: track)
                     } else {
                         self.isPlaying = false
@@ -282,25 +291,24 @@ class PlaybackManager: NSObject, ObservableObject {
     func dropRestoredTile() {
         abandonPendingPlayOnRestore()
         guard !hasEngineSession, currentTrack?.trackId == nil else { return }
-        restoredUITrack = nil
         currentTrack = nil
     }
 
     /// Resets a latched play when the restore it was waiting on failed.
     func abandonPendingPlayOnRestore() {
-        guard pendingPlayOnRestore else { return }
-        pendingPlayOnRestore = false
+        guard pendingStart == .playWhenLoaded else { return }
+        pendingStart = .none
         isPlaying = false
     }
-    
+
     // MARK: - Playback Controls
-    
+
     /// Whether playback is on: the engine plays, or Play is latched while a
     /// restored track loads. The engine's live state, never the cached
     /// `isPlaying`, which a missed engine event can leave stale: a toggle
     /// that read the cache restarted a playing track instead of pausing it.
     var isPlaybackOn: Bool {
-        audioPlayer.state == .playing || pendingPlayOnRestore
+        audioPlayer.state == .playing || pendingStart == .playWhenLoaded
     }
 
     func togglePlayPause() {
@@ -328,7 +336,7 @@ class PlaybackManager: NSObject, ObservableObject {
             startPlayback(of: fullTrack, lightweightTrack: track)
         } else if currentTrack != nil {
             // Restored track still loading; resume() would no-op, so latch the intent
-            pendingPlayOnRestore = true
+            pendingStart = .playWhenLoaded
         } else {
             audioPlayer.resume()
         }
@@ -337,8 +345,7 @@ class PlaybackManager: NSObject, ObservableObject {
 
     /// Pauses playback, including a Play latched while a restored track loads.
     func pause() {
-        pendingPlayOnRestore = false
-        pendingRestoreResume = nil
+        pendingStart = .none
         audioPlayer.pause()
         syncTransportState()
     }
@@ -358,8 +365,11 @@ class PlaybackManager: NSObject, ObservableObject {
             shown = true
         case .paused, .stopped:
             // A restore-resume settles in `.paused` right before it plays.
-            shown = pendingPlayOnRestore
-                || (pendingRestoreResume != nil && pendingRestoreResume?.entryId == currentEntryId)
+            switch pendingStart {
+            case .none: shown = false
+            case .playWhenLoaded: shown = true
+            case .resumeWhenPaused(let entryId, _): shown = entryId == currentEntryId
+            }
         case .ready:
             // Loading: the next callback settles it.
             return
@@ -389,7 +399,7 @@ class PlaybackManager: NSObject, ObservableObject {
             currentTime = audioPlayer.currentPlaybackProgress
         }
     }
-    
+
     func stop() {
         haltPlayback()
         restoredPosition = 0
@@ -402,7 +412,7 @@ class PlaybackManager: NSObject, ObservableObject {
     func stopGracefully() {
         audioPlayer.stop()
         isPlaying = false
-        pendingPlayOnRestore = false
+        pendingStart = .none
         Logger.info("Playback stopped gracefully")
     }
 
@@ -417,9 +427,9 @@ class PlaybackManager: NSObject, ObservableObject {
         injectedNext = nil
         currentTime = 0
         isPlaying = false
-        pendingPlayOnRestore = false
+        pendingStart = .none
     }
-    
+
     func seekTo(time: Double) {
         // Clamp seek position to the engine's actual duration to prevent seek
         // errors when the DB-stored duration differs from the actual track
@@ -430,7 +440,7 @@ class PlaybackManager: NSObject, ObservableObject {
         audioPlayer.seek(to: clampedTime)
         currentTime = clampedTime
         restoredPosition = clampedTime
-        
+
         NotificationCenter.default.post(
             name: NSNotification.Name("PlayerDidSeek"),
             object: nil,
@@ -516,81 +526,9 @@ class PlaybackManager: NSObject, ObservableObject {
             playlistManager: playlistManager
         )
     }
-    
-    // MARK: - Audio Effects
 
-    /// Enable or disable stereo widening effect
-    /// - Parameter enabled: true to enable, false to disable
-    func setStereoWidening(enabled: Bool) {
-        audioPlayer.setStereoWidening(enabled: enabled)
-        UserDefaults.standard.set(enabled, forKey: "stereoWideningEnabled")
-        Logger.info("Stereo widening \(enabled ? "enabled" : "disabled") via PlaybackManager")
-    }
-
-    /// Check if stereo widening is currently enabled
-    /// - Returns: true if enabled, false otherwise
-    func isStereoWideningEnabled() -> Bool {
-        audioPlayer.isStereoWideningEnabled()
-    }
-
-    /// Enable or disable the equalizer
-    /// - Parameter enabled: true to enable, false to disable
-    func setEQEnabled(_ enabled: Bool) {
-        audioPlayer.setEQEnabled(enabled)
-        UserDefaults.standard.set(enabled, forKey: "eqEnabled")
-        Logger.info("EQ \(enabled ? "enabled" : "disabled") via PlaybackManager")
-    }
-
-    /// Check if EQ is currently enabled
-    /// - Returns: true if enabled, false otherwise
-    func isEQEnabled() -> Bool {
-        audioPlayer.isEQEnabled()
-    }
-
-    /// Apply an EQ preset
-    /// - Parameter preset: The EqualizerPreset to apply
-    func applyEQPreset(_ preset: EqualizerPreset) {
-        audioPlayer.applyEQPreset(preset)
-        if preset != .flat && !audioPlayer.isEQEnabled() {
-            setEQEnabled(true)
-        }
-        UserDefaults.standard.set(preset.rawValue, forKey: "eqPreset")
-        Logger.info("Applied EQ preset: \(preset.displayName) via PlaybackManager")
-    }
-
-    /// Apply custom EQ gains
-    /// - Parameter gains: Array of 10 Float values in dB
-    func applyEQCustom(gains: [Float]) {
-        guard gains.count == 10 else {
-            Logger.warning("Invalid EQ gains array size: \(gains.count), expected 10")
-            return
-        }
-        
-        audioPlayer.applyEQCustom(gains: gains)
-        if !audioPlayer.isEQEnabled() {
-            setEQEnabled(true)
-        }
-        UserDefaults.standard.set(gains, forKey: "customEQGains")
-        UserDefaults.standard.set("custom", forKey: "eqPreset")
-        Logger.info("Applied custom EQ gains via PlaybackManager")
-    }
-    
-    /// Set the preamp gain
-    /// - Parameter gain: Gain value in dB, range -12 to +12
-    func setPreamp(_ gain: Float) {
-        audioPlayer.setPreamp(gain)
-        UserDefaults.standard.set(gain, forKey: "preampGain")
-        Logger.info("Preamp set to \(gain) dB via PlaybackManager")
-    }
-
-    /// Get the current preamp gain
-    /// - Returns: Current preamp gain in dB
-    func getPreamp() -> Float {
-        audioPlayer.getPreamp()
-    }
-    
     // MARK: - Private Methods
-    
+
     private func startPlayback(of fullTrack: FullTrack, lightweightTrack: Track) {
         // Hand the restore/watchdog position over explicitly (see startQueue's resumeAt).
         let resumeAt = restoredPosition
@@ -612,12 +550,12 @@ class PlaybackManager: NSObject, ObservableObject {
 
     private func startProgressUpdateTimer() {
         progressUpdateTimer?.cancel()
-        
+
         let timer = DispatchSource.makeTimerSource(queue: .main)
         // 1s by default; 0.5s only while the lyrics view is open (it needs finer
         // line timing). Sampling faster than 1s otherwise just doubles UI
         // re-renders for no benefit, so it's scoped to when lyrics are visible.
-        let seconds: Double = fineProgressSampling ? 0.5 : 1
+        let seconds: Double = fineSamplingConsumers > 0 ? 0.5 : 1
         timer.schedule(
             deadline: .now(),
             repeating: .milliseconds(Int(seconds * 1000)),
@@ -637,7 +575,7 @@ class PlaybackManager: NSObject, ObservableObject {
             self.watchProgressForFreeze(sampled)
             // No Now Playing work here - the engine anchors elapsed and rate itself.
         }
-        
+
         timer.resume()
         progressUpdateTimer = timer
     }
@@ -648,58 +586,10 @@ class PlaybackManager: NSObject, ObservableObject {
     /// mini player) don't disable sampling out from under each other; called by
     /// each lyrics view on appear (`true`) / disappear (`false`).
     func setFineProgressSampling(_ enabled: Bool) {
-        if enabled {
-            fineSamplingConsumers += 1
-        } else {
-            fineSamplingConsumers = max(0, fineSamplingConsumers - 1)
-        }
-
-        let shouldSampleFine = fineSamplingConsumers > 0
-        guard shouldSampleFine != fineProgressSampling else { return }
-        fineProgressSampling = shouldSampleFine
+        let wasFine = fineSamplingConsumers > 0
+        fineSamplingConsumers = max(0, fineSamplingConsumers + (enabled ? 1 : -1))
+        guard (fineSamplingConsumers > 0) != wasFine else { return }
         startProgressUpdateTimer()
-    }
-
-    /// Restore audio effects settings from UserDefaults
-    private func restoreAudioEffectsSettings() {
-        // Restore stereo widening
-        let stereoWideningEnabled = UserDefaults.standard.bool(forKey: "stereoWideningEnabled")
-        if stereoWideningEnabled {
-            audioPlayer.setStereoWidening(enabled: true)
-            Logger.info("Restored stereo widening: enabled")
-        }
-        
-        // Restore EQ enabled state
-        let eqEnabled = UserDefaults.standard.bool(forKey: "eqEnabled")
-        if eqEnabled {
-            audioPlayer.setEQEnabled(true)
-            Logger.info("Restored EQ: enabled")
-        }
-        
-        // Restore EQ preset or custom gains
-        if let presetRawValue = UserDefaults.standard.string(forKey: "eqPreset") {
-            if presetRawValue == "custom" {
-                // Restore custom gains
-                if let customGains = UserDefaults.standard.array(forKey: "customEQGains") as? [Float],
-                   customGains.count == 10 {
-                    audioPlayer.applyEQCustom(gains: customGains)
-                    Logger.info("Restored custom EQ gains")
-                }
-            } else {
-                // Restore preset
-                if let preset = EqualizerPreset(rawValue: presetRawValue) {
-                    audioPlayer.applyEQPreset(preset)
-                    Logger.info("Restored EQ preset: \(preset.displayName)")
-                }
-            }
-        }
-        
-        // Restore preamp gain
-        if UserDefaults.standard.object(forKey: "preampGain") != nil {
-            let preampGain = UserDefaults.standard.float(forKey: "preampGain")
-            audioPlayer.setPreamp(preampGain)
-            Logger.info("Restored preamp: \(preampGain) dB")
-        }
     }
 }
 
@@ -773,10 +663,29 @@ private extension PlaybackManager {
     }
 }
 
-// MARK: - AudioPlayerDelegate
+// MARK: - Engine events
 
-extension PlaybackManager: @MainActor AudioPlayerDelegate {
-    func audioPlayerDidStartPlaying(with entryId: AudioEntryId) {
+extension PlaybackManager {
+    func handle(_ event: PlaybackEvent) {
+        switch event {
+        case .started(let entryId): engineStarted(entryId)
+        case let .stateChanged(previous, newState): engineStateChanged(to: newState, from: previous)
+        case let .finished(entryId, reason): engineFinished(entryId, reason: reason)
+        case .failed(let error):
+            Logger.error("Audio player error: \(error.localizedDescription)")
+            NotificationManager.shared.addMessage(.error, String(localized: "Playback error: \(error.localizedDescription)"))
+        case .skipped(let entryId):
+            // The engine drops an entry it cannot decode and primes the one after it,
+            // so the boundary stays gapless. Drop it from the app queue too: leaving
+            // the row would make the two queues differ in membership, which every
+            // later edit and the shuffle read-back both assume cannot happen.
+            dropSkippedEntry(entryId)
+            Logger.warning("Engine skipped an undecodable queue entry: \(entryId.id)")
+            primeRepeatLookahead()
+        }
+    }
+
+    private func engineStarted(_ entryId: AudioEntryId) {
         if let injected = self.injectedNext, injected.entryId == entryId {
             // A repeat lookahead started; fold it into the mirror, then treat it
             // like any other engine-driven advance.
@@ -801,30 +710,29 @@ extension PlaybackManager: @MainActor AudioPlayerDelegate {
         }
         self.currentTime = self.audioPlayer.currentPlaybackProgress
         Logger.info("Track started playing: \(entryId.id)")
-        
     }
-    
-    func audioPlayerStateChanged(with newState: AudioPlayerState, previous: AudioPlayerState) {
+
+    private func engineStateChanged(to newState: AudioPlayerState, from previous: AudioPlayerState) {
         self.syncTransportState(engineState: newState)
 
         // Finish a deferred restore-resume: the startPaused load has now
         // settled in `.paused`, so the asset is open and the seek+resume is
         // safe. Guarded by entry identity so an unrelated pause never trips it.
         if newState == .paused,
-           let pending = self.pendingRestoreResume,
-           pending.entryId == self.currentEntryId {
-            self.pendingRestoreResume = nil
+           case let .resumeWhenPaused(entryId, position) = self.pendingStart,
+           entryId == self.currentEntryId {
+            self.pendingStart = .none
             // startPaused adopts without a start callback, so restored tiles
             // publish here.
             if let track = self.currentTrack {
                 self.publishNowPlayingMetadata(for: track)
             }
-            if self.audioPlayer.seek(to: pending.position) {
-                self.currentTime = pending.position
+            if self.audioPlayer.seek(to: position) {
+                self.currentTime = position
                 self.audioPlayer.resume()
-        Logger.info("Resumed restored playback from \(pending.position)s")
-            } else if let engineIndex = self.audioPlayer.queueIndex(of: pending.entryId) {
-        Logger.warning("Restore seek failed, starting from beginning")
+                Logger.info("Resumed restored playback from \(position)s")
+            } else if let engineIndex = self.audioPlayer.queueIndex(of: entryId) {
+                Logger.warning("Restore seek failed, starting from beginning")
                 self.currentTime = 0
                 self.audioPlayer.playQueueEntry(at: engineIndex)
             }
@@ -841,15 +749,9 @@ extension PlaybackManager: @MainActor AudioPlayerDelegate {
         }
 
         Logger.info("Player state changed: \(previous) → \(newState)")
-        
     }
-    
-    func audioPlayerDidFinishPlaying(
-        entryId: AudioEntryId,
-        stopReason: AudioPlayerStopReason,
-        progress: Double,
-        duration: Double
-    ) {
+
+    private func engineFinished(_ entryId: AudioEntryId, reason stopReason: AudioPlayerStopReason) {
         // Credit the track that actually finished, resolved by entry id: on a
         // gapless advance currentTrack may already be the next track.
         // Resolve before forgetting, and only forget entries the mirror does not
@@ -895,24 +797,6 @@ extension PlaybackManager: @MainActor AudioPlayerDelegate {
             Logger.error("Playback finished with error")
             NotificationManager.shared.addMessage(.error, String(localized: "Playback error occurred"))
         }
-        
-    }
-    
-    func audioPlayerUnexpectedError(error: AudioPlayerError) {
-        Logger.error("Audio player error: \(error.localizedDescription)")
-        NotificationManager.shared.addMessage(.error, String(localized: "Playback error: \(error.localizedDescription)"))
-        
-    }
-
-    func audioPlayerDidSkipQueueEntry(entryId: AudioEntryId) {
-        // The engine drops an entry it cannot decode and primes the one after it,
-        // so the boundary stays gapless. Drop it from the app queue too: leaving
-        // the row would make the two queues differ in membership, which every
-        // later edit and the shuffle read-back both assume cannot happen.
-        self.dropSkippedEntry(entryId)
-        Logger.warning("Engine skipped an undecodable queue entry: \(entryId.id)")
-        self.primeRepeatLookahead()
-        
     }
 
     /// Whether the engine still has an entry queued after the current one - either a

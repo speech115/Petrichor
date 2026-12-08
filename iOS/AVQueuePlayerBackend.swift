@@ -44,7 +44,9 @@ private enum AVFoundationEvent: Sendable {
 
 @MainActor
 final class AVQueuePlayerBackend: NSObject, PlaybackBackend {
-    weak var backendDelegate: PlaybackBackendDelegate?
+    var onEvent: (PlaybackEvent) -> Void = { _ in }
+    /// Kept for the shared surface; iOS has no effects chain.
+    var effects = AudioEffects()
 
     /// Replaced after a media services reset: the old instance fails every
     /// item it is given from then on.
@@ -169,7 +171,7 @@ final class AVQueuePlayerBackend: NSObject, PlaybackBackend {
 
     var hasQueuedSuccessor: Bool { currentIndex + 1 < entries.count }
 
-    func setQueue(_ newEntries: [QueueEntry], startingAt index: Int, startPaused: Bool) {
+    func setQueue(_ newEntries: [QueueEntry], startingAt index: Int, startPaused: Bool = false) {
         entries = newEntries
         currentIndex = newEntries.isEmpty ? 0 : max(0, min(index, newEntries.count - 1))
         rebuildPlayerItems(startPaused: startPaused)
@@ -248,7 +250,7 @@ final class AVQueuePlayerBackend: NSObject, PlaybackBackend {
         notifyStateIfChanged()
     }
 
-    func playQueueEntry(at index: Int, startPaused: Bool) {
+    func playQueueEntry(at index: Int, startPaused: Bool = false) {
         guard entries.indices.contains(index) else { return }
         currentIndex = index
         rebuildPlayerItems(startPaused: startPaused)
@@ -380,7 +382,7 @@ final class AVQueuePlayerBackend: NSObject, PlaybackBackend {
 
     /// AVQueuePlayer сам переходит на следующий элемент без паузы. Смена
     /// `currentItem` — единственный сигнал о том, что следующий трек
-    /// заиграл, поэтому `backendDidStartPlaying` шлётся отсюда. Конец трека
+    /// заиграл, поэтому `.started` шлётся отсюда. Конец трека
     /// сюда НЕ попадает: он наблюдается через `didPlayToEndTimeNotification`
     /// (см. `handleItemEnded`), который приходит до перехода и не путается с
     /// нашим собственным сбросом очереди.
@@ -406,8 +408,7 @@ final class AVQueuePlayerBackend: NSObject, PlaybackBackend {
         }
         currentIndex = index
         let started = entries[index].entryId
-        backendDelegate?.backendDidStartPlaying(with: started)
-        backendDelegate?.backendDidFinishBuffering(with: started)
+        onEvent(.started(started))
     }
 
     /// Catches the natural end of a track. Posted only for an item that
@@ -436,15 +437,7 @@ final class AVQueuePlayerBackend: NSObject, PlaybackBackend {
               let finishedEntryId = itemEntryMap[key],
               let finishedIndex = queueIndex(of: finishedEntryId),
               player.currentItem === item else { return }
-        let finishedSeconds = item.duration.seconds
-        let finishedDuration = finishedSeconds.isFinite ? finishedSeconds : 0
-
-        backendDelegate?.backendDidFinishPlaying(
-            entryId: finishedEntryId,
-            stopReason: .eof,
-            progress: 1.0,
-            duration: finishedDuration
-        )
+        onEvent(.finished(finishedEntryId, .eof))
 
         let nextIndex = finishedIndex + 1
         guard nextIndex < entries.count else {
@@ -523,7 +516,7 @@ final class AVQueuePlayerBackend: NSObject, PlaybackBackend {
         guard newState != previousState else { return }
         let previous = previousState
         previousState = newState
-        backendDelegate?.backendStateChanged(with: newState, previous: previous)
+        onEvent(.stateChanged(from: previous, to: newState))
     }
 
     /// `AVPlayer.TimeControlStatus` has no "stopped" case of its own - an empty
@@ -572,9 +565,8 @@ final class AVQueuePlayerBackend: NSObject, PlaybackBackend {
     /// corrupt/unsupported one, or any other AVFoundation load/playback
     /// failure - and drops it from the queue so a single bad file in a
     /// 2000+ track library doesn't stall the player. Reports through the
-    /// same two delegate calls `CrescendoPlaybackBackend` uses for this on
-    /// macOS: `backendUnexpectedError` for the error itself, then
-    /// `backendDidSkipQueueEntry` for the entry that got dropped.
+    /// same two events `CrescendoPlaybackBackend` uses for this on macOS:
+    /// `.failed` for the error itself, then `.skipped` for the dropped entry.
     private func handleItemFailure(key: ObjectIdentifier, notificationError: NSError?) {
         guard let item = itemObjectMap[key] else { return }
         guard !failedItemKeys.contains(key) else { return }
@@ -589,7 +581,7 @@ final class AVQueuePlayerBackend: NSObject, PlaybackBackend {
             return
         }
 
-        backendDelegate?.backendUnexpectedError(error: Self.mapPlaybackError(error))
+        onEvent(.failed(Self.mapPlaybackError(error)))
 
         guard let index = queueIndex(of: entryId) else {
             removeTracking(for: item)
@@ -605,7 +597,7 @@ final class AVQueuePlayerBackend: NSObject, PlaybackBackend {
         }
         currentIndex = min(currentIndex, max(0, entries.count - 1))
 
-        backendDelegate?.backendDidSkipQueueEntry(entryId: entryId)
+        onEvent(.skipped(entryId))
 
         player.remove(item)
         removeTracking(for: item)
@@ -688,10 +680,9 @@ final class AVQueuePlayerBackend: NSObject, PlaybackBackend {
         }
         return false
     }
-
 }
 
-// MARK: - Transport, Now Playing, Effects
+// MARK: - Transport, Now Playing
 
 extension AVQueuePlayerBackend {
     func pause() {
@@ -715,17 +706,6 @@ extension AVQueuePlayerBackend {
     func stop() {
         player.pause()
         clearQueue()
-    }
-
-    func togglePlayPause() {
-        if state == .playing {
-            wantsPlayback = false
-            player.pause()
-        } else {
-            startPlayer()
-        }
-        notifyStateIfChanged()
-        publishNowPlaying()
     }
 
     @discardableResult
@@ -806,15 +786,4 @@ extension AVQueuePlayerBackend {
             rate: Double(player.rate)
         )
     }
-
-    // MARK: - Audio Effects (unsupported on iOS)
-
-    func setStereoWidening(enabled: Bool) {}
-    func isStereoWideningEnabled() -> Bool { false }
-    func setEQEnabled(_ enabled: Bool) {}
-    func isEQEnabled() -> Bool { false }
-    func applyEQPreset(_ preset: EqualizerPreset) {}
-    func applyEQCustom(gains: [Float]) {}
-    func setPreamp(_ gain: Float) {}
-    func getPreamp() -> Float { 0 }
 }
