@@ -1,9 +1,8 @@
 //
 // DatabaseManager class extension
 //
-// This extension contains the data normalization methods which clean up any missing details in tracks,
-// isolate duplicate album names as well as update track metadata across different db tables for album,
-// artist, etc.
+// This extension contains artist, genre, and stats normalization helpers used during
+// library ingestion and rebuilds.
 //
 
 import Foundation
@@ -27,12 +26,10 @@ extension DatabaseManager {
     func findOrCreateArtist(_ name: String, in db: Database, cache: ScanLookupCache? = nil) throws -> Artist {
         let normalizedName = ArtistParser.normalizeArtistName(name)
 
-        // Check cache first
         if let cached = cache?.artists[normalizedName] {
             return cached
         }
 
-        // Try to find existing artist
         if let existing = try Artist
             .filter(Artist.Columns.normalizedName == normalizedName)
             .fetchOne(db) {
@@ -47,7 +44,6 @@ extension DatabaseManager {
             return canonical
         }
 
-        // Create new artist
         let artist = Artist(name: name)
         try artist.insert(db)
         cache?.artists[normalizedName] = artist
@@ -58,7 +54,6 @@ extension DatabaseManager {
     func processTrackArtists(_ track: FullTrack, in db: Database, cache: ScanLookupCache? = nil) throws {
         guard let trackId = track.trackId else { return }
 
-        // Process main artists
         if !track.artist.isEmpty && track.artist != "Unknown Artist" {
             try processArtistsForField(
                 track.artist,
@@ -69,7 +64,6 @@ extension DatabaseManager {
             )
         }
 
-        // Process composers
         if !track.composer.isEmpty && track.composer != "Unknown Composer" {
             try processArtistsForField(
                 track.composer,
@@ -116,276 +110,27 @@ extension DatabaseManager {
         var linkedArtistIds = Set<Int64>()
         for (index, artistName) in artistNames.enumerated() {
             let artist = try findOrCreateArtist(artistName, in: db, cache: cache)
-
             guard let artistId = artist.id, linkedArtistIds.insert(artistId).inserted else { continue }
 
-            // Create track-artist relationship
             let trackArtist = TrackArtist(
                 trackId: trackId,
                 artistId: artistId,
                 role: role,
                 position: index
             )
-
             try trackArtist.insert(db)
         }
     }
 
     /// Update artist artwork
     func updateArtistArtwork(_ artistId: Int64, artworkData: Data?, in db: Database) throws {
-        guard let artworkData = artworkData, !artworkData.isEmpty else { return }
+        guard let artworkData, !artworkData.isEmpty else { return }
 
-        // Only update if artist doesn't already have artwork
         guard let artist = try Artist.fetchOne(db, key: artistId),
               artist.artworkData == nil else { return }
         artist.artworkData = artworkData
         artist.artworkThumbnail = ImageUtils.makeThumbnail(from: artworkData, source: "artist: \(artist.name)")
         try artist.update(db)
-    }
-
-    // MARK: - Album Management
-
-    /// Find or create an album with better duplicate prevention
-    func findOrCreateAlbum(_ title: String, albumArtist: String?, in db: Database, cache: ScanLookupCache? = nil) throws -> Album {
-        let normalizedTitle = Album.normalizeTitle(title)
-        let normalizedArtistName = albumArtist.flatMap { artist in
-            (!artist.isEmpty && artist != "Unknown Artist") ? ArtistParser.normalizeArtistName(artist) : nil
-        }
-
-        // Check cache first
-        let cacheKey = ScanLookupCache.albumKey(normalizedTitle, normalizedArtistName)
-        if let cached = cache?.albums[cacheKey] {
-            return cached
-        }
-
-        // Resolve a merged-away album to its canonical album via alias (see DMMerge).
-        if let alias = try AlbumAlias.filter(AlbumAlias.Columns.normalizedKey == cacheKey).fetchOne(db),
-           let canonical = try Album.fetchOne(db, key: alias.canonicalAlbumId) {
-            cache?.albums[cacheKey] = canonical
-            return canonical
-        }
-
-        let query = Album.filter(Album.Columns.normalizedTitle == normalizedTitle)
-
-        if let albumArtist = albumArtist, !albumArtist.isEmpty, albumArtist != "Unknown Artist",
-           let normalizedArtist = normalizedArtistName {
-            if let artist = try Artist
-                .filter((Artist.Columns.name == albumArtist) || (Artist.Columns.normalizedName == normalizedArtist))
-                .fetchOne(db),
-               let artistId = artist.id {
-                // Album identity comes from the primary artist. A featured artist may own a
-                // separate album with the same title.
-                let albumIdsWithArtist = try AlbumArtist
-                    .filter(AlbumArtist.Columns.artistId == artistId)
-                    .filter(AlbumArtist.Columns.role == AlbumArtist.Role.primary)
-                    .filter(AlbumArtist.Columns.position == 0)
-                    .select(AlbumArtist.Columns.albumId, as: Int64.self)
-                    .fetchSet(db)
-
-                // Filter to albums with matching title AND this artist
-                if let existingAlbum = try Album
-                    .filter(Album.Columns.normalizedTitle == normalizedTitle)
-                    .filter(albumIdsWithArtist.contains(Album.Columns.id))
-                    .fetchOne(db) {
-                    cache?.albums[cacheKey] = existingAlbum
-                    return existingAlbum
-                }
-            }
-        } else {
-            // An unowned album may be reused, but an arbitrary artist-owned album must not be
-            // claimed merely because its title matches.
-            let albumIdsWithPrimaryArtist = try AlbumArtist
-                .filter(AlbumArtist.Columns.role == AlbumArtist.Role.primary)
-                .select(AlbumArtist.Columns.albumId, as: Int64.self)
-                .fetchSet(db)
-            if let existingAlbum = try query
-                .filter(!albumIdsWithPrimaryArtist.contains(Album.Columns.id))
-                .fetchOne(db) {
-                cache?.albums[cacheKey] = existingAlbum
-                return existingAlbum
-            }
-        }
-
-        // No existing album found, create new one
-        let album = Album(title: title)
-        try album.insert(db)
-
-        // If we have an album artist, create the relationship
-        if let albumArtist = albumArtist, !albumArtist.isEmpty, albumArtist != "Unknown Artist" {
-            let artist = try findOrCreateArtist(albumArtist, in: db, cache: cache)
-            if let artistId = artist.id, let albumId = album.id {
-                let albumArtist = AlbumArtist(
-                    albumId: albumId,
-                    artistId: artistId,
-                    role: AlbumArtist.Role.primary,
-                    position: 0
-                )
-                try albumArtist.insert(db)
-            }
-        }
-
-        cache?.albums[cacheKey] = album
-        return album
-    }
-
-    /// Process album for a track
-    func processTrackAlbum(_ track: inout FullTrack, in db: Database, cache: ScanLookupCache? = nil) throws {
-        guard !track.album.isEmpty && track.album != "Unknown Album" else { return }
-
-        let album = try findOrCreateAlbum(track.album, albumArtist: primaryAlbumArtistName(for: track), in: db, cache: cache)
-        track.albumId = album.id
-
-        // Update album metadata if we have more info
-        if let albumId = album.id {
-            try updateAlbumMetadata(albumId: albumId, from: track, in: db)
-
-            // Process all artists from the track as album artists
-            if !track.artist.isEmpty && track.artist != "Unknown Artist" {
-                try processAlbumArtists(albumId, artistString: track.artist, in: db, cache: cache)
-            }
-        }
-    }
-
-    /// The artist an album is grouped under: the album-artist tag, else "Various Artists" for a
-    /// compilation (so it doesn't fragment into one album per track artist), else the first
-    /// track artist.
-    private func primaryAlbumArtistName(for track: FullTrack) -> String? {
-        if let albumArtist = track.albumArtist, !albumArtist.isEmpty {
-            return albumArtist
-        }
-        if track.compilation {
-            return "Various Artists"
-        }
-        guard !track.artist.isEmpty && track.artist != "Unknown Artist" else { return nil }
-        return ArtistParser.parse(track.artist, role: TrackArtist.Role.artist).first
-    }
-
-    /// Re-creates the album-artist rows of the album a track already belongs to, the way
-    /// `findOrCreateAlbum` and `processTrackAlbum` create them for a new album. For a rebuild
-    /// that cleared `album_artists`: matching the album again by title and artist would find
-    /// nothing and create a second album row the track never points at.
-    func relinkAlbumArtists(_ albumId: Int64, for track: FullTrack, in db: Database) throws {
-        let hasPrimary = try AlbumArtist
-            .filter(AlbumArtist.Columns.albumId == albumId)
-            .filter(AlbumArtist.Columns.role == AlbumArtist.Role.primary)
-            .fetchCount(db) > 0
-        if !hasPrimary, let name = primaryAlbumArtistName(for: track), name != "Unknown Artist",
-           let artistId = try findOrCreateArtist(name, in: db).id {
-            try AlbumArtist(albumId: albumId, artistId: artistId, role: AlbumArtist.Role.primary, position: 0).insert(db)
-        }
-        if !track.artist.isEmpty && track.artist != "Unknown Artist" {
-            try processAlbumArtists(albumId, artistString: track.artist, in: db)
-        }
-    }
-
-    /// Process all artists for an album
-    private func processAlbumArtists(_ albumId: Int64, artistString: String, in db: Database, cache: ScanLookupCache? = nil) throws {
-        // Parse all artists from the string; the string is the artist tag, so that's the lookup.
-        let artistNames = ArtistParser.parse(artistString, role: TrackArtist.Role.artist)
-
-        // Get existing album artists
-        let existingAlbumArtists = try AlbumArtist
-            .filter(AlbumArtist.Columns.albumId == albumId)
-            .fetchAll(db)
-        
-        // Artists already on the album, plus the ones linked below: two names can resolve to one row.
-        var linkedArtistIds = Set(existingAlbumArtists.map { $0.artistId })
-        
-        for (index, artistName) in artistNames.enumerated() {
-            let artist = try findOrCreateArtist(artistName, in: db, cache: cache)
-
-            guard let artistId = artist.id else { continue }
-
-            // Skip if this artist is already associated with the album
-            if !linkedArtistIds.insert(artistId).inserted {
-                continue
-            }
-            
-            // Determine role - primary for first artist if no artists exist yet
-            let role: String
-            if existingAlbumArtists.isEmpty && index == 0 {
-                role = AlbumArtist.Role.primary
-            } else {
-                role = AlbumArtist.Role.featured
-            }
-            
-            // Calculate position
-            let position = existingAlbumArtists.count + index
-            
-            // Create album-artist relationship
-            let albumArtist = AlbumArtist(
-                albumId: albumId,
-                artistId: artistId,
-                role: role,
-                position: position
-            )
-            
-            try albumArtist.insert(db)
-        }
-    }
-
-    private func updateAlbumMetadata(albumId: Int64, from track: FullTrack, in db: Database) throws {
-        guard let album = try Album.fetchOne(db, key: albumId) else { return }
-
-        var needsUpdate = false
-
-        // Update release year if not set
-        if album.releaseYear == nil && !track.year.isEmpty && track.year != "Unknown Year" {
-            if let year = Int(track.year), (1900...2100).contains(year) {
-                album.releaseYear = year
-                needsUpdate = true
-            }
-        }
-
-        // Update release date if not set
-        if album.releaseDate == nil && track.releaseDate != nil {
-            album.releaseDate = track.releaseDate
-            needsUpdate = true
-        }
-
-        // Update total tracks/discs if we have more complete info
-        if let trackTotal = track.totalTracks,
-           let albumTotal = album.totalTracks,
-           trackTotal > albumTotal {
-            album.totalTracks = trackTotal
-            needsUpdate = true
-        }
-
-        if let discTotal = track.totalDiscs,
-           let albumTotal = album.totalDiscs,
-           discTotal > albumTotal {
-            album.totalDiscs = discTotal
-            needsUpdate = true
-        }
-
-        // Copy extended metadata that might be useful
-        if album.label == nil, let label = track.extendedMetadata?.label {
-            album.label = label
-            needsUpdate = true
-        }
-
-        if needsUpdate {
-            try album.update(db)
-        }
-    }
-
-    /// Update album artwork
-    func updateAlbumArtwork(
-        _ albumId: Int64,
-        artworkData: Data?,
-        replacingExisting: Bool = false,
-        in db: Database
-    ) throws {
-        guard let artworkData = artworkData, !artworkData.isEmpty else { return }
-
-        // A new scan fills missing artwork or missing thumbnails; a changed file replaces artwork.
-        guard let album = try Album.fetchOne(db, key: albumId),
-              album.artworkData == nil
-                || album.artworkThumbnail == nil
-                || (replacingExisting && album.artworkData != artworkData) else { return }
-        album.artworkData = artworkData
-        album.artworkThumbnail = ImageUtils.makeThumbnail(from: artworkData, source: "album: \(album.title)")
-        try album.update(db)
     }
 
     // MARK: - Genre Management
@@ -406,17 +151,12 @@ extension DatabaseManager {
 
         for genreName in genreNames {
             let genre = try findOrCreateGenre(String(genreName), in: db, cache: cache)
-
             guard let genreId = genre.id else { continue }
-
-            // Create track-genre relationship
-            let trackGenre = TrackGenre(trackId: trackId, genreId: genreId)
-            try trackGenre.insert(db)
+            try TrackGenre(trackId: trackId, genreId: genreId).insert(db)
         }
     }
 
     private func findOrCreateGenre(_ name: String, in db: Database, cache: ScanLookupCache? = nil) throws -> Genre {
-        // Check cache first
         if let cached = cache?.genres[name] {
             return cached
         }
@@ -479,72 +219,5 @@ extension DatabaseManager {
                 ),
                 updated_at = ?
             """, arguments: [Date()])
-    }
-
-    // MARK: - Compilation Albums
-
-    /// Group tracks that share a parent directory and album title under a single album.
-    func normalizeCompilationAlbums() async throws {
-        try await dbQueue.write { db in
-            let tracks = try Track
-                .filter(Track.Columns.isDuplicate == false)
-                .filter(Track.Columns.albumId != nil)
-                .fetchAll(db)
-
-            // Bucket by (parent directory, normalized album title).
-            var buckets: [String: [Track]] = [:]
-            for track in tracks {
-                let title = Album.normalizeTitle(track.album)
-                guard !title.isEmpty else { continue }
-                let dir = track.url.deletingLastPathComponent().path
-                buckets["\(dir)|\(title)", default: []].append(track)
-            }
-
-            var groupedAlbums = 0
-
-            for bucket in buckets.values {
-                let albumIds = Set(bucket.compactMap { $0.albumId })
-                guard albumIds.count > 1 else { continue }  // already a single album
-
-                // Canonical album: the one with the most tracks (ties -> lowest id).
-                let counts = bucket.reduce(into: [Int64: Int]()) { tally, track in
-                    if let id = track.albumId { tally[id, default: 0] += 1 }
-                }
-                guard let canonicalId = counts.max(by: {
-                    $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key
-                })?.key else { continue }
-
-                // Move the bucket's remaining tracks onto the canonical album.
-                let strays = bucket.filter { $0.albumId != canonicalId }.compactMap { $0.trackId }
-                try Track.filter(strays.contains(Track.Columns.trackId))
-                    .updateAll(db, Track.Columns.albumId.set(to: canonicalId))
-
-                try self.assignAlbumArtists(albumId: canonicalId, tracks: bucket, in: db)
-                groupedAlbums += 1
-            }
-
-            if groupedAlbums > 0 {
-                Logger.info("Normalized \(groupedAlbums) compilation album(s)")
-            }
-        }
-    }
-
-    /// Rebuild album_artists for a grouped album, using "Various Artists" as primary when tracks span multiple artists.
-    private func assignAlbumArtists(albumId: Int64, tracks: [Track], in db: Database) throws {
-        var names: [String] = []
-        var seen = Set<String>()
-        for track in tracks where !track.artist.isEmpty && track.artist != "Unknown Artist" {
-            guard let primary = ArtistParser.parse(track.artist, role: TrackArtist.Role.artist).first else { continue }
-            if seen.insert(ArtistParser.normalizeArtistName(primary)).inserted { names.append(primary) }
-        }
-
-        try AlbumArtist.filter(AlbumArtist.Columns.albumId == albumId).deleteAll(db)
-
-        let ordered = names.count > 1 ? ["Various Artists"] + names : names
-        for (index, name) in ordered.enumerated() {
-            guard let artistId = try findOrCreateArtist(name, in: db).id else { continue }
-            let role = index == 0 ? AlbumArtist.Role.primary : AlbumArtist.Role.featured
-            try AlbumArtist(albumId: albumId, artistId: artistId, role: role, position: index).insert(db)
-        }
     }
 }
