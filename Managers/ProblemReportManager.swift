@@ -1,5 +1,10 @@
 import Foundation
 
+private struct ProblemReportSubmitResponse: Decodable {
+    let ok: Bool?
+    let error: String?
+}
+
 // MARK: - Category
 
 /// The kind of problem being reported. `rawValue` is a stable wire key sent to
@@ -207,11 +212,7 @@ final class ProblemReportManager: Sendable {
             )
         }
         // Response is { ok, reportId, duplicate }; treat ok:false as a failure.
-        struct SubmitResponse: Decodable {
-            let ok: Bool?
-            let error: String?
-        }
-        if let decoded = try? JSONDecoder().decode(SubmitResponse.self, from: data),
+        if let decoded = try? JSONDecoder().decode(ProblemReportSubmitResponse.self, from: data),
            decoded.ok == false {
             let detail = decoded.error ?? "unknown error"
             throw ProblemReportError.transportFailed(
