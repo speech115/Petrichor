@@ -19,8 +19,6 @@ struct MergeRequest: Identifiable, Equatable {
             case .album: return .albums
             }
         }
-
-        var isArtistRole: Bool { self != .album }
     }
 
     let id = UUID()

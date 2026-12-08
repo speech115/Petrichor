@@ -11,40 +11,14 @@ enum LibraryFilterType: String, CaseIterable, Sendable {
 
     // MARK: - Computed Props
 
+    /// Declaration order. Sidebar item ids are built from it, so new cases go last.
     var stableIndex: Int {
-        switch self {
-        case .artists: return 0
-        case .albums: return 1
-        case .albumArtists: return 2
-        case .composers: return 3
-        case .genres: return 4
-        case .decades: return 5
-        case .years: return 6
-        }
+        Self.allCases.firstIndex(of: self) ?? 0
     }
 
+    /// The English "Unknown X" sentinel stored for a missing value.
     var unknownPlaceholder: String {
-        switch self {
-        case .artists: return "Unknown Artist"
-        case .albums: return "Unknown Album"
-        case .albumArtists: return "Unknown Album Artist"
-        case .composers: return "Unknown Composer"
-        case .genres: return "Unknown Genre"
-        case .decades: return "Unknown Decade"
-        case .years: return "Unknown Year"
-        }
-    }
-
-    var singularDisplayName: String {
-        switch self {
-        case .artists: return String(localized: "Artist")
-        case .albums: return String(localized: "Album")
-        case .albumArtists: return String(localized: "Album Artist")
-        case .composers: return String(localized: "Composer")
-        case .genres: return String(localized: "Genre")
-        case .decades: return String(localized: "Decade")
-        case .years: return String(localized: "Year")
-        }
+        "Unknown \(rawValue.dropLast())"
     }
 
     /// Localized plural label for display (e.g. sidebar section, menu title).
@@ -111,15 +85,7 @@ enum LibraryFilterType: String, CaseIterable, Sendable {
     }
 
     var allItemIcon: String {
-        switch self {
-        case .artists: return Icons.person2Fill
-        case .albums: return Icons.opticalDiscFill
-        case .albumArtists: return Icons.person2CropSquareStackFill
-        case .composers: return Icons.person2Wave2Fill
-        case .genres: return Icons.musicPagesFill
-        case .decades: return Icons.calendarBadgeClock
-        case .years: return Icons.calendarCircleFill
-        }
+        self == .artists ? Icons.person2Fill : icon
     }
 
     var icon: String {
@@ -182,95 +148,39 @@ enum LibraryFilterType: String, CaseIterable, Sendable {
     }
 
     func getFilterItems(from tracks: [Track]) -> [LibraryFilterItem] {
-        if usesMultiArtistParsing {
-            // Multi-artist parsing with deduplication
-            var normalizedToArtistInfo: [String: (displayName: String, tracks: Set<Track>)] = [:]
-
+        guard usesMultiArtistParsing else {
+            var counts: [String: Int] = [:]
             for track in tracks {
                 let value = getValue(from: track)
-                let artists = ArtistParser.parse(value, unknownPlaceholder: unknownPlaceholder, role: artistRole)
-
-                for artist in artists {
-                    let normalizedName = ArtistParser.normalizeArtistName(artist)
-
-                    if var existing = normalizedToArtistInfo[normalizedName] {
-                        // Add track to existing artist
-                        existing.tracks.insert(track)
-
-                        // Keep the "better" display name (usually longer with more formatting)
-                        if artist.count > existing.displayName.count {
-                            existing.displayName = artist
-                        }
-
-                        normalizedToArtistInfo[normalizedName] = existing
-                    } else {
-                        // New artist
-                        normalizedToArtistInfo[normalizedName] = (displayName: artist, tracks: [track])
-                    }
-                }
+                counts[value.isEmpty ? unknownPlaceholder : value, default: 0] += 1
             }
-
-            // Convert to filter items using the best display name
-            return normalizedToArtistInfo.map { _, info in
-                LibraryFilterItem(name: info.displayName, count: info.tracks.count, filterType: self)
-            }
-        } else {
-            // Generic handling (unchanged)
-            var itemCounts: [String: Int] = [:]
-
-            for track in tracks {
-                let value = getValue(from: track)
-                let normalizedValue = value.isEmpty ? unknownPlaceholder : value
-                itemCounts[normalizedValue, default: 0] += 1
-            }
-
-            return itemCounts.map { name, count in
-                LibraryFilterItem(name: name, count: count, filterType: self)
+            return counts.map { LibraryFilterItem(name: $0.key, count: $0.value, filterType: self) }
+        }
+        // One item per normalized artist: each track counts once, the longest spelling is shown.
+        var groups: [String: (name: String, tracks: Set<Track>)] = [:]
+        for track in tracks {
+            for artist in ArtistParser.parse(getValue(from: track), unknownPlaceholder: unknownPlaceholder, role: artistRole) {
+                let key = ArtistParser.normalizeArtistName(artist)
+                var group = groups[key] ?? (artist, [])
+                if artist.count > group.name.count { group.name = artist }
+                group.tracks.insert(track)
+                groups[key] = group
             }
         }
+        return groups.values.map { LibraryFilterItem(name: $0.name, count: $0.tracks.count, filterType: self) }
     }
 
     func trackMatches(_ track: Track, filterValue: String) -> Bool {
-        if self == .decades {
-            if filterValue == unknownPlaceholder {
-                // For unknown decade, check if year is empty or invalid
-                let year = track.year
-                if year.isEmpty || year == "Unknown Year" {
-                    return true
-                }
-                // Also check if year is invalid (not a valid decade)
-                if let yearInt = Int(year.prefix(4)) {
-                    return yearInt < 1900 || yearInt > 2100
-                }
-                return true // If can't parse as int, it's unknown
-            } else {
-                // Regular decade matching
-                if let yearInt = Int(track.year.prefix(4)) {
-                    let trackDecade = (yearInt / 10) * 10
-                    let trackDecadeString = "\(trackDecade)s"
-                    return trackDecadeString == filterValue
-                }
-                return false
-            }
+        let value = getValue(from: track)
+        if filterValue == unknownPlaceholder {
+            guard self == .decades else { return value.isEmpty || value == unknownPlaceholder }
+            // A year outside 1900...2100 is as unknown as no year.
+            return Int(track.year.prefix(4)).map { $0 < 1900 || $0 > 2100 } ?? true
         }
-
-        if usesMultiArtistParsing && filterValue != unknownPlaceholder {
-            // Multi-artist parsing with normalization
-            let value = getValue(from: track)
-            let artists = ArtistParser.parse(value, unknownPlaceholder: unknownPlaceholder, role: artistRole)
-
-            // Check if any parsed artist matches the filter value
-            return artists.contains { artist in
-                artist == filterValue || ArtistParser.normalizeArtistName(artist) == ArtistParser.normalizeArtistName(filterValue)
-            }
-        } else if filterValue == unknownPlaceholder {
-            // Handle unknown values
-            let value = getValue(from: track)
-            return value.isEmpty || value == unknownPlaceholder
-        } else {
-            // Exact match
-            let value = getValue(from: track)
-            return value == filterValue
+        guard usesMultiArtistParsing else { return value == filterValue }
+        let normalizedFilter = ArtistParser.normalizeArtistName(filterValue)
+        return ArtistParser.parse(value, unknownPlaceholder: unknownPlaceholder, role: artistRole).contains { artist in
+            artist == filterValue || ArtistParser.normalizeArtistName(artist) == normalizedFilter
         }
     }
 }

@@ -63,7 +63,7 @@ extension LibraryManager {
             switch result {
             case .success:
                 Logger.info("Successfully removed folder: \(folder.name)")
-                self.releaseSecurityScopedAccess(for: folder)
+                self.releaseSecurityScopedAccess { $0 == folder.id }
                 // Remove from local array
                 self.folders.removeAll { $0.id == folder.id }
                 // Reload library immediately
@@ -276,35 +276,13 @@ extension LibraryManager {
         }
     }
 
-    internal func releaseSecurityScopedAccess(for folder: Folder) {
-        guard let folderId = folder.id else { return }
+    /// Stops the security-scoped access of every folder whose id `release` picks.
+    internal func releaseSecurityScopedAccess(where release: (Int64) -> Bool) {
         securityScopedFolderURLsLock.lock()
-        let url = securityScopedFolderURLs.removeValue(forKey: folderId)
+        let released = securityScopedFolderURLs.filter { release($0.key) }
+        securityScopedFolderURLs = securityScopedFolderURLs.filter { !release($0.key) }
         securityScopedFolderURLsLock.unlock()
-        guard let url else { return }
-        url.stopAccessingSecurityScopedResource()
-    }
-
-    internal func releaseSecurityScopedFolderAccess() {
-        securityScopedFolderURLsLock.lock()
-        let urls = Array(securityScopedFolderURLs.values)
-        securityScopedFolderURLs.removeAll()
-        securityScopedFolderURLsLock.unlock()
-        for url in urls {
-            url.stopAccessingSecurityScopedResource()
-        }
-    }
-
-    internal func releaseSecurityScopedAccess(except folderIDs: Set<Int64>) {
-        securityScopedFolderURLsLock.lock()
-        let removedURLs = securityScopedFolderURLs.compactMap { folderId, url in
-            folderIDs.contains(folderId) ? nil : url
-        }
-        securityScopedFolderURLs = securityScopedFolderURLs.filter { folderIDs.contains($0.key) }
-        securityScopedFolderURLsLock.unlock()
-        for url in removedURLs {
-            url.stopAccessingSecurityScopedResource()
-        }
+        released.values.forEach { $0.stopAccessingSecurityScopedResource() }
     }
     
     // MARK: - Private Helpers

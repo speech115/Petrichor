@@ -10,7 +10,7 @@ struct LibraryFilterItem: Identifiable, Hashable, Sendable {
     let albumId: Int64?
 
     init(name: String, count: Int, filterType: LibraryFilterType, isAllItem: Bool = false, albumId: Int64? = nil) {
-        self.name = name.isEmpty ? "Unknown \(filterType.rawValue.dropLast())" : name
+        self.name = name.isEmpty ? filterType.unknownPlaceholder : name
         self.count = count
         self.filterType = filterType
         self.isAllItem = isAllItem
