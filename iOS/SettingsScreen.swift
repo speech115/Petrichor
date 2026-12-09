@@ -13,6 +13,7 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsScreen: View {
     @EnvironmentObject private var libraryManager: LibraryManager
@@ -36,6 +37,8 @@ struct SettingsScreen: View {
     private var useArtworkColors = true
 
     @StateObject private var notificationManager = NotificationManager.shared
+    @State private var showingSyncFolderPicker = false
+    @State private var syncFolderName: String? = PlaybackJournalFiles.sharedFolderDisplayName()
 
     var body: some View {
         Form {
@@ -52,6 +55,14 @@ struct SettingsScreen: View {
         }
         .onAppear {
             colorMode.apply()
+            syncFolderName = PlaybackJournalFiles.sharedFolderDisplayName()
+        }
+        .fileImporter(
+            isPresented: $showingSyncFolderPicker,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            handleSyncFolderSelection(result)
         }
     }
 
@@ -78,8 +89,50 @@ struct SettingsScreen: View {
             if libraryManager.isScanning, let progress = notificationManager.activityProgress {
                 rescanProgress(progress)
             }
+
+            syncFolderControls
         } header: {
             sectionHeader(String(localized: "Library"))
+        }
+    }
+
+    @ViewBuilder private var syncFolderControls: some View {
+        Button {
+            showingSyncFolderPicker = true
+        } label: {
+            HStack {
+                Label(String(localized: "Sync Folder"), systemImage: Icons.folderFill)
+                Spacer()
+                Text(syncFolderName ?? String(localized: "Local only"))
+                    .foregroundColor(.secondaryText)
+                    .lineLimit(1)
+            }
+        }
+
+        if syncFolderName != nil {
+            Button(role: .destructive) {
+                PlaybackJournalFiles.clearSharedFolder()
+                syncFolderName = nil
+            } label: {
+                Text(String(localized: "Disconnect Sync Folder"))
+            }
+        }
+    }
+
+    private func handleSyncFolderSelection(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            do {
+                try PlaybackJournalFiles.saveSharedFolder(url)
+                syncFolderName = PlaybackJournalFiles.sharedFolderDisplayName() ?? url.lastPathComponent
+                Task { await libraryManager.applyPeerJournal() }
+            } catch {
+                Logger.error("Failed to save sync folder bookmark: \(error)")
+                NotificationManager.shared.addMessage(.error, String(localized: "Failed to save sync folder"))
+            }
+        case .failure(let error):
+            Logger.error("Failed to pick sync folder: \(error)")
         }
     }
 

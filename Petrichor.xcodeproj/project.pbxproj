@@ -199,6 +199,7 @@
 				Settings/GeneralTabView.swift,
 				Settings/IntegrationsTabView.swift,
 				Settings/LibraryTabView.swift,
+				Settings/PlaybackSyncFolderRow.swift,
 				Settings/SettingsView.swift,
 				Settings/WatchedFoldersList.swift,
 				Support/AcknowledgementsView.swift,

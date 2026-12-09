@@ -12,10 +12,12 @@ import Foundation
 final class JSONLPlaybackJournal: PlaybackJournal {
     private var pending: [PlaybackJournalEvent] = []
     private var flushTask: Task<Void, Never>?
-    private let fileURL: URL
+    private let fixedFileURL: URL?
+    private let defaults: UserDefaults
 
-    init(fileURL: URL = PlaybackJournalFiles.outbox) {
-        self.fileURL = fileURL
+    init(fileURL: URL? = nil, defaults: UserDefaults = .standard) {
+        self.fixedFileURL = fileURL
+        self.defaults = defaults
     }
 
     func trackPlayed(relativePath: String, at date: Date) {
@@ -63,12 +65,19 @@ final class JSONLPlaybackJournal: PlaybackJournal {
         while !pending.isEmpty {
             let events = pending
             pending.removeAll()
-            let fileURL = fileURL
+            let fixedFileURL = fixedFileURL
+            let defaults = defaults
             do {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     Self.writeQueue.async {
                         continuation.resume(with: Result {
-                            try Self.write(events, to: fileURL)
+                            if let fixedFileURL {
+                                try Self.write(events, to: fixedFileURL)
+                            } else {
+                                try PlaybackJournalFiles.withResolvedLocation(defaults: defaults) { location in
+                                    try Self.write(events, to: location.outbox, coordinated: location.isSharedFolder)
+                                }
+                            }
                         })
                     }
                 }
@@ -85,6 +94,28 @@ final class JSONLPlaybackJournal: PlaybackJournal {
     nonisolated private static let writeQueue = DispatchQueue(label: "petrichor.playback-journal.write")
 
     nonisolated private static func write(
+        _ events: [PlaybackJournalEvent],
+        to fileURL: URL,
+        coordinated: Bool = false
+    ) throws {
+        if coordinated {
+            var coordinationError: NSError?
+            var writeError: Error?
+            NSFileCoordinator().coordinate(writingItemAt: fileURL, options: .forMerging, error: &coordinationError) { url in
+                do {
+                    try writeUnchecked(events, to: url)
+                } catch {
+                    writeError = error
+                }
+            }
+            if let writeError { throw writeError }
+            if let coordinationError { throw coordinationError }
+        } else {
+            try writeUnchecked(events, to: fileURL)
+        }
+    }
+
+    nonisolated private static func writeUnchecked(
         _ events: [PlaybackJournalEvent],
         to fileURL: URL
     ) throws {
