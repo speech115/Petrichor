@@ -47,6 +47,7 @@ struct SettingsScreen: View {
             appearanceSection
             discoverSection
             aboutSection
+            syncSection
         }
         .navigationTitle(String(localized: "Settings"))
         .navigationBarTitleDisplayMode(.inline)
@@ -89,10 +90,16 @@ struct SettingsScreen: View {
             if libraryManager.isScanning, let progress = notificationManager.activityProgress {
                 rescanProgress(progress)
             }
-
-            syncFolderControls
         } header: {
             sectionHeader(String(localized: "Library"))
+        }
+    }
+
+    private var syncSection: some View {
+        Section {
+            syncFolderControls
+        } header: {
+            sectionHeader(String(localized: "Sync"))
         }
     }
 
@@ -100,12 +107,11 @@ struct SettingsScreen: View {
         Button {
             showingSyncFolderPicker = true
         } label: {
-            HStack {
-                Label(String(localized: "Sync Folder"), systemImage: Icons.folderFill)
-                Spacer()
+            LabeledContent {
                 Text(syncFolderName ?? String(localized: "Local only"))
                     .foregroundColor(.secondaryText)
-                    .lineLimit(1)
+            } label: {
+                Label(String(localized: "Sync Folder"), systemImage: Icons.folderFill)
             }
         }
 
