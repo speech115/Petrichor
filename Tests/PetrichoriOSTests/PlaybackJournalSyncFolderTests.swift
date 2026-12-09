@@ -4,8 +4,7 @@ import Testing
 
 @MainActor
 struct PlaybackJournalSyncFolderTests {
-    @Test
-    func sharedSyncFolderRoutesOutboxAndInboxToPeerFilenames() async throws {
+    @Test func sharedSyncFolderRoutesOutboxAndInboxToPeerFilenames() async throws {
         let suiteName = "petrichor.test.sync.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -20,8 +19,7 @@ struct PlaybackJournalSyncFolderTests {
         try Data((try PlaybackJournalCodec.encodeLine(seedEvent) + "\n").utf8).write(to: localSeed)
 
         #expect(PlaybackJournalFiles.sharedFolderDisplayName(defaults: defaults) == nil)
-        let fallback = PlaybackJournalFiles.withResolvedLocation(defaults: defaults) { $0 }
-        #expect(!fallback.isSharedFolder)
+        #expect(!PlaybackJournalFiles.withResolvedLocation(defaults: defaults) { $0.isSharedFolder })
 
         try PlaybackJournalFiles.saveSharedFolder(sharedDir, defaults: defaults, seedFrom: localSeed)
         #expect(PlaybackJournalFiles.sharedFolderDisplayName(defaults: defaults) == "iCloudPetrichor")
@@ -32,17 +30,13 @@ struct PlaybackJournalSyncFolderTests {
         #expect(resolved.inbox.lastPathComponent == PlaybackJournalFiles.sharedInboxFilename)
         #expect(resolved.outbox.lastPathComponent != resolved.inbox.lastPathComponent)
 
-        let journal = JSONLPlaybackJournal(defaults: defaults)
-        let liveEvent = PlaybackJournalEvent.favorite(
-            path: "live.mp3",
-            value: true,
-            at: Date(timeIntervalSince1970: 2_000)
-        )
-        journal.favoriteChanged(relativePath: "live.mp3", value: true, at: Date(timeIntervalSince1970: 2_000))
+        let journal = JSONLPlaybackJournal(defaultsSuiteName: suiteName)
+        let liveAt = Date(timeIntervalSince1970: 2_000)
+        journal.favoriteChanged(relativePath: "live.mp3", value: true, at: liveAt)
         await journal.flush()
 
         let written = try String(contentsOf: resolved.outbox, encoding: .utf8)
-        #expect(try PlaybackJournalCodec.decodeLines(written) == [seedEvent, liveEvent])
+        #expect(try PlaybackJournalCodec.decodeLines(written) == [seedEvent, .favorite(path: "live.mp3", value: true, at: liveAt)])
 
         PlaybackJournalFiles.clearSharedFolder(defaults: defaults)
         #expect(PlaybackJournalFiles.sharedFolderDisplayName(defaults: defaults) == nil)

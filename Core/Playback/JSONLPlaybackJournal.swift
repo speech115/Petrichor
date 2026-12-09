@@ -13,11 +13,11 @@ final class JSONLPlaybackJournal: PlaybackJournal {
     private var pending: [PlaybackJournalEvent] = []
     private var flushTask: Task<Void, Never>?
     private let fixedFileURL: URL?
-    private let defaults: UserDefaults
+    private let defaultsSuiteName: String?
 
-    init(fileURL: URL? = nil, defaults: UserDefaults = .standard) {
+    init(fileURL: URL? = nil, defaultsSuiteName: String? = nil) {
         self.fixedFileURL = fileURL
-        self.defaults = defaults
+        self.defaultsSuiteName = defaultsSuiteName
     }
 
     func trackPlayed(relativePath: String, at date: Date) {
@@ -66,7 +66,7 @@ final class JSONLPlaybackJournal: PlaybackJournal {
             let events = pending
             pending.removeAll()
             let fixedFileURL = fixedFileURL
-            let defaults = defaults
+            let defaultsSuiteName = defaultsSuiteName
             do {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     Self.writeQueue.async {
@@ -74,7 +74,8 @@ final class JSONLPlaybackJournal: PlaybackJournal {
                             if let fixedFileURL {
                                 try Self.write(events, to: fixedFileURL)
                             } else {
-                                try PlaybackJournalFiles.withResolvedLocation(defaults: defaults) { location in
+                                let store = defaultsSuiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+                                try PlaybackJournalFiles.withResolvedLocation(defaults: store) { location in
                                     try Self.write(events, to: location.outbox, coordinated: location.isSharedFolder)
                                 }
                             }
