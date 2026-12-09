@@ -124,27 +124,58 @@ extension LibraryManager {
         }
     }
 
-    /// Applies the other device's journal, copied into `Sync/` by the sync job,
-    /// then refreshes the smart playlists and the queue so favorites and counts
-    /// show without a full library reload.
+    /// Applies the other device's journal (from the configured shared sync
+    /// folder or the local `Sync/` fallback), then refreshes smart playlists
+    /// and the queue so favorites and counts show without a full library reload.
     func applyPeerJournal() async {
-        let fileURL = PlaybackJournalFiles.inbox
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
         // A toggle made here but not yet on disk must count in the conflict check.
         await AppCoordinator.shared?.playbackJournal.flush()
+
+        let summary: PlaybackJournalApplier.Summary? = PlaybackJournalFiles.withResolvedLocation { location in
+            if location.isSharedFolder {
+                try? FileManager.default.startDownloadingUbiquitousItem(at: location.inbox)
+                return applyPeerJournalCoordinated(inboxURL: location.inbox, outboxURL: location.outbox)
+            }
+            guard FileManager.default.fileExists(atPath: location.inbox.path) else { return nil }
+            return applyPeerJournalDirect(inboxURL: location.inbox, outboxURL: location.outbox)
+        }
+
+        guard let summary, summary.applied > 0 else { return }
+        Logger.info("Applied \(summary.applied) journal events from the other device, \(summary.skipped) not found")
+        AppCoordinator.shared?.playlistManager.updateSmartPlaylists()
+        AppCoordinator.shared?.playlistManager.reconcileRelocatedTracks()
+        libraryRevision += 1
+    }
+
+    private func applyPeerJournalCoordinated(
+        inboxURL: URL,
+        outboxURL: URL
+    ) -> PlaybackJournalApplier.Summary? {
+        var coordinationError: NSError?
+        var result: PlaybackJournalApplier.Summary?
+        NSFileCoordinator().coordinate(readingItemAt: inboxURL, options: [], error: &coordinationError) { coordinatedURL in
+            guard FileManager.default.fileExists(atPath: coordinatedURL.path) else { return }
+            result = applyPeerJournalDirect(inboxURL: coordinatedURL, outboxURL: outboxURL)
+        }
+        if let coordinationError {
+            Logger.error("Failed to coordinate read of peer journal: \(coordinationError)")
+        }
+        return result
+    }
+
+    private func applyPeerJournalDirect(
+        inboxURL: URL,
+        outboxURL: URL
+    ) -> PlaybackJournalApplier.Summary? {
         do {
-            let summary = try PlaybackJournalApplier.apply(
-                fileURL: fileURL,
-                localJournalURL: PlaybackJournalFiles.outbox,
+            return try PlaybackJournalApplier.apply(
+                fileURL: inboxURL,
+                localJournalURL: outboxURL,
                 databaseManager: databaseManager
             )
-            guard summary.applied > 0 else { return }
-            Logger.info("Applied \(summary.applied) journal events from the other device, \(summary.skipped) not found")
-            AppCoordinator.shared?.playlistManager.updateSmartPlaylists()
-            AppCoordinator.shared?.playlistManager.reconcileRelocatedTracks()
-            libraryRevision += 1
         } catch {
             Logger.error("Failed to apply the other device's journal: \(error)")
+            return nil
         }
     }
 

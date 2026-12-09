@@ -75,6 +75,7 @@ struct LibraryTabView: View {
                     isLibraryUpdateInProgress: isLibraryUpdateInProgress,
                     isCommandKeyPressed: isCommandKeyPressed
                 )
+                PlaybackSyncFolderRow()
                 InfoRow(
                     title: String(localized: "Reset all library data"),
                     info: String(localized: """
