@@ -44,7 +44,9 @@ private struct PlayingDots: View {
 
     private static let dot: CGFloat = 4
     private static let tallest: CGFloat = 16
-    private static let restingScale: CGFloat = dot / tallest
+    private static let spacing: CGFloat = 2.5
+    private static let barCount = 5
+    private static let totalWidth: CGFloat = CGFloat(barCount) * dot + CGFloat(barCount - 1) * spacing
     private static let speeds: [Double] = [6.1, 4.7, 7.3, 5.2, 6.7]
     private static let phases: [Double] = [0, 2.1, 4.3, 1.2, 3.4]
 
@@ -55,24 +57,26 @@ private struct PlayingDots: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !moving)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2.5) {
-                ForEach(0..<5, id: \.self) { index in
-                    Capsule()
-                        .fill(.white)
-                        .frame(width: Self.dot, height: Self.tallest)
-                        .scaleEffect(y: moving ? scale(index, time) : Self.restingScale, anchor: .center)
+            let active = moving
+            Canvas { graphics, size in
+                let midY = size.height / 2
+                let radius = Self.dot / 2
+                for index in 0..<Self.barCount {
+                    let barHeight = active ? height(index, time) : Self.dot
+                    let originX = CGFloat(index) * (Self.dot + Self.spacing)
+                    let rect = CGRect(x: originX, y: midY - barHeight / 2, width: Self.dot, height: barHeight)
+                    graphics.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(.white))
                 }
             }
-            .frame(height: Self.tallest)
-            .animation(.easeOut(duration: 0.2), value: moving)
+            .frame(width: Self.totalWidth, height: Self.tallest)
         }
         .shadow(color: .black.opacity(0.35), radius: 2)
         .accessibilityHidden(true)
     }
 
-    private func scale(_ index: Int, _ time: TimeInterval) -> CGFloat {
+    private func height(_ index: Int, _ time: TimeInterval) -> CGFloat {
         let wave = (sin(time * Self.speeds[index] + Self.phases[index]) + 1) / 2
-        return Self.restingScale + (1 - Self.restingScale) * wave
+        return Self.dot + (Self.tallest - Self.dot) * wave
     }
 }
 

@@ -12,8 +12,8 @@ import UIKit
 @MainActor
 final class RowArtworkCache {
     static let shared = RowArtworkCache()
-    static let defaultCountLimit = 400
-    static let defaultTotalCostLimit = 32 * 1024 * 1024
+    static let defaultCountLimit = 500
+    static let defaultTotalCostLimit = 64 * 1024 * 1024
 
     private let cache = NSCache<NSString, UIImage>()
     nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?

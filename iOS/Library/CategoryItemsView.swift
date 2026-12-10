@@ -83,8 +83,10 @@ struct CategoryItemsView: View {
                 spacing: 16
             ) {
                 ForEach(items) { item in
-                    let album = albumLookup.albumEntity(for: item)
-                        ?? AlbumEntity(name: item.name, trackCount: item.count)
+                    let resolved = albumLookup.isEmpty
+                        ? LibraryNavigation.albumEntity(for: item, libraryManager: libraryManager)
+                        : albumLookup.albumEntity(for: item)
+                    let album = resolved ?? AlbumEntity(name: item.name, trackCount: item.count)
                     NavigationLink(value: LibraryDestination.album(album)) {
                         AlbumGridCard(
                             item: item,

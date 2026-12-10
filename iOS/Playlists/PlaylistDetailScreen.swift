@@ -35,7 +35,9 @@ struct PlaylistDetailScreen: View {
     @State var findText = ""
 
     private static let headerScrollAway: CGFloat = 380
-    private static let heroScrollClamp: CGFloat = 500
+    /// Well past the point where the stretched hero star (`offset(y: push * 0.4)`)
+    /// has cleared the top of the screen, so clamping never causes a speed jump.
+    private static let heroScrollClamp: CGFloat = 1_000
 
     private struct ScrollState: Equatable {
         let headerScrolledAway: Bool

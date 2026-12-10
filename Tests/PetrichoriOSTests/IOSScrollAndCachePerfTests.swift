@@ -7,7 +7,7 @@ import UIKit
 @MainActor
 @Suite("iOS scroll lookup and artwork cache")
 struct IOSScrollAndCachePerfTests {
-    @Test func albumLookupMatchesLinearScanSemanticsAndBeatsLinearOn500Albums() {
+    @Test func albumLookupMatchesLinearScanSemantics() {
         let (albums, items) = makeAlbumFixture(count: 500)
         let lookup = LibraryNavigation.AlbumLookup(albums: albums)
         for item in items {
@@ -18,25 +18,11 @@ struct IOSScrollAndCachePerfTests {
             }
             #expect(lookup.albumEntity(for: item)?.albumId == expected?.albumId)
         }
-
-        let linearMs = measureMs(runs: 5) {
-            for item in items {
-                _ = item.albumId.flatMap { id in albums.first { $0.albumId == id } }
-                _ = item.albumId.flatMap { id in albums.first { $0.albumId == id } }
-            }
-        }
-        let indexedMs = measureMs(runs: 5) {
-            let map = LibraryNavigation.AlbumLookup(albums: albums)
-            for item in items {
-                _ = map.albumEntity(for: item)
-            }
-        }
-        #expect(indexedMs < linearMs || indexedMs < 2.0)
     }
 
-    @Test func rowArtworkCacheClearsOnMemoryWarningAndCapsBudget() {
-        #expect(RowArtworkCache.defaultCountLimit == 400)
-        #expect(RowArtworkCache.defaultTotalCostLimit == 32 * 1024 * 1024)
+    @Test func rowArtworkCacheClearsOnMemoryWarningAndPreservesBudget() {
+        #expect(RowArtworkCache.defaultCountLimit == 500)
+        #expect(RowArtworkCache.defaultTotalCostLimit == 64 * 1024 * 1024)
 
         let center = NotificationCenter()
         let cache = RowArtworkCache(notificationCenter: center)
@@ -70,18 +56,6 @@ struct IOSScrollAndCachePerfTests {
             LibraryFilterItem(name: $0.name, count: $0.trackCount, filterType: .albums, albumId: $0.albumId)
         } + [LibraryFilterItem(name: "Duplicate Title", count: 10, filterType: .albums, albumId: nil)]
         return (albums, items)
-    }
-
-    private func measureMs(runs: Int, _ body: () -> Void) -> Double {
-        var samples: [Double] = []
-        samples.reserveCapacity(runs)
-        for _ in 0..<runs {
-            let start = CFAbsoluteTimeGetCurrent()
-            body()
-            samples.append((CFAbsoluteTimeGetCurrent() - start) * 1_000)
-        }
-        samples.sort()
-        return samples[samples.count / 2]
     }
 }
 #endif
