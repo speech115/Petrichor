@@ -20,10 +20,12 @@ struct HomePage: View {
     /// The page's side margin, kept inside the shelves' scrolls.
     private static let margin: CGFloat = 34
 
-    /// The last shelf, so Home shows it at once while the fresh one loads.
+    /// The last shelves, so Home shows them at once while fresh ones load.
     @MainActor private static var lastRecentAlbums: [AlbumEntity] = []
+    @MainActor private static var lastTopArtists: [ArtistEntity] = []
+    @MainActor private static var lastTopArtistsRevision: Int = -1
     @State private var recentAlbums: [AlbumEntity] = HomePage.lastRecentAlbums
-    @State private var topArtists: [ArtistEntity] = []
+    @State private var topArtists: [ArtistEntity] = HomePage.lastTopArtists
 
     var body: some View {
         ScrollView {
@@ -67,8 +69,16 @@ struct HomePage: View {
             await loadRecentAlbums()
         }
         .task(id: libraryManager.entitiesRevision) {
+            let revision = libraryManager.entitiesRevision
+            if Self.lastTopArtistsRevision == revision, !Self.lastTopArtists.isEmpty {
+                topArtists = Self.lastTopArtists
+                return
+            }
             let entities = libraryManager.artistEntities
-            topArtists = Array(entities.sorted { $0.trackCount > $1.trackCount }.prefix(Self.artistLimit))
+            let computed = Array(entities.sorted { $0.trackCount > $1.trackCount }.prefix(Self.artistLimit))
+            Self.lastTopArtists = computed
+            Self.lastTopArtistsRevision = revision
+            topArtists = computed
         }
     }
 
@@ -171,13 +181,31 @@ private struct PlaylistTile: View {
     let onOpen: () -> Void
 
     private static let size = HomePage.tileSize
+    private static let pixelSize = Int(ceil(HomePage.tileSize * 2))
+    @MainActor private static let decodedCache: NSCache<NSString, PlatformImage> = {
+        let cache = NSCache<NSString, PlatformImage>()
+        cache.countLimit = 100
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
 
     @EnvironmentObject private var libraryManager: LibraryManager
     @State private var artwork: SidebarItemArtwork?
     @State private var decodedImage: PlatformImage?
     @State private var isHovered = false
 
-    private static let pixelSize = Int(ceil(HomePage.tileSize * 2))
+    @MainActor
+    init(playlist: Playlist, onPlay: (() -> Void)? = nil, onOpen: @escaping () -> Void) {
+        self.playlist = playlist
+        self.onPlay = onPlay
+        self.onOpen = onOpen
+        let resolved = PlaylistSidebarArtwork.resolve(for: playlist)
+        _artwork = State(initialValue: resolved)
+        if case .data(let data) = resolved {
+            let key = "\(playlist.id.uuidString)-\(ArtworkCacheKey.data(data))" as NSString
+            _decodedImage = State(initialValue: Self.decodedCache.object(forKey: key))
+        }
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -187,17 +215,13 @@ private struct PlaylistTile: View {
                 cover
                     .frame(width: Self.size, height: Self.size)
                     .clipShape(shape)
-                    .overlay {
-                        shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                    }
+                    .overlay { shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5) }
                     .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(PlaylistDisplay.name(for: playlist))
-                        .font(.system(size: 13, weight: .semibold))
+                    Text(PlaylistDisplay.name(for: playlist)).font(.system(size: 13, weight: .semibold))
                     Text(String(localized: "\(playlist.trackCount) songs"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 .frame(width: Self.size, alignment: .leading)
@@ -211,43 +235,39 @@ private struct PlaylistTile: View {
                 Button(action: onPlay) {
                     Image(systemName: Icons.playFill)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 30, height: 30)
+                        .foregroundStyle(.primary).frame(width: 30, height: 30)
                 }
-                .buttonStyle(.plain)
-                .interactiveGlassCircle()
-                .padding(8)
-                .help("Play")
+                .buttonStyle(.plain).interactiveGlassCircle().padding(8).help("Play")
                 .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 .frame(width: Self.size, height: Self.size, alignment: .bottomLeading)
             }
         }
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.15)) {
-                isHovered = hovering
-            }
+        .onHover { hovering in withAnimation(.easeInOut(duration: 0.15)) { isHovered = hovering } }
+        .task(id: playlist.id) { await loadCover() }
+    }
+
+    private func loadCover() async {
+        var resolved = PlaylistSidebarArtwork.resolve(for: playlist)
+        if resolved == nil {
+            resolved = await PlaylistSidebarArtwork.resolveOrWarmCollage(
+                for: playlist, database: libraryManager.databaseManager
+            )
         }
-        .task(id: playlist.id) {
-            var resolved = PlaylistSidebarArtwork.resolve(for: playlist)
-            if resolved == nil {
-                resolved = await PlaylistSidebarArtwork.resolveOrWarmCollage(
-                    for: playlist,
-                    database: libraryManager.databaseManager
-                )
-            }
-            guard !Task.isCancelled else { return }
-            artwork = resolved
-            if case .data(let data) = resolved {
-                let pixelSize = Self.pixelSize
-                let cgImage = await Task.detached(priority: .userInitiated) {
-                    ImageUtils.downsampleCGImage(from: data, maxPixelSize: pixelSize)
-                }.value
-                guard !Task.isCancelled else { return }
-                decodedImage = cgImage.map { PlatformImage.from(cgImage: $0) }
-            } else {
-                decodedImage = nil
-            }
+        guard !Task.isCancelled else { return }
+        artwork = resolved
+        guard case .data(let data) = resolved else { decodedImage = nil; return }
+        let key = "\(playlist.id.uuidString)-\(ArtworkCacheKey.data(data))" as NSString
+        if let cached = Self.decodedCache.object(forKey: key) { decodedImage = cached; return }
+        let pixelSize = Self.pixelSize
+        let cgImage = await Task.detached(priority: .userInitiated) {
+            ImageUtils.downsampleCGImage(from: data, maxPixelSize: pixelSize)
+        }.value
+        guard !Task.isCancelled else { return }
+        let decoded = cgImage.map { PlatformImage.from(cgImage: $0) }
+        if let decoded, let cgImage {
+            Self.decodedCache.setObject(decoded, forKey: key, cost: cgImage.bytesPerRow * cgImage.height)
         }
+        decodedImage = decoded
     }
 
     @ViewBuilder private var cover: some View {

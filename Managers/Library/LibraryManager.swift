@@ -19,6 +19,9 @@ class LibraryManager: ObservableObject {
     @Published var libraryRevision: Int = 0
     /// Bumped whenever `artistEntities` or `albumEntities` are replaced so
     /// views caching sorted entity snapshots invalidate even on same-count updates.
+    /// Invariant: intentionally non-`@Published` because every mutation site
+    /// (`LMLibrary.applyLoadedEntities`, `resetAllData`) already writes `@Published`
+    /// state in the same runloop tick; never mutate this standalone.
     var entitiesRevision: Int = 0
     @Published var folders: [Folder] = []
     @Published var isScanning: Bool = false

@@ -8,10 +8,13 @@ struct AlbumsGridPage: View {
 
     let onOpen: (AlbumEntity) -> Void
 
+    @MainActor private static var lastSortKey: SortKey?
+    @MainActor private static var lastDisplayedAlbums: [AlbumEntity] = []
+
     @AppStorage("albumsGridSort")
     private var sort: Sort = .title
     @State private var searchText = ""
-    @State private var displayedAlbums: [AlbumEntity] = []
+    @State private var displayedAlbums: [AlbumEntity] = AlbumsGridPage.lastDisplayedAlbums
 
     enum Sort: String, CaseIterable {
         case title, artist, year
@@ -94,6 +97,15 @@ struct AlbumsGridPage: View {
             sort: sort,
             searchText: searchText
         )) {
+            let key = SortKey(
+                entitiesRevision: libraryManager.entitiesRevision,
+                sort: sort,
+                searchText: searchText
+            )
+            if Self.lastSortKey == key {
+                displayedAlbums = Self.lastDisplayedAlbums
+                return
+            }
             let entities = libraryManager.albumEntities
             let currentSort = sort
             let query = searchText
@@ -101,6 +113,8 @@ struct AlbumsGridPage: View {
                 Self.computeAlbums(from: entities, sort: currentSort, searchText: query)
             }.value
             guard !Task.isCancelled else { return }
+            Self.lastSortKey = key
+            Self.lastDisplayedAlbums = computed
             displayedAlbums = computed
         }
         .overlay {

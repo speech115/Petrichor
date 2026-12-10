@@ -30,6 +30,21 @@ struct EntityTile: View {
         cache.totalCostLimit = 64 * 1024 * 1024
         return cache
     }()
+    @MainActor private static var artistCacheKeys: [String: Set<NSString>] = [:]
+
+    @MainActor
+    private static func evictArtistCache(name: String?) {
+        if let name {
+            for key in artistCacheKeys.removeValue(forKey: name) ?? [] {
+                imageCache.removeObject(forKey: key)
+            }
+        } else {
+            for keys in artistCacheKeys.values {
+                for key in keys { imageCache.removeObject(forKey: key) }
+            }
+            artistCacheKeys.removeAll()
+        }
+    }
 
     private var targetPixelSize: Int {
         max(64, Int(ceil(size * 2)))
@@ -105,13 +120,18 @@ struct EntityTile: View {
             if let image, let decoded {
                 let cost = decoded.bytesPerRow * decoded.height
                 Self.imageCache.setObject(image, forKey: cacheKey, cost: cost)
+                if isArtist {
+                    Self.artistCacheKeys[entity.name, default: []].insert(cacheKey)
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .artistArtworkDidChange).receive(on: RunLoop.main)) { note in
             guard isArtist else { return }
-            if let changedName = note.userInfo?["artistName"] as? String, changedName != entity.name {
+            let changedName = note.userInfo?["artistName"] as? String
+            if let changedName, changedName != entity.name {
                 return
             }
+            Self.evictArtistCache(name: changedName)
             artworkVersion += 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .libraryDataDidChange).receive(on: RunLoop.main)) { _ in

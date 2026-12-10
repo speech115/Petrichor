@@ -113,12 +113,16 @@ extension ImageUtils {
 
         var candidates: [DominantColorSample] = []
         candidates.reserveCapacity(gridSize * gridSize)
-        for index in 0..<(gridSize * gridSize) {
-            let offset = index * 4
-            let red = min(max(Double(pixels[offset]) / 255.0, 0.05), 0.9)
-            let green = min(max(Double(pixels[offset + 1]) / 255.0, 0.05), 0.9)
-            let blue = min(max(Double(pixels[offset + 2]) / 255.0, 0.05), 0.9)
-            candidates.append(hsv(red: red, green: green, blue: blue))
+        // Traverse rows bottom-to-top to match CoreImage's bottom-left origin so
+        // tie-breaking in `selectDiverseSamples` picks identical cells.
+        for row in (0..<gridSize).reversed() {
+            for col in 0..<gridSize {
+                let offset = (row * gridSize + col) * 4
+                let red = min(max(Double(pixels[offset]) / 255.0, 0.05), 0.9)
+                let green = min(max(Double(pixels[offset + 1]) / 255.0, 0.05), 0.9)
+                let blue = min(max(Double(pixels[offset + 2]) / 255.0, 0.05), 0.9)
+                candidates.append(hsv(red: red, green: green, blue: blue))
+            }
         }
         return candidates
     }
