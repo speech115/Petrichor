@@ -6,6 +6,7 @@
 //  so menu updates never invalidate the root PetrichorApp scene graph.
 //
 
+#if os(macOS)
 import SwiftUI
 
 struct ControlsMenuContent: View {
@@ -213,3 +214,4 @@ struct WindowPlayerMenuItems: View {
         .disabled(!availability.hasCurrentTrack)
     }
 }
+#endif

@@ -249,9 +249,13 @@ struct MainSidebarView: View {
     }
 
     /// Reorders one section's playlists; every other playlist keeps its slot.
+    /// Resolves live playlists from `playlistManager` by ID so hydrated `.tracks`
+    /// arrays are never overwritten by metadata-only snapshots.
     private func handlePlaylistReorder(_ visibleOrder: [Playlist]) {
-        let visibleIDs = Set(visibleOrder.map(\.id))
-        var visibleIterator = visibleOrder.makeIterator()
+        let liveByID = Dictionary(uniqueKeysWithValues: playlistManager.playlists.map { ($0.id, $0) })
+        let liveVisibleOrder = visibleOrder.compactMap { liveByID[$0.id] }
+        let visibleIDs = Set(liveVisibleOrder.map(\.id))
+        var visibleIterator = liveVisibleOrder.makeIterator()
         var merged: [Playlist] = []
         merged.reserveCapacity(playlistManager.playlists.count)
         for playlist in playlistManager.playlists {
