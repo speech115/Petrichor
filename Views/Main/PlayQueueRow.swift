@@ -161,10 +161,9 @@ struct QueueArtwork: View {
                 return
             }
             let database = libraryManager.databaseManager
-            let albumId = track.albumId
-            let trackId = track.trackId
-            image = await TrackArtworkCache.shared.loadImage(for: track) {
-                database.getArtworkData(albumId: albumId, trackId: trackId)
+            let currentTrack = track
+            image = await TrackArtworkCache.shared.loadImage(for: currentTrack) {
+                TrackArtworkCache.loadListArtworkData(for: currentTrack, database: database)
             }
         }
     }

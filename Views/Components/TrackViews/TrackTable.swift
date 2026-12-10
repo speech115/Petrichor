@@ -16,6 +16,7 @@ struct TrackTable: NSViewRepresentable {
     let database: DatabaseManager
     let currentTrack: Track?
     let isPlaying: Bool
+    var favoritesRevision: Int = 0
     let isFavorite: (Track) -> Bool
     let onPlayTrack: (Track) -> Void
     let onTogglePlayPause: () -> Void
@@ -42,6 +43,7 @@ struct TrackTable: NSViewRepresentable {
 
         let scrollView = TrackScrollView(header: header, table: table)
         coordinator.table = table
+        coordinator.refreshColumnMetadata(in: table)
         coordinator.appliedRowSize = rowSize
         coordinator.applySortIndicator()
         scrollView.setPageHeader(pageHeader)
@@ -106,6 +108,12 @@ struct TrackTable: NSViewRepresentable {
         var isApplyingState = false
         /// A new list opens at its first row once its tracks arrive.
         var scrollsToTopOnLoad = true
+        /// Cached column indices and visibility flags updated when columns change.
+        var titleColumnIndex = -1
+        var moreColumnIndex = -1
+        var favoriteColumnIndex = -1
+        var showsAlbumColumn = false
+        var showsArtistColumn = false
 
         init(_ parent: TrackTable) {
             self.parent = parent
@@ -140,7 +148,7 @@ struct TrackTable: NSViewRepresentable {
                 }
                 reloadAll()
             } else {
-                reloadVisibleRows()
+                applyIncrementalUpdates(oldParent: oldParent)
             }
         }
 
@@ -224,6 +232,7 @@ struct TrackTable: NSViewRepresentable {
             for column in table.tableColumns {
                 column.isHidden = !visible.contains(column.identifier.rawValue)
             }
+            refreshColumnMetadata(in: table)
         }
 
         @objc
@@ -231,6 +240,7 @@ struct TrackTable: NSViewRepresentable {
             guard let table, let id = sender.representedObject as? String,
                   let column = table.tableColumns.first(where: { $0.identifier.rawValue == id }) else { return }
             column.isHidden.toggle()
+            refreshColumnMetadata(in: table)
             TrackColumn.storeVisibleIDs(table.tableColumns.filter { !$0.isHidden }.map(\.identifier.rawValue))
             let width = table.enclosingScrollView?.contentView.bounds.width ?? table.bounds.width
             (table as? TrackNSTableView)?.fitColumns(to: width)

@@ -6,10 +6,14 @@ final class FavoriteCellView: NSTableCellView {
     private let button = NSButton()
     private var action: (() -> Void)?
 
+    private static let removeFavoriteLabel = String(localized: "Remove from Favorites")
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         button.isBordered = false
         button.imagePosition = .imageOnly
+        button.image = Self.star
+        button.setAccessibilityLabel(Self.removeFavoriteLabel)
         button.target = self
         button.action = #selector(tapped)
         addSubview(button)
@@ -33,8 +37,6 @@ final class FavoriteCellView: NSTableCellView {
     func configure(isFavorite: Bool, action: @escaping () -> Void) {
         self.action = action
         button.isHidden = !isFavorite
-        button.image = Self.star
-        button.setAccessibilityLabel(String(localized: "Remove from Favorites"))
     }
 
     override func layout() {
@@ -52,6 +54,10 @@ final class FavoriteCellView: NSTableCellView {
 
 /// The "…" at a row's end, opening the row's menu as the Music app's does.
 final class MoreCellView: NSTableCellView {
+    private static let ellipsisImage: NSImage? = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+    private static let moreLabel = String(localized: "More")
+
     private let button = NSButton()
     private var action: ((NSView) -> Void)?
 
@@ -59,12 +65,11 @@ final class MoreCellView: NSTableCellView {
         super.init(frame: frameRect)
         button.isBordered = false
         button.imagePosition = .imageOnly
-        button.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        button.image = Self.ellipsisImage
         button.contentTintColor = .secondaryLabelColor
         button.target = self
         button.action = #selector(tapped)
-        button.setAccessibilityLabel(String(localized: "More"))
+        button.setAccessibilityLabel(Self.moreLabel)
         addSubview(button)
     }
 
@@ -105,6 +110,7 @@ final class TrackRowView: NSTableRowView {
 
     /// The title cell's column and its text's offset in the cell.
     var titleColumn = -1
+    var moreColumn = -1
     var textOffset: CGFloat = 0 {
         didSet { if oldValue != textOffset { needsDisplay = true } }
     }
@@ -125,9 +131,12 @@ final class TrackRowView: NSTableRowView {
     }
 
     private var moreCell: NSView? {
+        if moreColumn >= 0 {
+            return view(atColumn: moreColumn) as? NSView
+        }
         guard let tableView = superview as? NSTableView else { return nil }
-        let moreColumn = tableView.column(withIdentifier: NSUserInterfaceItemIdentifier("more"))
-        return moreColumn >= 0 ? view(atColumn: moreColumn) as? NSView : nil
+        let index = tableView.column(withIdentifier: NSUserInterfaceItemIdentifier("more"))
+        return index >= 0 ? view(atColumn: index) as? NSView : nil
     }
 
     override var isSelected: Bool {
@@ -141,9 +150,12 @@ final class TrackRowView: NSTableRowView {
         }
     }
 
+    private var hasTrackingArea = false
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
+        guard !hasTrackingArea else { return }
+        hasTrackingArea = true
         addTrackingArea(NSTrackingArea(
             rect: .zero,
             options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],

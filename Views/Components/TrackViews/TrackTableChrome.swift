@@ -116,8 +116,11 @@ final class TrackScrollView: NSScrollView {
 
     /// Sets or updates the text under the last row.
     func setPageFooter(_ content: AnyView?) {
+        let hadFooter = footerHost != nil
         footerHost = host(content, replacing: footerHost)
-        needsLayout = true
+        if hadFooter || footerHost != nil {
+            needsLayout = true
+        }
     }
 
     /// Updates the current host's content, adds a host for new content, or removes it when there is none.
