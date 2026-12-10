@@ -219,7 +219,7 @@ extension DatabaseManager {
     func getPlaylistPreviewTracks(_ playlist: Playlist, limit: Int = 4) -> [Track] {
         do {
             var tracks = playlist.type == .smart
-                ? getTracksForSmartPlaylistSync(playlist, populateArtwork: false)
+                ? getTracksForSmartPlaylistSync(playlist, populateArtwork: false, limitOverride: limit)
                 : try fetchRegularPlaylistPreviewTracks(playlist.id, limit: limit)
             tracks = Array(tracks.prefix(limit))
             populateAlbumArtworkThumbnailsForTracks(&tracks)

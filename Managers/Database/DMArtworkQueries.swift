@@ -203,21 +203,36 @@ extension DatabaseManager {
     /// while remote artist images are enabled, a row with no fetched source
     /// keeps its placeholder instead of silently falling back to album art.
     func getArtistArtworkThumbnail(name: String) -> Data? {
+        getArtistArtworkThumbnails(names: [name])[name]
+    }
+
+    /// Batched artist thumbnail fetch for a set of artist names in one read.
+    func getArtistArtworkThumbnails(names: [String]) -> [String: Data] {
+        guard !names.isEmpty else { return [:] }
         let requiresFetchedImage = ArtistBioManager.shared.isArtistInfoFetchEnabled
         do {
             return try dbQueue.read { db in
-                guard let row = try Row.fetchOne(
-                    db,
-                    sql: "SELECT artwork_thumbnail, artwork_data, image_source FROM artists WHERE name = ?",
-                    arguments: [name]
-                ) else { return nil }
-                let imageSource: String? = row["image_source"]
-                if requiresFetchedImage, imageSource == nil { return nil }
-                return (row["artwork_thumbnail"] as Data?) ?? (row["artwork_data"] as Data?)
+                let placeholders = Array(repeating: "?", count: names.count).joined(separator: ", ")
+                let sql = """
+                    SELECT name, artwork_thumbnail, artwork_data, image_source
+                    FROM artists
+                    WHERE name IN (\(placeholders))
+                    """
+                var result: [String: Data] = [:]
+                let rows = try Row.fetchCursor(db, sql: sql, arguments: StatementArguments(names))
+                while let row = try rows.next() {
+                    let name: String = row["name"]
+                    let imageSource: String? = row["image_source"]
+                    if requiresFetchedImage, imageSource == nil { continue }
+                    if let data = (row["artwork_thumbnail"] as Data?) ?? (row["artwork_data"] as Data?) {
+                        result[name] = data
+                    }
+                }
+                return result
             }
         } catch {
-            Logger.error("Failed to fetch artist thumbnail: \(error)")
-            return nil
+            Logger.error("Failed to fetch artist thumbnails: \(error)")
+            return [:]
         }
     }
 
@@ -242,55 +257,33 @@ extension DatabaseManager {
     // MARK: - Private Helpers
 
     private func populateAlbumArtwork(for tracks: inout [Track], db: Database) throws {
-        let albumIds = tracks.compactMap { $0.albumId }.removingDuplicates()
+        let albumIds = tracks.compactMap(\.albumId).removingDuplicates()
         guard !albumIds.isEmpty else { return }
-        
         let request = Album
             .select(Album.Columns.id, Album.Columns.artworkData)
             .filter(albumIds.contains(Album.Columns.id))
-        
-        let rows = try Row.fetchAll(db, request)
-        
-        let artworkMap: [Int64: Data] = rows.reduce(into: [:]) { dict, row in
-            if let id: Int64 = row["id"],
-               let artwork: Data = row["artwork_data"] {
-                dict[id] = artwork
-            }
+        let artworkMap: [Int64: Data] = try Row.fetchAll(db, request).reduce(into: [:]) { dict, row in
+            if let id: Int64 = row["id"], let artwork: Data = row["artwork_data"] { dict[id] = artwork }
         }
-        
-        for i in 0..<tracks.count {
-            if let albumId = tracks[i].albumId,
-               let artwork = artworkMap[albumId] {
+        for i in tracks.indices {
+            if let albumId = tracks[i].albumId, let artwork = artworkMap[albumId] {
                 tracks[i].albumArtworkData = artwork
             }
         }
     }
 
     private func populateTrackArtwork(for tracks: inout [Track], db: Database) throws {
-        let trackIdsNeedingArtwork = tracks
-            .filter { $0.albumArtworkData == nil }
-            .compactMap { $0.trackId }
-        
-        guard !trackIdsNeedingArtwork.isEmpty else { return }
-        
+        let trackIds = tracks.filter { $0.albumArtworkData == nil }.compactMap(\.trackId)
+        guard !trackIds.isEmpty else { return }
         let request = FullTrack
             .select(FullTrack.Columns.trackId, FullTrack.Columns.trackArtworkData)
-            .filter(trackIdsNeedingArtwork.contains(FullTrack.Columns.trackId))
+            .filter(trackIds.contains(FullTrack.Columns.trackId))
             .filter(FullTrack.Columns.trackArtworkData != nil)
-        
-        let rows = try Row.fetchAll(db, request)
-        
-        let artworkMap: [Int64: Data] = rows.reduce(into: [:]) { dict, row in
-            if let id: Int64 = row["id"],
-               let artwork: Data = row["track_artwork_data"] {
-                dict[id] = artwork
-            }
+        let artworkMap: [Int64: Data] = try Row.fetchAll(db, request).reduce(into: [:]) { dict, row in
+            if let id: Int64 = row["id"], let artwork: Data = row["track_artwork_data"] { dict[id] = artwork }
         }
-        
-        for i in 0..<tracks.count {
-            if tracks[i].albumArtworkData == nil,
-               let trackId = tracks[i].trackId,
-               let artwork = artworkMap[trackId] {
+        for i in tracks.indices where tracks[i].albumArtworkData == nil {
+            if let trackId = tracks[i].trackId, let artwork = artworkMap[trackId] {
                 tracks[i].albumArtworkData = artwork
             }
         }
