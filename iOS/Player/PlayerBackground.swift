@@ -17,9 +17,14 @@ struct PlayerBackground: View {
 
     @Environment(\.accessibilityReduceMotion)
     private var reduceMotion
+    @Environment(\.scenePhase)
+    private var scenePhase
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 20, paused: reduceMotion || !isPlaying)) { timeline in
+        TimelineView(.animation(
+            minimumInterval: 1 / 15,
+            paused: reduceMotion || !isPlaying || scenePhase != .active
+        )) { timeline in
             let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
             ZStack {
                 MeshGradient(

@@ -20,6 +20,7 @@ struct CategoryItemsView: View {
     let zoomNamespace: Namespace.ID
 
     @State private var snapshot: LibraryScreenCache.Category?
+    @State private var albumLookup = LibraryNavigation.AlbumLookup(albums: [])
 
     private var presentation: LibraryScreenCache.Category? {
         snapshot ?? LibraryScreenCache.shared.category(filterType, revision: libraryManager.libraryRevision)
@@ -46,7 +47,11 @@ struct CategoryItemsView: View {
         .navigationTitle(filterType.pluralDisplayName)
         .toolbarTitleDisplayMode(.inline)
         .task(id: ReloadKey(type: filterType, revision: libraryManager.libraryRevision, entitiesLoaded: libraryManager.entitiesLoaded)) {
+            refreshAlbumLookup()
             await reload()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .libraryDataDidChange)) { _ in
+            refreshAlbumLookup()
         }
         .overlay {
             if hasLoaded, items.isEmpty, libraryManager.shouldShowMainUI {
@@ -78,8 +83,9 @@ struct CategoryItemsView: View {
                 spacing: 16
             ) {
                 ForEach(items) { item in
-                    let album = albumEntity(for: item) ?? AlbumEntity(name: item.name, trackCount: item.count)
-                    NavigationLink(value: destination(for: item)) {
+                    let album = albumLookup.albumEntity(for: item)
+                        ?? AlbumEntity(name: item.name, trackCount: item.count)
+                    NavigationLink(value: LibraryDestination.album(album)) {
                         AlbumGridCard(
                             item: item,
                             artworkLoader: albumArtworkLoader(for: item.albumId)
@@ -129,8 +135,9 @@ struct CategoryItemsView: View {
         LibraryNavigation.destination(for: filterType, item: item, libraryManager: libraryManager)
     }
 
-    private func albumEntity(for item: LibraryFilterItem) -> AlbumEntity? {
-        LibraryNavigation.albumEntity(for: item, libraryManager: libraryManager)
+    private func refreshAlbumLookup() {
+        guard filterType == .albums else { return }
+        albumLookup = LibraryNavigation.AlbumLookup(albums: libraryManager.albumEntities)
     }
 
     // MARK: - Rows

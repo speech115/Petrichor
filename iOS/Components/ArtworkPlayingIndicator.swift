@@ -39,24 +39,28 @@ private struct PlayingDots: View {
     private var reduceMotion
     @Environment(\.playerSurfaceCoversContent)
     private var playerSurfaceCoversContent
+    @Environment(\.scenePhase)
+    private var scenePhase
 
     private static let dot: CGFloat = 4
     private static let tallest: CGFloat = 16
+    private static let restingScale: CGFloat = dot / tallest
     private static let speeds: [Double] = [6.1, 4.7, 7.3, 5.2, 6.7]
     private static let phases: [Double] = [0, 2.1, 4.3, 1.2, 3.4]
 
     private var moving: Bool {
-        animating && !reduceMotion && !playerSurfaceCoversContent
+        animating && !reduceMotion && !playerSurfaceCoversContent && scenePhase == .active
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !moving)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !moving)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2.5) {
                 ForEach(0..<5, id: \.self) { index in
                     Capsule()
                         .fill(.white)
-                        .frame(width: Self.dot, height: moving ? height(index, time) : Self.dot)
+                        .frame(width: Self.dot, height: Self.tallest)
+                        .scaleEffect(y: moving ? scale(index, time) : Self.restingScale, anchor: .center)
                 }
             }
             .frame(height: Self.tallest)
@@ -66,9 +70,9 @@ private struct PlayingDots: View {
         .accessibilityHidden(true)
     }
 
-    private func height(_ index: Int, _ time: TimeInterval) -> CGFloat {
+    private func scale(_ index: Int, _ time: TimeInterval) -> CGFloat {
         let wave = (sin(time * Self.speeds[index] + Self.phases[index]) + 1) / 2
-        return Self.dot + (Self.tallest - Self.dot) * wave
+        return Self.restingScale + (1 - Self.restingScale) * wave
     }
 }
 

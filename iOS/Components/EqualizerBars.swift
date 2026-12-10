@@ -31,6 +31,8 @@ struct EqualizerBars: View {
     private var reduceMotion
     @Environment(\.playerSurfaceCoversContent)
     private var playerSurfaceCoversContent
+    @Environment(\.scenePhase)
+    private var scenePhase
 
     private static let barHeights: [CGFloat] = [14, 20, 10]
     private static let speeds: [Double] = [6.0, 4.6, 7.4]
@@ -38,8 +40,8 @@ struct EqualizerBars: View {
 
     var body: some View {
         TimelineView(.animation(
-            minimumInterval: 1.0 / 30.0,
-            paused: !(animating && !reduceMotion && !playerSurfaceCoversContent)
+            minimumInterval: 1.0 / 24.0,
+            paused: !(animating && !reduceMotion && !playerSurfaceCoversContent && scenePhase == .active)
         )) { context in
             let phase = context.date.timeIntervalSinceReferenceDate
 
