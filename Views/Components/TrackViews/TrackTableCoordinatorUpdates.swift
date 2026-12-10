@@ -45,6 +45,12 @@ extension TrackTable.Coordinator {
         let artistIndex = table.column(withIdentifier: NSUserInterfaceItemIdentifier("artist"))
         showsAlbumColumn = albumIndex >= 0 && !table.tableColumns[albumIndex].isHidden
         showsArtistColumn = artistIndex >= 0 && !table.tableColumns[artistIndex].isHidden
+        table.enumerateAvailableRowViews { rowView, _ in
+            guard let trackRow = rowView as? TrackRowView else { return }
+            trackRow.titleColumn = titleColumnIndex
+            trackRow.moreColumn = moreColumnIndex
+            trackRow.needsDisplay = true
+        }
     }
 
     private static func sameTrack(_ lhs: Track?, _ rhs: Track?) -> Bool {
