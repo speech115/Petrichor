@@ -8,9 +8,13 @@ struct AlbumsGridPage: View {
 
     let onOpen: (AlbumEntity) -> Void
 
+    @MainActor private static var lastSortKey: SortKey?
+    @MainActor private static var lastDisplayedAlbums: [AlbumEntity] = []
+
     @AppStorage("albumsGridSort")
     private var sort: Sort = .title
     @State private var searchText = ""
+    @State private var displayedAlbums: [AlbumEntity] = AlbumsGridPage.lastDisplayedAlbums
 
     enum Sort: String, CaseIterable {
         case title, artist, year
@@ -32,12 +36,23 @@ struct AlbumsGridPage: View {
         GridItem(.adaptive(minimum: coverSize, maximum: coverSize), spacing: 20, alignment: .top)
     ]
 
-    private var albums: [AlbumEntity] {
-        let found = libraryManager.albumEntities.filter {
-            searchText.isEmpty
-                || $0.name.localizedCaseInsensitiveContains(searchText)
-                || ($0.artistName ?? "").localizedCaseInsensitiveContains(searchText)
-        }
+    private struct SortKey: Equatable {
+        let entitiesRevision: Int
+        let sort: Sort
+        let searchText: String
+    }
+
+    private static func computeAlbums(
+        from entities: [AlbumEntity],
+        sort: Sort,
+        searchText: String
+    ) -> [AlbumEntity] {
+        let found = searchText.isEmpty
+            ? entities
+            : entities.filter {
+                $0.name.localizedCaseInsensitiveContains(searchText)
+                    || ($0.artistName ?? "").localizedCaseInsensitiveContains(searchText)
+            }
         switch sort {
         case .title:
             return found.sorted { Self.sortKey($0.name).localizedStandardCompare(Self.sortKey($1.name)) == .orderedAscending }
@@ -61,10 +76,9 @@ struct AlbumsGridPage: View {
     }
 
     var body: some View {
-        let albums = albums
         ScrollView {
             LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 33) {
-                ForEach(albums) { album in
+                ForEach(displayedAlbums) { album in
                     EntityTile(
                         entity: album,
                         subtitle: album.artistName,
@@ -78,8 +92,33 @@ struct AlbumsGridPage: View {
             .padding(.top, 30)
             .padding(.bottom, PlayerView.reservedHeight)
         }
+        .task(id: SortKey(
+            entitiesRevision: libraryManager.entitiesRevision,
+            sort: sort,
+            searchText: searchText
+        )) {
+            let key = SortKey(
+                entitiesRevision: libraryManager.entitiesRevision,
+                sort: sort,
+                searchText: searchText
+            )
+            if Self.lastSortKey == key {
+                displayedAlbums = Self.lastDisplayedAlbums
+                return
+            }
+            let entities = libraryManager.albumEntities
+            let currentSort = sort
+            let query = searchText
+            let computed = await Task.detached(priority: .userInitiated) {
+                Self.computeAlbums(from: entities, sort: currentSort, searchText: query)
+            }.value
+            guard !Task.isCancelled else { return }
+            Self.lastSortKey = key
+            Self.lastDisplayedAlbums = computed
+            displayedAlbums = computed
+        }
         .overlay {
-            if albums.isEmpty, !searchText.isEmpty {
+            if displayedAlbums.isEmpty, !searchText.isEmpty {
                 ContentUnavailableView.search(text: searchText)
             }
         }

@@ -5,7 +5,8 @@
 //  Dominant/average artwork color extraction and bounded MainActor color cache.
 //
 
-import CoreImage
+import CoreGraphics
+import ImageIO
 import SwiftUI
 
 extension ImageUtils {
@@ -25,18 +26,12 @@ extension ImageUtils {
 
         let id: String
         let variant: Variant
-        let byteCount: Int
-        let contentHash: Int
+        let fingerprint: String
 
         init(id: String, variant: Variant, imageData: Data) {
             self.id = id
             self.variant = variant
-            self.byteCount = imageData.count
-            // Hash only the first and last 4 KB: builds on every player-bar redraw.
-            var hasher = Hasher()
-            hasher.combine(imageData.prefix(4096))
-            hasher.combine(imageData.suffix(4096))
-            self.contentHash = hasher.finalize()
+            self.fingerprint = ArtworkCacheKey.data(imageData)
         }
     }
 
@@ -75,68 +70,61 @@ extension ImageUtils {
         }
     }
 
+    /// Downsamples encoded image bytes directly through ImageIO without decoding
+    /// the full-resolution source bitmap into memory.
+    nonisolated static func downsampleCGImage(from imageData: Data, maxPixelSize: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(imageData as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
     nonisolated private static func extractDominantColorSamples(
         from imageData: Data,
         colorCount: Int
     ) -> [DominantColorSample] {
-        guard let ciImage = CIImage(data: imageData) else { return [] }
-        let candidates = sampleColorGrid(ciImage: ciImage, gridSize: 4)
+        guard let thumbnail = downsampleCGImage(from: imageData, maxPixelSize: 64) else { return [] }
+        let candidates = sampleColorGrid(cgImage: thumbnail, gridSize: 4)
         guard !candidates.isEmpty else { return [] }
         return selectDiverseSamples(from: candidates, count: colorCount)
     }
 
-    nonisolated private static func sampleColorGrid(ciImage: CIImage, gridSize: Int) -> [DominantColorSample] {
-        let extent = ciImage.extent
-        let cellW = extent.width / CGFloat(gridSize)
-        let cellH = extent.height / CGFloat(gridSize)
-        let ctx = CIContext(options: [.workingColorSpace: NSNull()])
+    /// Downscales the thumbnail directly into a `gridSize × gridSize` RGBA8 bitmap
+    /// in a single CPU pass instead of creating a `CIContext` and running 16 full-res
+    /// `CIAreaAverage` filters.
+    nonisolated private static func sampleColorGrid(cgImage: CGImage, gridSize: Int) -> [DominantColorSample] {
+        var pixels = [UInt8](repeating: 0, count: gridSize * gridSize * 4)
+        guard let context = CGContext(
+            data: &pixels,
+            width: gridSize,
+            height: gridSize,
+            bitsPerComponent: 8,
+            bytesPerRow: gridSize * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else { return [] }
+
+        context.interpolationQuality = .medium
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: gridSize, height: gridSize))
 
         var candidates: [DominantColorSample] = []
-        var pixel = [UInt8](repeating: 0, count: 4)
-
-        for row in 0..<gridSize {
+        candidates.reserveCapacity(gridSize * gridSize)
+        // Traverse rows bottom-to-top to match CoreImage's bottom-left origin so
+        // tie-breaking in `selectDiverseSamples` picks identical cells.
+        for row in (0..<gridSize).reversed() {
             for col in 0..<gridSize {
-                let rect = CGRect(
-                    x: extent.origin.x + cellW * CGFloat(col),
-                    y: extent.origin.y + cellH * CGFloat(row),
-                    width: cellW,
-                    height: cellH
-                )
-                guard renderCellAverage(ciImage: ciImage, rect: rect, context: ctx, into: &pixel) else {
-                    continue
-                }
-                let red = min(max(Double(pixel[0]) / 255.0, 0.05), 0.9)
-                let green = min(max(Double(pixel[1]) / 255.0, 0.05), 0.9)
-                let blue = min(max(Double(pixel[2]) / 255.0, 0.05), 0.9)
+                let offset = (row * gridSize + col) * 4
+                let red = min(max(Double(pixels[offset]) / 255.0, 0.05), 0.9)
+                let green = min(max(Double(pixels[offset + 1]) / 255.0, 0.05), 0.9)
+                let blue = min(max(Double(pixels[offset + 2]) / 255.0, 0.05), 0.9)
                 candidates.append(hsv(red: red, green: green, blue: blue))
             }
         }
         return candidates
-    }
-
-    nonisolated private static func renderCellAverage(
-        ciImage: CIImage,
-        rect: CGRect,
-        context: CIContext,
-        into pixel: inout [UInt8]
-    ) -> Bool {
-        guard let filter = CIFilter(
-            name: "CIAreaAverage",
-            parameters: [
-                kCIInputImageKey: ciImage.cropped(to: rect),
-                kCIInputExtentKey: CIVector(cgRect: rect)
-            ]
-        ), let output = filter.outputImage else { return false }
-
-        context.render(
-            output,
-            toBitmap: &pixel,
-            rowBytes: 4,
-            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-            format: .RGBA8,
-            colorSpace: CGColorSpaceCreateDeviceRGB()
-        )
-        return true
     }
 
     nonisolated private static func selectDiverseSamples(
@@ -242,12 +230,19 @@ extension ImageUtils {
     nonisolated private static func averageColorComponents(
         from imageData: Data
     ) -> (red: CGFloat, green: CGFloat, blue: CGFloat)? {
-        guard let ciImage = CIImage(data: imageData) else { return nil }
-        let ctx = CIContext(options: [.workingColorSpace: NSNull()])
+        guard let thumbnail = downsampleCGImage(from: imageData, maxPixelSize: 64) else { return nil }
         var pixel = [UInt8](repeating: 0, count: 4)
-        guard renderCellAverage(ciImage: ciImage, rect: ciImage.extent, context: ctx, into: &pixel) else {
-            return nil
-        }
+        guard let context = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(thumbnail, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         return (CGFloat(pixel[0]) / 255, CGFloat(pixel[1]) / 255, CGFloat(pixel[2]) / 255)
     }
 

@@ -33,7 +33,7 @@ extension DatabaseManager {
         bioSource: String? = nil
     ) {
         do {
-            _ = try dbQueue.write { db in
+            let artistName: String? = try dbQueue.write { db in
                 let assignments = artistUpdateAssignments(
                     artistId: artistId,
                     imageData: imageData,
@@ -42,12 +42,20 @@ extension DatabaseManager {
                     bio: bio,
                     bioSource: bioSource
                 )
-                guard !assignments.isEmpty else { return }
+                guard !assignments.isEmpty else { return nil }
                 try Artist
                     .filter(Artist.Columns.id == artistId)
                     .updateAll(db, assignments + [Artist.Columns.updatedAt.set(to: Date())])
+                guard imageData != nil else { return nil }
+                return try String.fetchOne(db, sql: "SELECT name FROM artists WHERE id = ?", arguments: [artistId])
             }
-            if imageData != nil { NotificationCenter.default.post(name: .artistArtworkDidChange, object: nil) }
+            if imageData != nil {
+                NotificationCenter.default.post(
+                    name: .artistArtworkDidChange,
+                    object: nil,
+                    userInfo: artistName.map { ["artistName": $0] }
+                )
+            }
         } catch {
             Logger.error("Failed to update artist info for ID \(artistId): \(error)")
         }
@@ -88,7 +96,7 @@ extension DatabaseManager {
 
     func deleteArtistImage(artistId: Int64) {
         do {
-            _ = try dbQueue.write { db in
+            let artistName: String? = try dbQueue.write { db in
                 try Artist
                     .filter(Artist.Columns.id == artistId)
                     .updateAll(
@@ -100,8 +108,13 @@ extension DatabaseManager {
                         Artist.Columns.imageUpdatedAt.set(to: Date()),
                         Artist.Columns.updatedAt.set(to: Date())
                     )
+                return try String.fetchOne(db, sql: "SELECT name FROM artists WHERE id = ?", arguments: [artistId])
             }
-            NotificationCenter.default.post(name: .artistArtworkDidChange, object: nil)
+            NotificationCenter.default.post(
+                name: .artistArtworkDidChange,
+                object: nil,
+                userInfo: artistName.map { ["artistName": $0] }
+            )
         } catch {
             Logger.error("Failed to delete artist image for ID \(artistId): \(error)")
         }

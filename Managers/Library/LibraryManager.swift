@@ -17,6 +17,12 @@ class LibraryManager: ObservableObject {
     /// comparisons per reload). Mutate only at the tracks-reset sites in
     /// `LMLibrary` and `resetAllData` below.
     @Published var libraryRevision: Int = 0
+    /// Bumped whenever `artistEntities` or `albumEntities` are replaced so
+    /// views caching sorted entity snapshots invalidate even on same-count updates.
+    /// Invariant: intentionally non-`@Published` because every mutation site
+    /// (`LMLibrary.applyLoadedEntities`, `resetAllData`) already writes `@Published`
+    /// state in the same runloop tick; never mutate this standalone.
+    var entitiesRevision: Int = 0
     @Published var folders: [Folder] = []
     @Published var isScanning: Bool = false
     @Published var isInitialOnboardingScan: Bool = false
@@ -182,6 +188,7 @@ class LibraryManager: ObservableObject {
         folders.removeAll()
         tracks.removeAll()
         libraryRevision += 1
+        entitiesRevision += 1
         // Static parser state outlives the database, so drop the deleted library's names
         ArtistParser.setLibraryArtists([:])
         UserDefaults.standard.removeObject(forKey: "LastScanDate")
