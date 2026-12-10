@@ -17,7 +17,7 @@ final class RowArtworkCache {
 
     private let cache = NSCache<NSString, UIImage>()
     nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?
-    nonisolated(unsafe) private let notificationCenter: NotificationCenter
+    private let notificationCenter: NotificationCenter
 
     init(
         countLimit: Int = RowArtworkCache.defaultCountLimit,
