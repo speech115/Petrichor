@@ -252,7 +252,10 @@ struct MainSidebarView: View {
     /// Resolves live playlists from `playlistManager` by ID so hydrated `.tracks`
     /// arrays are never overwritten by metadata-only snapshots.
     private func handlePlaylistReorder(_ visibleOrder: [Playlist]) {
-        let liveByID = Dictionary(uniqueKeysWithValues: playlistManager.playlists.map { ($0.id, $0) })
+        let liveByID = Dictionary(
+            playlistManager.playlists.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let liveVisibleOrder = visibleOrder.compactMap { liveByID[$0.id] }
         let visibleIDs = Set(liveVisibleOrder.map(\.id))
         var visibleIterator = liveVisibleOrder.makeIterator()

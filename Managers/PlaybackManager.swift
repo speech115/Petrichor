@@ -206,11 +206,10 @@ class PlaybackManager: NSObject, ObservableObject {
 
     /// Re-reads the play/pause state from the engine. `isPlaying` is only a
     /// cache of it for the buttons; every engine callback, every command,
-    /// the progress tick and the return to the foreground end here, so an
-    /// engine event that never arrived cannot leave the app on Play over
-    /// music (or on Pause over silence) for longer than a tick. A correction
-    /// re-publishes the lock-screen tile too, whose rate came from the same
-    /// missed event.
+    /// active progress ticks, and app activation (`refreshAfterReturningToForeground`
+    /// on both iOS and macOS) end here so a missed engine event self-heals while
+    /// keeping idle/paused timers completely suspended. A correction re-publishes
+    /// the lock-screen tile too, whose rate came from the same missed event.
     func syncTransportState(engineState: AudioPlayerState? = nil) {
         let engine = engineState ?? audioPlayer.state
         guard let shown = resolvedPlayingState(for: engine), shown != isPlaying else { return }
