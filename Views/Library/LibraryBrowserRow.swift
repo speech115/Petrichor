@@ -8,7 +8,14 @@ struct LibraryBrowserRow: View {
     @EnvironmentObject private var libraryManager: LibraryManager
     @State private var thumbnail: PlatformImage?
 
-    @MainActor private static let cache = NSCache<NSString, PlatformImage>()
+    @MainActor private static let cache: NSCache<NSString, PlatformImage> = {
+        let cache = NSCache<NSString, PlatformImage>()
+        cache.countLimit = 400
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
+
+    private static let thumbnailPixelSize = 72
 
     private var isArtistRow: Bool {
         !item.filterName.isEmpty && (item.filterType == .artists || item.filterType == .albumArtists)
@@ -46,13 +53,21 @@ struct LibraryBrowserRow: View {
             let name = item.filterName
             let albumId = item.albumId
             let isArtist = isArtistRow
-            let data = await Task.detached(priority: .utility) {
-                if isArtist { return database.getArtistArtworkThumbnail(name: name) }
-                guard let albumId else { return nil }
-                return database.getAlbumArtworkThumbnail(albumId: albumId)
+            let pixelSize = Self.thumbnailPixelSize
+            let cgImage = await Task.detached(priority: .utility) {
+                let data: Data?
+                if isArtist {
+                    data = database.getArtistArtworkThumbnail(name: name)
+                } else if let albumId {
+                    data = database.getAlbumArtworkThumbnail(albumId: albumId)
+                } else {
+                    data = nil
+                }
+                return data.flatMap { ImageUtils.downsampleCGImage(from: $0, maxPixelSize: pixelSize) }
             }.value
-            guard !Task.isCancelled, let data, let image = PlatformImage(data: data) else { return }
-            Self.cache.setObject(image, forKey: cacheKey)
+            guard !Task.isCancelled, let cgImage else { return }
+            let image = PlatformImage.from(cgImage: cgImage)
+            Self.cache.setObject(image, forKey: cacheKey, cost: cgImage.bytesPerRow * cgImage.height)
             thumbnail = image
         }
     }

@@ -22,13 +22,22 @@ struct EntityTile: View {
 
     private var isArtist: Bool { entity is ArtistEntity }
 
-    /// Decoded covers by album id or artist name: a shelf shown again draws them
-    /// at once instead of reading the database and filling in tile by tile.
-    @MainActor private static let imageCache = NSCache<NSString, PlatformImage>()
+    /// Decoded covers by album id or artist name: bounded so large libraries
+    /// never grow memory without limit, and keyed by target pixel size.
+    @MainActor private static let imageCache: NSCache<NSString, PlatformImage> = {
+        let cache = NSCache<NSString, PlatformImage>()
+        cache.countLimit = 400
+        cache.totalCostLimit = 64 * 1024 * 1024
+        return cache
+    }()
+
+    private var targetPixelSize: Int {
+        max(64, Int(ceil(size * 2)))
+    }
 
     private var cacheKey: NSString {
-        if isArtist { return "artist-\(entity.name)" as NSString }
-        return "album-\((entity as? AlbumEntity)?.albumId.map(String.init) ?? entity.name)" as NSString
+        if isArtist { return "artist-\(entity.name)@\(targetPixelSize)" as NSString }
+        return "album-\((entity as? AlbumEntity)?.albumId.map(String.init) ?? entity.name)@\(targetPixelSize)" as NSString
     }
 
     var body: some View {
@@ -90,36 +99,50 @@ struct EntityTile: View {
                 image = cached
                 return
             }
-            let data = await loadThumbnail()
-            // The detached read can't be cancelled; drop its result if the tile moved on.
+            let decoded = await loadAndDecodeThumbnail()
             guard !Task.isCancelled else { return }
-            image = data.flatMap(PlatformImage.init(data:))
-            if let image { Self.imageCache.setObject(image, forKey: cacheKey) }
+            image = decoded.map { PlatformImage.from(cgImage: $0) }
+            if let image, let decoded {
+                let cost = decoded.bytesPerRow * decoded.height
+                Self.imageCache.setObject(image, forKey: cacheKey, cost: cost)
+            }
         }
-        // ponytail: every artist tile reloads on any artist photo change; filter by
-        // name if the background fetch makes visible shelves stutter.
-        .onReceive(NotificationCenter.default.publisher(for: .artistArtworkDidChange).receive(on: RunLoop.main)) { _ in
-            if isArtist { artworkVersion += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: .artistArtworkDidChange).receive(on: RunLoop.main)) { note in
+            guard isArtist else { return }
+            if let changedName = note.userInfo?["artistName"] as? String, changedName != entity.name {
+                return
+            }
+            artworkVersion += 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .libraryDataDidChange).receive(on: RunLoop.main)) { _ in
             artworkVersion += 1
         }
     }
 
-    private func loadThumbnail() async -> Data? {
+    private func loadAndDecodeThumbnail() async -> CGImage? {
         // Artwork embedded in the entity is a snapshot: after a change, read the database.
         let embedded = entity.displayArtwork
-        if artworkVersion == 0, let embedded { return embedded }
         let database = libraryManager.databaseManager
         let name = entity.name
         let albumId = (entity as? AlbumEntity)?.albumId
         let isArtist = isArtist
+        let useEmbeddedFirst = artworkVersion == 0
+        let pixelSize = targetPixelSize
         return await Task.detached(priority: .userInitiated) {
-            if isArtist { return database.getArtistArtworkThumbnail(name: name) }
-            guard let albumId else { return nil }
-            return database.getAlbumArtworkThumbnail(albumId: albumId)
-                ?? database.getArtworkData(albumId: albumId, trackId: nil)
-        }.value ?? embedded
+            let data: Data?
+            if useEmbeddedFirst, let embedded {
+                data = embedded
+            } else if isArtist {
+                data = database.getArtistArtworkThumbnail(name: name) ?? embedded
+            } else if let albumId {
+                data = database.getAlbumArtworkThumbnail(albumId: albumId)
+                    ?? database.getArtworkData(albumId: albumId, trackId: nil)
+                    ?? embedded
+            } else {
+                data = embedded
+            }
+            return data.flatMap { ImageUtils.downsampleCGImage(from: $0, maxPixelSize: pixelSize) }
+        }.value
     }
 
     @ViewBuilder private var artwork: some View {

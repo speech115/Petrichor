@@ -23,6 +23,7 @@ struct HomePage: View {
     /// The last shelf, so Home shows it at once while the fresh one loads.
     @MainActor private static var lastRecentAlbums: [AlbumEntity] = []
     @State private var recentAlbums: [AlbumEntity] = HomePage.lastRecentAlbums
+    @State private var topArtists: [ArtistEntity] = []
 
     var body: some View {
         ScrollView {
@@ -64,6 +65,10 @@ struct HomePage: View {
         // Reloaded whenever Home is shown: the shelf follows what was just played.
         .task(id: libraryManager.libraryRevision) {
             await loadRecentAlbums()
+        }
+        .task(id: "\(libraryManager.libraryRevision)-\(libraryManager.artistEntities.count)") {
+            let entities = libraryManager.artistEntities
+            topArtists = Array(entities.sorted { $0.trackCount > $1.trackCount }.prefix(Self.artistLimit))
         }
     }
 
@@ -137,10 +142,6 @@ struct HomePage: View {
         return favorites + others
     }
 
-    private var topArtists: [ArtistEntity] {
-        Array(libraryManager.artistEntities.sorted { $0.trackCount > $1.trackCount }.prefix(Self.artistLimit))
-    }
-
     private func smartPlaylist(_ name: String) -> Playlist? {
         playlistManager.playlists.first { $0.type == .smart && $0.name == name }
     }
@@ -173,7 +174,10 @@ private struct PlaylistTile: View {
 
     @EnvironmentObject private var libraryManager: LibraryManager
     @State private var artwork: SidebarItemArtwork?
+    @State private var decodedImage: PlatformImage?
     @State private var isHovered = false
+
+    private static let pixelSize = Int(ceil(HomePage.tileSize * 2))
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -224,21 +228,33 @@ private struct PlaylistTile: View {
             }
         }
         .task(id: playlist.id) {
-            artwork = PlaylistSidebarArtwork.resolve(for: playlist)
-            if artwork == nil {
-                artwork = await PlaylistSidebarArtwork.resolveOrWarmCollage(
+            var resolved = PlaylistSidebarArtwork.resolve(for: playlist)
+            if resolved == nil {
+                resolved = await PlaylistSidebarArtwork.resolveOrWarmCollage(
                     for: playlist,
                     database: libraryManager.databaseManager
                 )
+            }
+            guard !Task.isCancelled else { return }
+            artwork = resolved
+            if case .data(let data) = resolved {
+                let pixelSize = Self.pixelSize
+                let cgImage = await Task.detached(priority: .userInitiated) {
+                    ImageUtils.downsampleCGImage(from: data, maxPixelSize: pixelSize)
+                }.value
+                guard !Task.isCancelled else { return }
+                decodedImage = cgImage.map { PlatformImage.from(cgImage: $0) }
+            } else {
+                decodedImage = nil
             }
         }
     }
 
     @ViewBuilder private var cover: some View {
         switch artwork {
-        case .data(let data):
-            if let image = PlatformImage(data: data) {
-                Image(platformImage: image)
+        case .data:
+            if let decodedImage {
+                Image(platformImage: decodedImage)
                     .resizable()
                     .scaledToFill()
             } else {
