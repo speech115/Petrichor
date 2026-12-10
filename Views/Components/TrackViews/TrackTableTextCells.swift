@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 class TextCellView: NSTableCellView {
@@ -129,3 +130,4 @@ final class LinkCellView: TextCellView {
         if isOverText(event) { action?() } else { super.mouseDown(with: event) }
     }
 }
+#endif

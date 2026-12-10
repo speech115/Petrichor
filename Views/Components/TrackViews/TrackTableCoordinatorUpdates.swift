@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 extension TrackTable.Coordinator {
@@ -67,3 +68,4 @@ extension TrackTable.Coordinator {
         }
     }
 }
+#endif
