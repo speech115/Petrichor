@@ -5,24 +5,31 @@ import os
 // MARK: - Track Artwork Cache
 
 /// Row artwork for the track table and queue, keyed by album when available,
-/// downsampled directly via ImageIO, and single-flight coalesced per key.
+/// downsampled directly via ImageIO, single-flight coalesced per key, and
+/// ref-counted so cancelling the last waiter skips queued decodes.
 final class TrackArtworkCache: @unchecked Sendable {
     static let shared = TrackArtworkCache()
+
+    private struct InFlightEntry {
+        let id: UUID
+        let task: Task<PlatformImage?, Never>
+        var waiters: Int
+    }
+
     private let cache = NSCache<NSString, PlatformImage>()
-    private let inFlight = OSAllocatedUnfairLock<[String: Task<PlatformImage?, Never>]>(initialState: [:])
-    private let loadQueue: OperationQueue = {
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = max(2, ProcessInfo.processInfo.activeProcessorCount / 2)
-        queue.qualityOfService = .utility
-        return queue
-    }()
+    private let inFlight = OSAllocatedUnfairLock<[String: InFlightEntry]>(initialState: [:])
+    private let loadQueue: OperationQueue
 
     private static let pixelSize = Int(ViewDefaults.listArtworkSize * 2)
     private static let bytesPerImage = pixelSize * pixelSize * 4
 
-    init() {
+    init(maxConcurrentLoads: Int = max(2, ProcessInfo.processInfo.activeProcessorCount / 2)) {
         cache.countLimit = 500
         cache.totalCostLimit = 32 * 1024 * 1024
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = max(1, maxConcurrentLoads)
+        queue.qualityOfService = .utility
+        loadQueue = queue
     }
 
     func cacheKeyString(for track: Track) -> String {
@@ -40,6 +47,10 @@ final class TrackArtworkCache: @unchecked Sendable {
         cache.object(forKey: cacheKey(for: track))
     }
 
+    func inFlightWaiterCount(for track: Track) -> Int {
+        inFlight.withLock { $0[cacheKeyString(for: track)]?.waiters ?? 0 }
+    }
+
     /// Reads the lightweight album thumbnail first and falls back to full artwork
     /// only when the thumbnail column is not yet populated.
     static func loadListArtworkData(for track: Track, database: DatabaseManager) -> Data? {
@@ -51,33 +62,83 @@ final class TrackArtworkCache: @unchecked Sendable {
     }
 
     func loadImage(for track: Track, artworkLoader: (@Sendable () -> Data?)? = nil) async -> PlatformImage? {
+        guard !Task.isCancelled else { return nil }
         let keyString = cacheKeyString(for: track)
         let key = keyString as NSString
-
         if let cached = cache.object(forKey: key) {
             return cached
         }
 
-        let task: Task<PlatformImage?, Never> = inFlight.withLock { tasks in
-            if let existing = tasks[keyString] {
-                return existing
+        let entry = acquireInFlight(for: track, keyString: keyString, key: key, artworkLoader: artworkLoader)
+        let released = OSAllocatedUnfairLock(initialState: false)
+        let release: @Sendable (Bool) -> Void = { [weak self] cancelIfLast in
+            let shouldRelease = released.withLock { done -> Bool in
+                guard !done else { return false }
+                done = true
+                return true
             }
-            let created = makeLoadTask(for: track, keyString: keyString, key: key, artworkLoader: artworkLoader)
-            tasks[keyString] = created
-            return created
+            guard shouldRelease else { return }
+            self?.releaseInFlight(keyString: keyString, entryID: entry.id, cancelIfLast: cancelIfLast)
         }
 
-        return await task.value
+        return await withTaskCancellationHandler {
+            defer { release(false) }
+            return await entry.task.value
+        } onCancel: {
+            release(true)
+        }
+    }
+
+    private func acquireInFlight(
+        for track: Track,
+        keyString: String,
+        key: NSString,
+        artworkLoader: (@Sendable () -> Data?)?
+    ) -> InFlightEntry {
+        inFlight.withLock { entries in
+            if var existing = entries[keyString], existing.waiters > 0 {
+                existing.waiters += 1
+                entries[keyString] = existing
+                return existing
+            }
+            let entryID = UUID()
+            let task = makeLoadTask(for: track, keyString: keyString, entryID: entryID, key: key, artworkLoader: artworkLoader)
+            let created = InFlightEntry(id: entryID, task: task, waiters: 1)
+            entries[keyString] = created
+            return created
+        }
+    }
+
+    private func releaseInFlight(keyString: String, entryID: UUID, cancelIfLast: Bool) {
+        let taskToCancel: Task<PlatformImage?, Never>? = inFlight.withLock { entries in
+            guard var current = entries[keyString], current.id == entryID else { return nil }
+            current.waiters -= 1
+            if current.waiters <= 0 {
+                entries.removeValue(forKey: keyString)
+                return cancelIfLast ? current.task : nil
+            }
+            entries[keyString] = current
+            return nil
+        }
+        taskToCancel?.cancel()
     }
 
     private func makeLoadTask(
         for track: Track,
         keyString: String,
+        entryID: UUID,
         key: NSString,
         artworkLoader: (@Sendable () -> Data?)?
     ) -> Task<PlatformImage?, Never> {
         Task<PlatformImage?, Never> { [self] in
-            defer { _ = inFlight.withLock { $0.removeValue(forKey: keyString) } }
+            defer {
+                inFlight.withLock { entries in
+                    if entries[keyString]?.id == entryID {
+                        entries.removeValue(forKey: keyString)
+                    }
+                }
+            }
+            guard !Task.isCancelled else { return nil }
             return await loadQueue.renderArtwork { [self] in
                 if let cached = cache.object(forKey: key) {
                     return cached
