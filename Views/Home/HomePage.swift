@@ -66,7 +66,7 @@ struct HomePage: View {
         .task(id: libraryManager.libraryRevision) {
             await loadRecentAlbums()
         }
-        .task(id: "\(libraryManager.libraryRevision)-\(libraryManager.artistEntities.count)") {
+        .task(id: libraryManager.entitiesRevision) {
             let entities = libraryManager.artistEntities
             topArtists = Array(entities.sorted { $0.trackCount > $1.trackCount }.prefix(Self.artistLimit))
         }

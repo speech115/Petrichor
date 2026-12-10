@@ -261,6 +261,7 @@ extension LibraryManager {
         albums: [AlbumEntity],
         artistNames: [String: [String: String]]?
     ) {
+        entitiesRevision += 1
         artistEntities = artists
         albumEntities = albums
         if let artistNames {

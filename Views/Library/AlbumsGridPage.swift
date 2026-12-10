@@ -34,8 +34,7 @@ struct AlbumsGridPage: View {
     ]
 
     private struct SortKey: Equatable {
-        let revision: Int
-        let entityCount: Int
+        let entitiesRevision: Int
         let sort: Sort
         let searchText: String
     }
@@ -91,8 +90,7 @@ struct AlbumsGridPage: View {
             .padding(.bottom, PlayerView.reservedHeight)
         }
         .task(id: SortKey(
-            revision: libraryManager.libraryRevision,
-            entityCount: libraryManager.albumEntities.count,
+            entitiesRevision: libraryManager.entitiesRevision,
             sort: sort,
             searchText: searchText
         )) {
