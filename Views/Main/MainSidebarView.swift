@@ -7,7 +7,8 @@ import SwiftUI
 /// the section shown in the center and that section's own selection.
 struct MainSidebarView: View {
     @EnvironmentObject var libraryManager: LibraryManager
-    @EnvironmentObject var playlistManager: PlaylistManager
+    let playlistManager: PlaylistManager
+    @ObservedObject private var playlistMetadata: PlaylistMetadataObservation
 
     @Binding var selectedTab: Sections
     @Binding var selectedPlaylist: Playlist?
@@ -16,6 +17,21 @@ struct MainSidebarView: View {
     let isShowingPage: Bool
     /// Called whenever a row is picked.
     let onSelect: () -> Void
+
+    init(
+        playlistManager: PlaylistManager,
+        selectedTab: Binding<Sections>,
+        selectedPlaylist: Binding<Playlist?>,
+        isShowingPage: Bool,
+        onSelect: @escaping () -> Void
+    ) {
+        self.playlistManager = playlistManager
+        playlistMetadata = playlistManager.metadataObservation
+        _selectedTab = selectedTab
+        _selectedPlaylist = selectedPlaylist
+        self.isShowingPage = isShowingPage
+        self.onSelect = onSelect
+    }
 
     /// The library browser's column, shared with ContentView's library section.
     @AppStorage("librarySelectedFilterType")
@@ -193,7 +209,7 @@ struct MainSidebarView: View {
     /// smart playlists (Top 25 Most/Recently Played stay on Home), and no
     /// exports a strict service section leaves out.
     private var displayedPlaylists: [Playlist] {
-        playlistManager.playlists.filter { playlist in
+        playlistMetadata.playlists.filter { playlist in
             guard playlist.type == .smart, !playlist.isUserEditable else {
                 return !PlaylistSource.isHidden(playlist)
             }
@@ -233,9 +249,15 @@ struct MainSidebarView: View {
     }
 
     /// Reorders one section's playlists; every other playlist keeps its slot.
+    /// Resolves live playlists from `playlistManager` by ID so hydrated `.tracks`
+    /// arrays are never overwritten by metadata-only snapshots.
     private func handlePlaylistReorder(_ visibleOrder: [Playlist]) {
-        let visibleIDs = Set(visibleOrder.map(\.id))
-        var visibleIterator = visibleOrder.makeIterator()
+        let liveByID = Dictionary(
+            playlistManager.playlists.map { ($0.id, $0) }
+        ) { first, _ in first }
+        let liveVisibleOrder = visibleOrder.compactMap { liveByID[$0.id] }
+        let visibleIDs = Set(liveVisibleOrder.map(\.id))
+        var visibleIterator = liveVisibleOrder.makeIterator()
         var merged: [Playlist] = []
         merged.reserveCapacity(playlistManager.playlists.count)
         for playlist in playlistManager.playlists {

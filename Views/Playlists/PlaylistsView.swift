@@ -1,9 +1,16 @@
 import SwiftUI
 
 struct PlaylistsView: View {
-    @EnvironmentObject var playlistManager: PlaylistManager
+    let playlistManager: PlaylistManager
+    @ObservedObject private var playlistMetadata: PlaylistMetadataObservation
     @EnvironmentObject var libraryManager: LibraryManager
     @Binding var selectedPlaylist: Playlist?
+
+    init(playlistManager: PlaylistManager, selectedPlaylist: Binding<Playlist?>) {
+        self.playlistManager = playlistManager
+        playlistMetadata = playlistManager.metadataObservation
+        _selectedPlaylist = selectedPlaylist
+    }
 
     var body: some View {
         if !libraryManager.shouldShowMainUI {
@@ -11,20 +18,21 @@ struct PlaylistsView: View {
         } else {
             VStack(spacing: 0) {
                 if let playlist = selectedPlaylist {
-                    PlaylistDetailView(playlistID: playlist.id)
+                    PlaylistDetailView(playlistID: playlist.id, playlistManager: playlistManager)
+                        .id(playlist.id)
                 } else {
                     emptySelectionView
                 }
             }
             .onAppear {
-                if selectedPlaylist == nil && !playlistManager.playlists.isEmpty {
-                    selectedPlaylist = playlistManager.playlists.first
+                if selectedPlaylist == nil && !playlistMetadata.playlists.isEmpty {
+                    selectedPlaylist = playlistMetadata.playlists.first
                 }
             }
-            .onChange(of: playlistManager.playlists.count) {
+            .onChange(of: playlistMetadata.playlists.count) {
                 if let selected = selectedPlaylist,
-                   !playlistManager.playlists.contains(where: { $0.id == selected.id }) {
-                    selectedPlaylist = playlistManager.playlists.first
+                   !playlistMetadata.playlists.contains(where: { $0.id == selected.id }) {
+                    selectedPlaylist = playlistMetadata.playlists.first
                 }
             }
         }
@@ -52,16 +60,11 @@ struct PlaylistsView: View {
 
 #Preview("Playlist View") {
     @Previewable @State var selectedPlaylist: Playlist?
+    let manager = PlaylistManager()
 
-    PlaylistsView(selectedPlaylist: $selectedPlaylist)
-        .environmentObject({
-            let manager = PlaylistManager()
-            return manager
-        }())
-        .environmentObject({
-            let coordinator = AppCoordinator()
-            return coordinator.playbackManager
-        }())
+    PlaylistsView(playlistManager: manager, selectedPlaylist: $selectedPlaylist)
+        .environmentObject(manager)
+        .environmentObject(AppCoordinator().playbackManager)
         .environmentObject(LibraryManager())
         .frame(width: 800, height: 600)
 }

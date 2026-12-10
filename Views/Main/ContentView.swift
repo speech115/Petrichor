@@ -13,9 +13,12 @@ private struct LibraryBrowserState {
 }
 
 struct ContentView: View {
-    @EnvironmentObject var playbackManager: PlaybackManager
+    /// Action/navigation dependencies are plain references so playback ticks,
+    /// volume changes, queue advances, and lazy playlist loads never rebuild
+    /// the entire main window.
+    let playbackManager: PlaybackManager
+    let playlistManager: PlaylistManager
     @EnvironmentObject var libraryManager: LibraryManager
-    @EnvironmentObject var playlistManager: PlaylistManager
 
     @State private var selectedTab: Sections = .home
     @State private var rightSidebarContent = MainWindowInspector.restoredContent
@@ -36,7 +39,11 @@ struct ContentView: View {
         // No divider under the title bar, as in the Music app: the sidebar's
         // material runs up to the window's top edge around the window buttons.
         mainContentArea
-        .modifier(MainWindowInspector(rightSidebarContent: $rightSidebarContent))
+        .modifier(MainWindowInspector(
+            rightSidebarContent: $rightSidebarContent,
+            playbackManager: playbackManager,
+            playlistManager: playlistManager
+        ))
         .onKeyPress(.space) {
             guard !isCurrentlyEditingText(), playbackManager.currentTrack != nil else {
                 return .ignored
@@ -47,7 +54,7 @@ struct ContentView: View {
             return .handled
         }
         .frame(minWidth: 1000, minHeight: 600)
-        .modifier(MainWindowImmersive())
+        .modifier(MainWindowImmersive(playbackManager: playbackManager))
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 NSApp.keyWindow?.makeFirstResponder(nil)
@@ -55,10 +62,10 @@ struct ContentView: View {
         }
         #if DEBUG
         // Parity measurements open straight on a page: `-parityPlaylist "<name>"`.
-        .onChange(of: playlistManager.playlists.count, initial: true) {
+        .onReceive(playlistManager.metadataObservation.$playlists) { playlists in
             guard selectedPlaylist == nil,
                   let name = UserDefaults.standard.string(forKey: "parityPlaylist"),
-                  let playlist = playlistManager.playlists.first(where: { $0.name == name })
+                  let playlist = playlists.first(where: { $0.name == name })
             else { return }
             selectedPlaylist = playlist
             selectedTab = .playlists
@@ -136,6 +143,7 @@ struct ContentView: View {
 
     private var leftSidebar: some View {
         MainSidebarView(
+            playlistManager: playlistManager,
             selectedTab: $selectedTab,
             selectedPlaylist: $selectedPlaylist,
             isShowingPage: detailEntity != nil
@@ -199,7 +207,7 @@ struct ContentView: View {
                     }
 
                 case .playlists:
-                    PlaylistsView(selectedPlaylist: $selectedPlaylist)
+                    PlaylistsView(playlistManager: playlistManager, selectedPlaylist: $selectedPlaylist)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 case .search:
@@ -215,7 +223,7 @@ struct ContentView: View {
     }
 
     private var playerCapsule: some View {
-        PlayerView(rightSidebarContent: $rightSidebarContent)
+        PlayerView(playbackManager: playbackManager, playlistManager: playlistManager, rightSidebarContent: $rightSidebarContent)
             .padding(.horizontal, 16)
             .padding(.bottom, PlayerView.bottomMargin)
             .frame(maxWidth: .infinity)
@@ -276,19 +284,14 @@ struct ContentView: View {
 // MARK: - Preview
 
 #Preview {
-    ContentView()
-        .environmentObject({
-            let coordinator = AppCoordinator()
-            return coordinator.playbackManager
-        }())
-        .environmentObject({
-            let coordinator = AppCoordinator()
-            NotificationManager.shared.isActivityInProgress = true
-            coordinator.libraryManager.folders = [Folder(url: URL(fileURLWithPath: "/Music"))]
-            return coordinator.libraryManager
-        }())
-        .environmentObject({
-            let coordinator = AppCoordinator()
-            return coordinator.playlistManager
-        }())
+    let coordinator = AppCoordinator()
+    NotificationManager.shared.isActivityInProgress = true
+    coordinator.libraryManager.folders = [Folder(url: URL(fileURLWithPath: "/Music"))]
+    return ContentView(
+        playbackManager: coordinator.playbackManager,
+        playlistManager: coordinator.playlistManager
+    )
+        .environmentObject(coordinator.playbackManager)
+        .environmentObject(coordinator.libraryManager)
+        .environmentObject(coordinator.playlistManager)
 }

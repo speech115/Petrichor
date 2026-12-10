@@ -114,11 +114,13 @@ extension PlaybackManager {
             self.libraryManager.markHeardForDiscover(started)
         }
         self.currentTime = self.audioPlayer.currentPlaybackProgress
+        self.syncProgressTimer()
         Logger.info("Track started playing: \(entryId.id)")
     }
 
     private func engineStateChanged(to newState: AudioPlayerState, from previous: AudioPlayerState) {
         self.syncTransportState(engineState: newState)
+        self.syncProgressTimer()
 
         // Finish a deferred restore-resume: the startPaused load has now
         // settled in `.paused`, so the asset is open and the seek+resume is

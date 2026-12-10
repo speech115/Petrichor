@@ -19,16 +19,23 @@ final class NowPlayingBarsView: NSView {
     ]
 
     private let bars: [CALayer]
+    private var occlusionObserver: NSObjectProtocol?
+    private var animationsRunning = false
+
+    /// Bars move calmly (~0.65 s per beat), so 24 fps stays smooth while avoiding
+    /// 120 Hz ProMotion render-server wakeups.
+    private static let frameRateRange = CAFrameRateRange(minimum: 15, maximum: 24, preferred: 24)
 
     var isAnimating = false {
         didSet {
             guard oldValue != isAnimating else { return }
-            if isAnimating {
-                startAnimating()
-            } else {
-                stopAnimating()
-            }
+            syncAnimationState()
         }
+    }
+
+    private var shouldRunAnimations: Bool {
+        guard isAnimating, let window else { return false }
+        return window.occlusionState.contains(.visible)
     }
 
     override init(frame frameRect: NSRect) {
@@ -51,6 +58,12 @@ final class NowPlayingBarsView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    deinit {
+        if let occlusionObserver {
+            NotificationCenter.default.removeObserver(occlusionObserver)
+        }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -79,8 +92,31 @@ final class NowPlayingBarsView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        // A reused cell coming back on screen picks its animation up again.
-        if window != nil, isAnimating { startAnimating() }
+        if let occlusionObserver {
+            NotificationCenter.default.removeObserver(occlusionObserver)
+            self.occlusionObserver = nil
+        }
+        if let window {
+            occlusionObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncAnimationState() }
+            }
+        }
+        syncAnimationState()
+    }
+
+    func syncAnimationState() {
+        let active = shouldRunAnimations
+        guard active != animationsRunning else { return }
+        animationsRunning = active
+        if active {
+            startAnimating()
+        } else {
+            stopAnimating()
+        }
     }
 
     private func startAnimating() {
@@ -93,6 +129,7 @@ final class NowPlayingBarsView: NSView {
             animation.repeatCount = .infinity
             animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             animation.calculationMode = .cubic
+            animation.preferredFrameRateRange = Self.frameRateRange
             animation.isRemovedOnCompletion = false
             bar.add(animation, forKey: "bounce")
         }

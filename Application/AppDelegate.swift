@@ -69,6 +69,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard !Self.isUnitTestHost else { return }
+        AppCoordinator.shared?.playbackManager.refreshAfterReturningToForeground()
         AppCoordinator.shared?.libraryManager.reconcileMacLibraryInBackground()
     }
 

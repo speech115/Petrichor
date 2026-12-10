@@ -2,8 +2,8 @@ import SwiftUI
 
 struct PlaylistDetailView: View {
     let playlistID: UUID
-
-    @EnvironmentObject var playlistManager: PlaylistManager
+    let playlistManager: PlaylistManager
+    @StateObject private var playlistObservation: SinglePlaylistObservation
     @State var selectedTrackID: String?
     @State var artworkData: Data?
     /// The toolbar's "Find in Playlist" text.
@@ -15,18 +15,22 @@ struct PlaylistDetailView: View {
     @State var playlistSortOrder = [TrackSortField.dateAdded.getComparator(ascending: true)]
 
     // Convenience initializer for when you have a Playlist object
-    init(playlist: Playlist) {
-        self.playlistID = playlist.id
+    init(playlist: Playlist, playlistManager: PlaylistManager) {
+        self.init(playlistID: playlist.id, playlistManager: playlistManager)
     }
 
     // Standard initializer with playlist ID
-    init(playlistID: UUID) {
+    init(playlistID: UUID, playlistManager: PlaylistManager) {
         self.playlistID = playlistID
+        self.playlistManager = playlistManager
+        _playlistObservation = StateObject(
+            wrappedValue: SinglePlaylistObservation(playlistID: playlistID, manager: playlistManager)
+        )
     }
 
-    // Get the current playlist from the manager
+    // Get the current playlist from the narrow observation
     var playlist: Playlist? {
-        playlistManager.playlists.first { $0.id == playlistID }
+        playlistObservation.playlist
     }
 
     var body: some View {
@@ -199,17 +203,12 @@ struct PlaylistDetailView: View {
 
 #Preview("Regular Playlist") {
     let samplePlaylist = Playlist(name: "My Favorite Songs", tracks: [])
+    let manager = PlaylistManager()
+    manager.playlists = [samplePlaylist]
 
-    return PlaylistDetailView(playlist: samplePlaylist)
-        .environmentObject({
-            let manager = PlaylistManager()
-            manager.playlists = [samplePlaylist]
-            return manager
-        }())
-        .environmentObject({
-            let coordinator = AppCoordinator()
-            return coordinator.playbackManager
-        }())
+    return PlaylistDetailView(playlist: samplePlaylist, playlistManager: manager)
+        .environmentObject(manager)
+        .environmentObject(AppCoordinator().playbackManager)
         .frame(height: 600)
 }
 
@@ -229,16 +228,11 @@ struct PlaylistDetailView: View {
         ),
         isUserEditable: false
     )
+    let manager = PlaylistManager()
+    manager.playlists = [smartPlaylist]
 
-    return PlaylistDetailView(playlist: smartPlaylist)
-        .environmentObject({
-            let manager = PlaylistManager()
-            manager.playlists = [smartPlaylist]
-            return manager
-        }())
-        .environmentObject({
-            let coordinator = AppCoordinator()
-            return coordinator.playbackManager
-        }())
+    return PlaylistDetailView(playlist: smartPlaylist, playlistManager: manager)
+        .environmentObject(manager)
+        .environmentObject(AppCoordinator().playbackManager)
         .frame(height: 600)
 }

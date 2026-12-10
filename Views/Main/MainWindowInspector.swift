@@ -43,8 +43,22 @@ struct MainWindowInspector: ViewModifier {
 
     @Binding var rightSidebarContent: RightSidebarContent
 
-    @EnvironmentObject var playbackManager: PlaybackManager
-    @EnvironmentObject var playlistManager: PlaylistManager
+    let playbackManager: PlaybackManager
+    let playlistManager: PlaylistManager
+    @ObservedObject private var playbackPresentation: PlaybackPresentationObservation
+    @ObservedObject private var playlistTransport: PlaylistTransportObservation
+
+    init(
+        rightSidebarContent: Binding<RightSidebarContent>,
+        playbackManager: PlaybackManager,
+        playlistManager: PlaylistManager
+    ) {
+        _rightSidebarContent = rightSidebarContent
+        self.playbackManager = playbackManager
+        self.playlistManager = playlistManager
+        playbackPresentation = playbackManager.presentationObservation
+        playlistTransport = playlistManager.transportObservation
+    }
 
     @AppStorage(mainWindowPanelStateKey)
     private var mainWindowPanelState: MainWindowPanelState = .none
@@ -59,10 +73,10 @@ struct MainWindowInspector: ViewModifier {
                         inspectorToolbar
                     }
             }
-            .onChange(of: playbackManager.currentTrack?.id) { oldId, _ in
+            .onChange(of: playbackPresentation.currentTrack?.id) { oldId, _ in
                 if case .trackDetail(let currentDetailTrack) = rightSidebarContent,
                    currentDetailTrack.id == oldId,
-                   let newTrack = playbackManager.currentTrack {
+                   let newTrack = playbackPresentation.currentTrack {
                     rightSidebarContent = .trackDetail(newTrack)
                 }
             }
@@ -121,16 +135,16 @@ struct MainWindowInspector: ViewModifier {
                 } label: {
                     Label("Shuffle", systemImage: Icons.shuffleFill)
                 }
-                .tint(playlistManager.isShuffleEnabled ? .accentColor : nil)
-                .help(playlistManager.isShuffleEnabled ? String(localized: "Disable Shuffle") : String(localized: "Enable Shuffle"))
+                .tint(playlistTransport.isShuffleEnabled ? .accentColor : nil)
+                .help(playlistTransport.isShuffleEnabled ? String(localized: "Disable Shuffle") : String(localized: "Enable Shuffle"))
 
                 Button {
                     playlistManager.toggleRepeatMode()
                 } label: {
-                    Label("Repeat", systemImage: Icons.repeatIcon(for: playlistManager.repeatMode))
+                    Label("Repeat", systemImage: Icons.repeatIcon(for: playlistTransport.repeatMode))
                 }
-                .tint(playlistManager.repeatMode != .off ? .accentColor : nil)
-                .help(playlistManager.repeatMode.tooltip)
+                .tint(playlistTransport.repeatMode != .off ? .accentColor : nil)
+                .help(playlistTransport.repeatMode.tooltip)
             }
         case .trackDetail:
             ToolbarItem(placement: .primaryAction) {
