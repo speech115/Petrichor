@@ -47,6 +47,7 @@ extension TrackTableView {
                 track.trackId.map { ($0, track.isFavorite) }
             }
         )
+        favoritesRevision &+= 1
     }
 
     /// Sorts off the main thread: comparing titles of a few thousand tracks
@@ -146,6 +147,7 @@ extension TrackTableView {
               let trackId = updatedTrack.trackId else { return }
 
         trackFavorites[trackId] = updatedTrack.isFavorite
+        favoritesRevision &+= 1
         guard let index = sortedTracks.firstIndex(where: { $0.trackId == trackId }) else { return }
 
         let sortField = TrackSortField.detect(from: sortOrder)

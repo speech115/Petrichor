@@ -11,113 +11,34 @@ struct TrackTitleCellConfiguration {
     let action: () -> Void
 }
 
-class TextCellView: NSTableCellView {
-    let label = NSTextField(labelWithString: "")
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        label.lineBreakMode = .byTruncatingTail
-        label.cell?.truncatesLastVisibleLine = true
-        label.maximumNumberOfLines = 1
-        addSubview(label)
-        textField = label
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    override func layout() {
-        super.layout()
-        let height = label.intrinsicContentSize.height
-        label.frame = NSRect(x: 2, y: (bounds.height - height) / 2, width: bounds.width - 4, height: height)
-    }
-}
-
-/// Artist and album names: underlined with a pointing hand on hover, as in Apple Music.
-final class LinkCellView: TextCellView {
-    private var action: (() -> Void)?
-    private var text = ""
-    private var font = NSFont.systemFont(ofSize: 13)
-    private var isHovered = false {
-        didSet { if oldValue != isHovered { render() } }
-    }
-    private var trackingArea: NSTrackingArea?
-    private var textWidth: CGFloat = 0
-
-    func configure(text: String, font: NSFont, action: @escaping () -> Void) {
-        self.text = text
-        self.font = font
-        self.action = action
-        textWidth = NSAttributedString(string: text, attributes: [.font: font]).size().width
-        isHovered = false
-        render()
-        needsLayout = true
-        window?.invalidateCursorRects(for: self)
-    }
-
-    private func render() {
-        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
-        if isHovered { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-        label.attributedStringValue = NSAttributedString(string: text, attributes: attributes)
-    }
-
-    private var textRect: NSRect {
-        let width = min(textWidth + 4, label.frame.width)
-        return NSRect(x: label.frame.minX, y: label.frame.minY, width: width, height: label.frame.height)
-    }
-
-    override func layout() {
-        super.layout()
-        updateTrackingAreas()
-        window?.invalidateCursorRects(for: self)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: textRect, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func resetCursorRects() { addCursorRect(textRect, cursor: .pointingHand) }
-    override func mouseEntered(with event: NSEvent) { isHovered = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false }
-
-    func isOverText(_ event: NSEvent) -> Bool {
-        textRect.contains(convert(event.locationInWindow, from: nil))
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        super.hitTest(point) == nil ? nil : self
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if isOverText(event) { action?() } else { super.mouseDown(with: event) }
-    }
-}
-
 /// Artwork with a play/pause overlay on the current or selected row, then the
 /// title over the "Album — Artist" line.
 final class TrackTitleCellView: NSTableCellView {
+    private static let titleFont = NSFont.systemFont(ofSize: 13)
+    private static let singleLineHeight: CGFloat = {
+        let probe = NSTextField(labelWithString: "Ag")
+        probe.font = titleFont
+        return ceil(probe.intrinsicContentSize.height)
+    }()
+
     private let artwork = NSImageView()
     private let placeholder = NSImageView()
     private let dimmer = NSView()
     private let playButton = NSButton()
-    private let equalizer = NowPlayingBarsView()
+    /// Instantiated lazily: at most one row in the table is playing at a time.
+    private var equalizer: NowPlayingBarsView?
     private let label = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private var rowSize: TableRowSize = .expanded
     private var trackKey: String?
     private var artworkTask: Task<Void, Never>?
     private var action: (() -> Void)?
+    private var hasLaidOut = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         configureSubviews()
-        [artwork, placeholder, dimmer, equalizer, playButton, label, subtitleLabel].forEach(addSubview)
+        [artwork, placeholder, dimmer, playButton, label, subtitleLabel].forEach(addSubview)
         textField = label
     }
 
@@ -143,43 +64,66 @@ final class TrackTitleCellView: NSTableCellView {
         playButton.action = #selector(tapped)
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
+        label.font = Self.titleFont
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.maximumNumberOfLines = 1
-        subtitleLabel.font = .systemFont(ofSize: 13)
+        subtitleLabel.font = Self.titleFont
         subtitleLabel.textColor = .secondaryLabelColor
     }
 
     func configure(_ config: TrackTitleCellConfiguration) {
+        let rowSizeChanged = rowSize != config.rowSize
         self.rowSize = config.rowSize
         self.action = config.action
-        label.stringValue = config.track.title
-        label.font = .systemFont(ofSize: 13)
-        subtitleLabel.stringValue = config.subtitle ?? ""
-        subtitleLabel.isHidden = config.subtitle == nil
+        if label.stringValue != config.track.title {
+            label.stringValue = config.track.title
+        }
+        let subtitle = config.subtitle ?? ""
+        let subtitleHidden = config.subtitle == nil
+        let subtitleChanged = subtitleLabel.isHidden != subtitleHidden
+        if subtitleLabel.stringValue != subtitle {
+            subtitleLabel.stringValue = subtitle
+        }
+        subtitleLabel.isHidden = subtitleHidden
 
         let expanded = config.rowSize == .expanded
-        let showsButton = config.isCurrent || config.isSelected
-        artwork.isHidden = !expanded
-        playButton.isHidden = !showsButton
-        let showsEqualizer = expanded && config.isCurrent && config.isPlaying && !config.isSelected
-        equalizer.isHidden = !showsEqualizer
-        equalizer.isAnimating = showsEqualizer
-        dimmer.isHidden = !(expanded && showsButton)
-        let symbol = config.isCurrent && config.isPlaying ? Icons.pauseFill : Icons.playFill
-        playButton.image = showsEqualizer ? nil : .symbol(symbol, size: expanded ? 20 : 14)
-        playButton.contentTintColor = expanded ? .white : .labelColor
-
+        applyPlaybackControls(config: config, expanded: expanded)
         if expanded {
             loadArtwork(for: config.track, database: config.database)
         } else {
             placeholder.isHidden = true
             artworkTask?.cancel()
         }
-        needsLayout = true
+        if !hasLaidOut || rowSizeChanged || subtitleChanged {
+            needsLayout = true
+        }
+    }
+
+    private func applyPlaybackControls(config: TrackTitleCellConfiguration, expanded: Bool) {
+        let showsButton = config.isCurrent || config.isSelected
+        artwork.isHidden = !expanded
+        playButton.isHidden = !showsButton
+        let showsEqualizer = expanded && config.isCurrent && config.isPlaying && !config.isSelected
+        if showsEqualizer {
+            let bars = ensureEqualizer()
+            bars.isHidden = false
+            bars.isAnimating = true
+        } else if let equalizer {
+            equalizer.isHidden = true
+            equalizer.isAnimating = false
+        }
+        dimmer.isHidden = !(expanded && showsButton)
+        if showsButton {
+            let symbol = config.isCurrent && config.isPlaying ? Icons.pauseFill : Icons.playFill
+            playButton.image = showsEqualizer ? nil : .symbol(symbol, size: expanded ? 20 : 14)
+            playButton.contentTintColor = expanded ? .white : .labelColor
+        } else if playButton.image != nil {
+            playButton.image = nil
+        }
     }
 
     private func loadArtwork(for track: Track, database: DatabaseManager) {
-        let key = track.id
+        let key = TrackArtworkCache.shared.cacheKeyString(for: track)
         let changed = key != trackKey
         trackKey = key
         if let cached = TrackArtworkCache.shared.getCachedImage(for: track) {
@@ -190,15 +134,23 @@ final class TrackTitleCellView: NSTableCellView {
         guard changed || artwork.image == nil else { return }
         artworkTask?.cancel()
         setArtwork(nil)
-        let albumId = track.albumId
-        let trackId = track.trackId
         artworkTask = Task { [weak self] in
             let image = await TrackArtworkCache.shared.loadImage(for: track) {
-                database.getArtworkData(albumId: albumId, trackId: trackId)
+                TrackArtworkCache.loadListArtworkData(for: track, database: database)
             }
             guard !Task.isCancelled, let self, self.trackKey == key else { return }
             self.setArtwork(image)
         }
+    }
+
+    private func ensureEqualizer() -> NowPlayingBarsView {
+        if let equalizer { return equalizer }
+        let bars = NowPlayingBarsView()
+        let size = ViewDefaults.listArtworkSize
+        bars.frame = NSRect(x: 0, y: bounds.midY - size / 2, width: size, height: size)
+        addSubview(bars, positioned: .below, relativeTo: playButton)
+        equalizer = bars
+        return bars
     }
 
     private func setArtwork(_ image: PlatformImage?) {
@@ -213,11 +165,13 @@ final class TrackTitleCellView: NSTableCellView {
 
     override func layout() {
         super.layout()
+        hasLaidOut = true
         let midY = bounds.midY
         if rowSize == .expanded {
             let size = ViewDefaults.listArtworkSize
             let box = NSRect(x: 0, y: midY - size / 2, width: size, height: size)
-            [artwork, dimmer, placeholder, equalizer, playButton].forEach { $0.frame = box }
+            [artwork, dimmer, placeholder, playButton].forEach { $0.frame = box }
+            equalizer?.frame = box
         } else {
             playButton.frame = NSRect(x: 0, y: midY - 10, width: 20, height: 20)
         }
@@ -226,14 +180,13 @@ final class TrackTitleCellView: NSTableCellView {
     }
 
     private func layoutTitleLabels(xOffset: CGFloat, width: CGFloat, midY: CGFloat) {
-        let height = label.intrinsicContentSize.height
+        let height = Self.singleLineHeight
         if subtitleLabel.isHidden {
             label.frame = NSRect(x: xOffset, y: midY - height / 2, width: width, height: height)
         } else {
-            let subtitleHeight = subtitleLabel.intrinsicContentSize.height
-            let top = midY + (height + subtitleHeight) / 2
+            let top = midY + height
             label.frame = NSRect(x: xOffset, y: top - height, width: width, height: height)
-            subtitleLabel.frame = NSRect(x: xOffset, y: top - height - subtitleHeight, width: width, height: subtitleHeight)
+            subtitleLabel.frame = NSRect(x: xOffset, y: top - height * 2, width: width, height: height)
         }
     }
 

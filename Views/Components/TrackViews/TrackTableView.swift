@@ -22,6 +22,7 @@ struct TrackTableView: View {
     @State var selection: Set<Track.ID> = []
     @State var sortedTracks: [Track] = []
     @State var trackFavorites: [Int64: Bool] = [:]
+    @State var favoritesRevision = 0
 
     @State var isCustomSort = false
     @State var sortGeneration = 0
@@ -89,6 +90,7 @@ struct TrackTableView: View {
             database: libraryManager.databaseManager,
             currentTrack: playbackManager.currentTrack,
             isPlaying: playbackManager.isPlaying,
+            favoritesRevision: favoritesRevision,
             isFavorite: isFavorite,
             onPlayTrack: handlePlayTrack,
             onTogglePlayPause: { playbackManager.togglePlayPause() },

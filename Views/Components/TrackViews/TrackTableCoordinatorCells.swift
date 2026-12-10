@@ -4,12 +4,17 @@ import SwiftUI
 extension TrackTable.Coordinator {
     func numberOfRows(in tableView: NSTableView) -> Int { tracks.count }
 
+    private static let regularFont = NSFont.systemFont(ofSize: 13, weight: .regular)
+    private static let mediumFont = NSFont.systemFont(ofSize: 13, weight: .medium)
+    private static let regularDigitFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+    private static let mediumDigitFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let tableColumn, tracks.indices.contains(row) else { return nil }
         let track = tracks[row]
         let isCurrent = isCurrentTrack(track)
-        let font = NSFont.systemFont(ofSize: 13, weight: isCurrent ? .medium : .regular)
-        let digitFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: isCurrent ? .medium : .regular)
+        let font = isCurrent ? Self.mediumFont : Self.regularFont
+        let digitFont = isCurrent ? Self.mediumDigitFont : Self.regularDigitFont
 
         switch tableColumn.identifier.rawValue {
         case "title":
@@ -88,22 +93,49 @@ extension TrackTable.Coordinator {
         let alignment: NSTextAlignment
     }
 
+    private typealias TextColumnBuilder = (Track, Bool, NSFont, NSFont) -> TextColumnSpec
+
+    private static let textColumnBuilders: [String: TextColumnBuilder] = [
+        "trackNumber": { track, showsNumbers, _, digitFont in
+            let text = showsNumbers ? track.trackNumber.map(String.init) ?? "" : ""
+            return TextColumnSpec(text: text, font: digitFont, color: .secondaryLabelColor, alignment: .right)
+        },
+        "discNumber": { track, _, _, digitFont in
+            TextColumnSpec(
+                text: track.discNumber.map(String.init) ?? "",
+                font: digitFont,
+                color: .secondaryLabelColor,
+                alignment: .left
+            )
+        },
+        "genre": { track, _, font, _ in
+            TextColumnSpec(text: track.displayGenre, font: font, color: .labelColor, alignment: .left)
+        },
+        "year": { track, _, font, _ in
+            TextColumnSpec(text: track.displayYear, font: font, color: .labelColor, alignment: .left)
+        },
+        "composer": { track, _, font, _ in
+            TextColumnSpec(text: track.displayComposer, font: font, color: .labelColor, alignment: .left)
+        },
+        "filename": { track, _, font, _ in
+            TextColumnSpec(text: track.filename, font: font, color: .secondaryLabelColor, alignment: .left)
+        },
+        "dateAdded": { track, _, font, _ in
+            let text = track.dateAdded.map { TrackTable.Coordinator.dateFormatter.string(from: $0) } ?? ""
+            return TextColumnSpec(text: text, font: font, color: .secondaryLabelColor, alignment: .left)
+        },
+        "duration": { track, _, _, digitFont in
+            TextColumnSpec(
+                text: HelperUtils.formattedDuration(track.duration),
+                font: digitFont,
+                color: .secondaryLabelColor,
+                alignment: .right
+            )
+        }
+    ]
+
     private func textColumnSpec(columnID: String, track: Track, font: NSFont, digitFont: NSFont) -> TextColumnSpec? {
-        let trackNum = parent.showsTrackNumbers ? track.trackNumber.map(String.init) ?? "" : ""
-        let discNum = track.discNumber.map(String.init) ?? ""
-        let dateAdded = track.dateAdded.map { Self.dateFormatter.string(from: $0) } ?? ""
-        let dur = HelperUtils.formattedDuration(track.duration)
-        let map: [String: TextColumnSpec] = [
-            "trackNumber": TextColumnSpec(text: trackNum, font: digitFont, color: .secondaryLabelColor, alignment: .right),
-            "discNumber": TextColumnSpec(text: discNum, font: digitFont, color: .secondaryLabelColor, alignment: .left),
-            "genre": TextColumnSpec(text: track.displayGenre, font: font, color: .labelColor, alignment: .left),
-            "year": TextColumnSpec(text: track.displayYear, font: font, color: .labelColor, alignment: .left),
-            "composer": TextColumnSpec(text: track.displayComposer, font: font, color: .labelColor, alignment: .left),
-            "filename": TextColumnSpec(text: track.filename, font: font, color: .secondaryLabelColor, alignment: .left),
-            "dateAdded": TextColumnSpec(text: dateAdded, font: font, color: .secondaryLabelColor, alignment: .left),
-            "duration": TextColumnSpec(text: dur, font: digitFont, color: .secondaryLabelColor, alignment: .right)
-        ]
-        return map[columnID]
+        Self.textColumnBuilders[columnID]?(track, parent.showsTrackNumbers, font, digitFont)
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -111,6 +143,7 @@ extension TrackTable.Coordinator {
             ?? TrackRowView()
         rowView.identifier = TrackRowView.identifier
         (rowView.titleColumn, rowView.textOffset) = separatorInset(in: tableView)
+        rowView.moreColumn = moreColumnIndex
         rowView.isLastRow = row == tracks.count - 1
         return rowView
     }
@@ -119,24 +152,21 @@ extension TrackTable.Coordinator {
     /// or the play button, as in the Music app.
     private func separatorInset(in tableView: NSTableView) -> (column: Int, offset: CGFloat) {
         let rowSize = parent.layout == .album ? TableRowSize.compact : parent.rowSize
-        return (
-            tableView.column(withIdentifier: NSUserInterfaceItemIdentifier("title")),
-            TrackTitleCellView.textOffset(for: rowSize) + 2
-        )
+        let column = titleColumnIndex >= 0
+            ? titleColumnIndex
+            : tableView.column(withIdentifier: NSUserInterfaceItemIdentifier("title"))
+        return (column, TrackTitleCellView.textOffset(for: rowSize) + 2)
     }
 
     /// "Album — Artist" under the title, as in the Music app's song lists,
     /// leaving out what a visible column already shows.
     private func subtitle(for track: Track) -> String? {
-        guard parent.layout == .standard, parent.rowSize == .expanded, let table else { return nil }
-        let shows = { (id: String) in
-            table.tableColumns.contains { $0.identifier.rawValue == id && !$0.isHidden }
-        }
-        let parts = [
-            shows("album") ? nil : track.displayAlbum,
-            shows("artist") ? nil : track.displayArtist
-        ].compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.isEmpty ? nil : parts.joined(separator: " — ")
+        guard parent.layout == .standard, parent.rowSize == .expanded else { return nil }
+        let album = showsAlbumColumn ? "" : track.displayAlbum
+        let artist = showsArtistColumn ? "" : track.displayArtist
+        if album.isEmpty { return artist.isEmpty ? nil : artist }
+        if artist.isEmpty { return album }
+        return "\(album) — \(artist)"
     }
 
     /// The "…" button's menu: the row's own, or the selection's when the row is part of it.
@@ -166,9 +196,17 @@ extension TrackTable.Coordinator {
         return cell
     }
 
+    func tableViewColumnDidMove(_ notification: Notification) {
+        guard let table else { return }
+        refreshColumnMetadata(in: table)
+    }
+
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard let table else { return }
-        if let titleIndex = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "title" }) {
+        let titleIndex = titleColumnIndex >= 0
+            ? titleColumnIndex
+            : table.tableColumns.firstIndex { $0.identifier.rawValue == "title" } ?? -1
+        if titleIndex >= 0 {
             reloadVisibleRows(columns: [titleIndex])
         }
         guard !isApplyingState else { return }
