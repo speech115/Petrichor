@@ -9,20 +9,19 @@ struct HomeFeedQueryResult {
 
 extension LibraryManager {
     /// Computes offline Home shelves (Heavy Rotation, Recently Added, Rediscover,
-    /// and Favorite Artists) in one lightweight pass over the library database.
+    /// and Favorite Artists) in one narrow database pass plus batched metadata/artwork reads.
     nonisolated func homeFeedAlbumsAndArtists(
         excludingFromHeavy: Set<Int64>,
         trackCountsByAlbumID: [Int64: Int],
         now: Date = Date()
     ) -> HomeFeedQueryResult {
-        let allTracks = getAllTracks()
-        guard !allTracks.isEmpty else {
+        let (rows, canonicalArtistsByTrack) = databaseManager.getHomeFeedInputs()
+        guard !rows.isEmpty else {
             return HomeFeedQueryResult(heavyRotation: [], recentlyAdded: [], rediscover: [], artists: [])
         }
 
-        let canonicalArtistsByTrack = databaseManager.getCanonicalArtistNamesByTrackID()
-        let signals = makeHomeTrackSignals(from: allTracks)
-        let artistSignals = makeArtistSignals(from: allTracks, canonicalByTrack: canonicalArtistsByTrack)
+        let signals = makeHomeTrackSignals(from: rows)
+        let artistSignals = makeArtistSignals(from: rows, canonicalByTrack: canonicalArtistsByTrack)
 
         let heavyIDs = HomeFeedBuilder.heavyRotationAlbumIDs(from: signals, excluding: excludingFromHeavy, limit: 10)
         let addedIDs = HomeFeedBuilder.recentlyAddedAlbumIDs(from: signals, limit: 10)
@@ -35,9 +34,9 @@ extension LibraryManager {
             limit: 10
         )
 
-        let neededAlbumIDs = Set(heavyIDs + addedIDs + rediscoverIDs)
+        let neededAlbumIDs = Array(Set(heavyIDs + addedIDs + rediscoverIDs))
         let albumLookup = buildHomeAlbumLookup(
-            from: allTracks,
+            from: rows,
             neededAlbumIDs: neededAlbumIDs,
             trackCountsByAlbumID: trackCountsByAlbumID
         )
@@ -50,15 +49,15 @@ extension LibraryManager {
         )
     }
 
-    nonisolated private func makeHomeTrackSignals(from tracks: [Track]) -> [HomeTrackSignal] {
-        tracks.map { track in
+    nonisolated private func makeHomeTrackSignals(from rows: [DatabaseManager.HomeFeedSignalRow]) -> [HomeTrackSignal] {
+        rows.map { row in
             HomeTrackSignal(
-                albumId: track.albumId,
-                artistName: track.artist,
-                playCount: track.playCount,
-                lastPlayedDate: track.lastPlayedDate,
-                dateAdded: track.dateAdded,
-                isFavorite: track.isFavorite
+                albumId: row.albumId,
+                artistName: row.artist,
+                playCount: row.playCount,
+                lastPlayedDate: row.lastPlayedDate,
+                dateAdded: row.dateAdded,
+                isFavorite: row.isFavorite
             )
         }
     }
@@ -67,58 +66,53 @@ extension LibraryManager {
     // (splits collaborations like "A feat. B" and respects artist merges)
     // so tapping a tile always resolves to a populated ArtistPage and pins match.
     nonisolated private func makeArtistSignals(
-        from tracks: [Track],
+        from rows: [DatabaseManager.HomeFeedSignalRow],
         canonicalByTrack: [Int64: [String]]
     ) -> [HomeTrackSignal] {
-        tracks.flatMap { track -> [HomeTrackSignal] in
+        rows.flatMap { row -> [HomeTrackSignal] in
             let names: [String]
-            if let trackId = track.trackId, let canonical = canonicalByTrack[trackId], !canonical.isEmpty {
+            if let canonical = canonicalByTrack[row.trackId], !canonical.isEmpty {
                 names = canonical
             } else {
-                names = [track.artist]
+                names = [row.artist]
             }
             return names.map { canonicalName in
                 HomeTrackSignal(
-                    albumId: track.albumId,
+                    albumId: row.albumId,
                     artistName: canonicalName,
-                    playCount: track.playCount,
-                    lastPlayedDate: track.lastPlayedDate,
-                    dateAdded: track.dateAdded,
-                    isFavorite: track.isFavorite
+                    playCount: row.playCount,
+                    lastPlayedDate: row.lastPlayedDate,
+                    dateAdded: row.dateAdded,
+                    isFavorite: row.isFavorite
                 )
             }
         }
     }
 
     nonisolated private func buildHomeAlbumLookup(
-        from tracks: [Track],
-        neededAlbumIDs: Set<Int64>,
+        from rows: [DatabaseManager.HomeFeedSignalRow],
+        neededAlbumIDs: [Int64],
         trackCountsByAlbumID: [Int64: Int]
     ) -> [Int64: AlbumEntity] {
-        var representativeByAlbum: [Int64: Track] = [:]
         var countsByAlbum: [Int64: Int] = [:]
-        for track in tracks {
-            guard let albumId = track.albumId else { continue }
-            countsByAlbum[albumId, default: 0] += 1
-            if neededAlbumIDs.contains(albumId), representativeByAlbum[albumId] == nil {
-                representativeByAlbum[albumId] = track
+        for row in rows {
+            if let albumId = row.albumId {
+                countsByAlbum[albumId, default: 0] += 1
             }
         }
 
-        var sampleTracks = Array(representativeByAlbum.values)
-        databaseManager.populateAlbumArtworkThumbnailsForTracks(&sampleTracks)
-
+        let metaByAlbum = databaseManager.getHomeFeedAlbumMetadata(albumIDs: neededAlbumIDs)
         var lookup: [Int64: AlbumEntity] = [:]
-        for sample in sampleTracks {
-            guard let albumId = sample.albumId else { continue }
+        lookup.reserveCapacity(metaByAlbum.count)
+        for (albumId, meta) in metaByAlbum {
             lookup[albumId] = AlbumEntity(
-                name: sample.album,
+                name: meta.title,
                 trackCount: trackCountsByAlbumID[albumId] ?? countsByAlbum[albumId] ?? 1,
-                artworkData: sample.albumArtworkData,
-                artworkThumbnail: sample.albumArtworkThumbnail,
+                artworkData: meta.artworkData,
+                artworkThumbnail: meta.artworkThumbnail,
                 albumId: albumId,
-                year: sample.year,
-                artistName: sample.albumArtist
+                year: meta.year,
+                artistName: meta.artistName
             )
         }
         return lookup
@@ -132,13 +126,13 @@ extension LibraryManager {
         for signal in artistSignals {
             trackCountsByArtist[signal.artistName, default: 0] += 1
         }
+        let thumbnailsByName = databaseManager.getArtistArtworkThumbnails(names: topArtists)
         return topArtists.map { name in
-            let thumb = databaseManager.getArtistArtworkThumbnail(name: name)
-            return ArtistEntity(
+            ArtistEntity(
                 name: name,
                 trackCount: trackCountsByArtist[name] ?? 0,
                 artworkData: nil,
-                artworkThumbnail: thumb
+                artworkThumbnail: thumbnailsByName[name]
             )
         }
     }

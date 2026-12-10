@@ -215,6 +215,9 @@ final class LibraryScreenCache: ObservableObject {
             guard let data = artist.displayArtwork else { return nil }
             return ArtworkDecode(data: data, cacheKey: ArtworkCacheKey.artist(artist.name), maxPixelSize: 240)
         }
-        return topPickDecodes + albumDecodes + artistDecodes
+        var seen = Set<String>()
+        return (topPickDecodes + albumDecodes + artistDecodes).filter { job in
+            seen.insert("\(job.cacheKey)@\(Int(job.maxPixelSize.rounded(.up)))").inserted
+        }
     }
 }

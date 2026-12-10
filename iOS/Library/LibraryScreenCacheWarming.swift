@@ -224,8 +224,10 @@ extension LibraryScreenCache {
     }
 
     static func rowDecodes(_ rows: [Track], database: DatabaseManager) -> [ArtworkDecode] {
-        rows.prefix(visibleArtworkLimit).compactMap { track in
-            guard let key = ArtworkDataLoader.cacheKey(albumId: track.albumId, trackId: track.trackId) else { return nil }
+        var seenKeys = Set<String>()
+        return rows.prefix(visibleArtworkLimit).compactMap { track in
+            guard let key = ArtworkDataLoader.cacheKey(albumId: track.albumId, trackId: track.trackId),
+                  seenKeys.insert(key).inserted else { return nil }
             let loader = track.trackId.flatMap {
                 ArtworkDataLoader.trackListArtwork(
                     database: database,

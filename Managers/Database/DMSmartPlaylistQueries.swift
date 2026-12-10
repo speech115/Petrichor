@@ -60,12 +60,13 @@ extension DatabaseManager {
     private func fetchSmartPlaylistTracks(
         for criteria: SmartPlaylistCriteria,
         db: Database,
-        populateArtwork: Bool = true
+        populateArtwork: Bool = true,
+        limitOverride: Int? = nil
     ) throws -> [Track] {
         var query = smartPlaylistFilteredQuery(criteria)
         query = applySorting(to: query, criteria: criteria)
-        if let limit = criteria.limit {
-            query = query.limit(limit)
+        if let effectiveLimit = [criteria.limit, limitOverride].compactMap({ $0 }).min() {
+            query = query.limit(effectiveLimit)
         }
 
         var tracks = try query.fetchAll(db)
@@ -93,7 +94,11 @@ extension DatabaseManager {
     }
 
     /// Get tracks for a smart playlist synchronously
-    func getTracksForSmartPlaylistSync(_ playlist: Playlist, populateArtwork: Bool = true) -> [Track] {
+    func getTracksForSmartPlaylistSync(
+        _ playlist: Playlist,
+        populateArtwork: Bool = true,
+        limitOverride: Int? = nil
+    ) -> [Track] {
         guard playlist.type == .smart,
               let criteria = playlist.smartCriteria else {
             return []
@@ -101,7 +106,12 @@ extension DatabaseManager {
 
         do {
             return try dbQueue.read { db in
-                try self.fetchSmartPlaylistTracks(for: criteria, db: db, populateArtwork: populateArtwork)
+                try self.fetchSmartPlaylistTracks(
+                    for: criteria,
+                    db: db,
+                    populateArtwork: populateArtwork,
+                    limitOverride: limitOverride
+                )
             }
         } catch {
             Logger.error("Failed to get tracks for smart playlist '\(playlist.name)': \(error)")

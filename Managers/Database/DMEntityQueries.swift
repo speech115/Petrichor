@@ -16,21 +16,20 @@ extension DatabaseManager {
     func getCanonicalArtistNamesByTrackID() -> [Int64: [String]] {
         do {
             return try dbQueue.read { db in
-                let rows = try Row.fetchAll(
+                let rows = try Row.fetchCursor(
                     db,
                     sql: """
                         SELECT ta.track_id, a.name
                         FROM track_artists ta
-                        JOIN artists a ON a.id = ta.artist_id
-                        WHERE ta.role = ?
+                        JOIN artists a INDEXED BY idx_artists_listing ON a.id = ta.artist_id
+                        WHERE ta.role = ? AND a.total_tracks >= 0
                         """,
                     arguments: [TrackArtist.Role.artist]
                 )
                 var result: [Int64: [String]] = [:]
-                result.reserveCapacity(rows.count)
-                for row in rows {
-                    let trackId: Int64 = row["track_id"]
-                    let name: String = row["name"]
+                while let row = try rows.next() {
+                    let trackId: Int64 = row[0]
+                    let name: String = row[1]
                     result[trackId, default: []].append(name)
                 }
                 return result
