@@ -35,6 +35,14 @@ struct PlaylistDetailScreen: View {
     @State var findText = ""
 
     private static let headerScrollAway: CGFloat = 380
+    /// Well past the point where the stretched hero star (`offset(y: push * 0.4)`)
+    /// has cleared the top of the screen, so clamping never causes a speed jump.
+    private static let heroScrollClamp: CGFloat = 1_000
+
+    private struct ScrollState: Equatable {
+        let headerScrolledAway: Bool
+        let heroOffset: CGFloat
+    }
 
     init(
         playlistID: UUID,
@@ -108,15 +116,18 @@ struct PlaylistDetailScreen: View {
                     tint: headerTint,
                     scroll: heroScroll
                 ))
-                .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                    geometry.contentOffset.y + geometry.contentInsets.top
-                } action: { _, offset in
-                    if favorites {
-                        heroScroll.offset = offset
+                .onScrollGeometryChange(for: ScrollState.self) { geometry in
+                    let offset = geometry.contentOffset.y + geometry.contentInsets.top
+                    return ScrollState(
+                        headerScrolledAway: offset > Self.headerScrollAway,
+                        heroOffset: favorites ? min(offset, Self.heroScrollClamp) : 0
+                    )
+                } action: { _, state in
+                    if favorites, heroScroll.offset != state.heroOffset {
+                        heroScroll.offset = state.heroOffset
                     }
-                    let isAway = offset > Self.headerScrollAway
-                    if isAway != headerScrolledAway {
-                        withAnimation(.snappy) { headerScrolledAway = isAway }
+                    if state.headerScrolledAway != headerScrolledAway {
+                        withAnimation(.snappy) { headerScrolledAway = state.headerScrolledAway }
                     }
                 }
                 .searchable(

@@ -10,6 +10,39 @@ import SwiftUI
 
 @MainActor
 enum LibraryNavigation {
+    /// Pre-indexed album lookup for grid views so resolving each card is O(1)
+    /// instead of linearly scanning `libraryManager.albumEntities` per card.
+    struct AlbumLookup {
+        private let byId: [Int64: AlbumEntity]
+        private let byName: [String: AlbumEntity]
+
+        var isEmpty: Bool { byId.isEmpty && byName.isEmpty }
+
+        init(albums: [AlbumEntity]) {
+            var idMap: [Int64: AlbumEntity] = [:]
+            var nameMap: [String: AlbumEntity] = [:]
+            idMap.reserveCapacity(albums.count)
+            nameMap.reserveCapacity(albums.count)
+            for album in albums {
+                if let albumId = album.albumId, idMap[albumId] == nil {
+                    idMap[albumId] = album
+                }
+                if nameMap[album.name] == nil {
+                    nameMap[album.name] = album
+                }
+            }
+            byId = idMap
+            byName = nameMap
+        }
+
+        func albumEntity(for item: LibraryFilterItem) -> AlbumEntity? {
+            if let albumId = item.albumId {
+                return byId[albumId]
+            }
+            return byName[item.name]
+        }
+    }
+
     /// In-memory album entity for a filter item: id first, then name.
     static func albumEntity(
         for item: LibraryFilterItem,

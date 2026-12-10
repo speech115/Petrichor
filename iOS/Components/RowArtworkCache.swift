@@ -12,12 +12,36 @@ import UIKit
 @MainActor
 final class RowArtworkCache {
     static let shared = RowArtworkCache()
+    static let defaultCountLimit = 500
+    static let defaultTotalCostLimit = 64 * 1024 * 1024
 
     private let cache = NSCache<NSString, UIImage>()
+    nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?
+    private let notificationCenter: NotificationCenter
 
-    private init() {
-        cache.countLimit = 500
-        cache.totalCostLimit = 64 * 1024 * 1024
+    init(
+        countLimit: Int = RowArtworkCache.defaultCountLimit,
+        totalCostLimit: Int = RowArtworkCache.defaultTotalCostLimit,
+        notificationCenter: NotificationCenter = .default
+    ) {
+        self.notificationCenter = notificationCenter
+        cache.countLimit = countLimit
+        cache.totalCostLimit = totalCostLimit
+        memoryWarningObserver = notificationCenter.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.removeAll()
+            }
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            notificationCenter.removeObserver(memoryWarningObserver)
+        }
     }
 
     func image(forKey key: String) -> UIImage? {
@@ -27,5 +51,9 @@ final class RowArtworkCache {
     func setImage(_ image: UIImage, forKey key: String) {
         let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
         cache.setObject(image, forKey: key as NSString, cost: cost)
+    }
+
+    func removeAll() {
+        cache.removeAllObjects()
     }
 }
