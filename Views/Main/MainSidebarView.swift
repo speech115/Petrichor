@@ -7,7 +7,8 @@ import SwiftUI
 /// the section shown in the center and that section's own selection.
 struct MainSidebarView: View {
     @EnvironmentObject var libraryManager: LibraryManager
-    @EnvironmentObject var playlistManager: PlaylistManager
+    let playlistManager: PlaylistManager
+    @ObservedObject private var playlistMetadata: PlaylistMetadataObservation
 
     @Binding var selectedTab: Sections
     @Binding var selectedPlaylist: Playlist?
@@ -16,6 +17,21 @@ struct MainSidebarView: View {
     let isShowingPage: Bool
     /// Called whenever a row is picked.
     let onSelect: () -> Void
+
+    init(
+        playlistManager: PlaylistManager,
+        selectedTab: Binding<Sections>,
+        selectedPlaylist: Binding<Playlist?>,
+        isShowingPage: Bool,
+        onSelect: @escaping () -> Void
+    ) {
+        self.playlistManager = playlistManager
+        playlistMetadata = playlistManager.metadataObservation
+        _selectedTab = selectedTab
+        _selectedPlaylist = selectedPlaylist
+        self.isShowingPage = isShowingPage
+        self.onSelect = onSelect
+    }
 
     /// The library browser's column, shared with ContentView's library section.
     @AppStorage("librarySelectedFilterType")
@@ -193,7 +209,7 @@ struct MainSidebarView: View {
     /// smart playlists (Top 25 Most/Recently Played stay on Home), and no
     /// exports a strict service section leaves out.
     private var displayedPlaylists: [Playlist] {
-        playlistManager.playlists.filter { playlist in
+        playlistMetadata.playlists.filter { playlist in
             guard playlist.type == .smart, !playlist.isUserEditable else {
                 return !PlaylistSource.isHidden(playlist)
             }

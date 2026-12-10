@@ -32,8 +32,10 @@ class AppCoordinator: ObservableObject {
     var libraryObserver: NSObjectProtocol?
 
     private var persistenceObservers: Set<AnyCancellable> = []
+    private var positionMarkTimer: AnyCancellable?
     private var snapshotWrite: Task<Void, Never>?
     nonisolated static let positionMarkInterval: TimeInterval = 15
+    var isPositionMarkTimerActive: Bool { positionMarkTimer != nil }
 
     // MARK: - Initialization
 
@@ -90,13 +92,10 @@ class AppCoordinator: ObservableObject {
         }
         .store(in: &persistenceObservers)
 
-        Timer.publish(every: Self.positionMarkInterval, on: .main, in: .common)
-            .autoconnect()
-            .sink { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.playbackManager.isPlaying else { return }
-                    self.savePlaybackPosition()
-                }
+        playbackManager.$isPlaying
+            .removeDuplicates()
+            .sink { [weak self] isPlaying in
+                MainActor.assumeIsolated { self?.updatePositionMarkTimer(isPlaying: isPlaying) }
             }
             .store(in: &persistenceObservers)
 
@@ -108,6 +107,22 @@ class AppCoordinator: ObservableObject {
                 MainActor.assumeIsolated { self?.savePlaybackPosition() }
             }
             .store(in: &persistenceObservers)
+    }
+
+    private func updatePositionMarkTimer(isPlaying: Bool) {
+        guard isPlaying else {
+            positionMarkTimer = nil
+            return
+        }
+        guard positionMarkTimer == nil else { return }
+        positionMarkTimer = Timer.publish(every: Self.positionMarkInterval, tolerance: 2, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.playbackManager.isPlaying else { return }
+                    self.savePlaybackPosition()
+                }
+            }
     }
 
     private func saveSnapshotAfterChange() {

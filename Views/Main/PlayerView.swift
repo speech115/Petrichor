@@ -6,8 +6,10 @@ import SwiftUI
 /// and volume on the right. Controls are monochrome; the accent marks only what
 /// is switched on (shuffle, repeat, an open panel).
 struct PlayerView: View {
-    @EnvironmentObject var playbackManager: PlaybackManager
-    @EnvironmentObject var playlistManager: PlaylistManager
+    let playbackManager: PlaybackManager
+    let playlistManager: PlaylistManager
+    @ObservedObject var playbackPresentation: PlaybackPresentationObservation
+    @ObservedObject var playlistTransport: PlaylistTransportObservation
     @EnvironmentObject var libraryManager: LibraryManager
     @Binding var rightSidebarContent: RightSidebarContent
 
@@ -18,6 +20,18 @@ struct PlayerView: View {
     @State private var isHoveringPlayer = false
     @State private var volumeCollapseTask: Task<Void, Never>?
     @Namespace var glassNamespace
+
+    init(
+        playbackManager: PlaybackManager,
+        playlistManager: PlaylistManager,
+        rightSidebarContent: Binding<RightSidebarContent>
+    ) {
+        self.playbackManager = playbackManager
+        self.playlistManager = playlistManager
+        playbackPresentation = playbackManager.presentationObservation
+        playlistTransport = playlistManager.transportObservation
+        _rightSidebarContent = rightSidebarContent
+    }
 
     /// Fixed height of the capsule (58 pt with its glass edge, as the Music app's).
     static let height: CGFloat = 57
@@ -34,15 +48,15 @@ struct PlayerView: View {
             transport
 
             PlayerLCD(
-                track: playbackManager.currentTrack,
-                artwork: playbackManager.nowPlayingArtwork.shown,
+                track: playbackPresentation.currentTrack,
+                artwork: playbackPresentation.artwork,
                 contextMenuItems: currentTrackContextMenuItems,
                 playlistManager: playlistManager
             )
             .equatable()
             .overlay(alignment: .bottom) {
                 if hasCurrentTrack {
-                    PlayerProgressBar()
+                    PlayerProgressBar(playbackManager: playbackManager)
                         .padding(.leading, PlayerLCD.textInset)
                         .padding(.trailing, 8)
                 }
@@ -82,9 +96,9 @@ struct PlayerView: View {
             capsuleButton(
                 Icons.shuffleFill,
                 size: 11,
-                isActive: playlistManager.isShuffleEnabled,
+                isActive: playlistTransport.isShuffleEnabled,
                 isToggle: true,
-                help: playlistManager.isShuffleEnabled ? String(localized: "Disable Shuffle") : String(localized: "Enable Shuffle")
+                help: playlistTransport.isShuffleEnabled ? String(localized: "Disable Shuffle") : String(localized: "Enable Shuffle")
             ) { playlistManager.toggleShuffle() }
 
             capsuleButton(Icons.backwardFill, size: 15, weight: .medium, help: String(localized: "Previous")) {
@@ -98,15 +112,15 @@ struct PlayerView: View {
                     playLibrary()
                 }
             } label: {
-                PlayPauseIcon(isPlaying: playbackManager.isPlaying, size: 22, color: .primary)
+                PlayPauseIcon(isPlaying: playbackPresentation.isPlaying, size: 22, color: .primary)
                     .frame(width: 36, height: 36)
                     .contentShape(Rectangle())
                     .opacity(canPlay ? 1 : Self.disabledOpacity)
             }
             .buttonStyle(ControlButtonStyle())
             .disabled(!canPlay)
-            .accessibilityLabel(playbackManager.isPlaying ? String(localized: "Pause Playback") : String(localized: "Play"))
-            .help(playbackManager.isPlaying ? String(localized: "Pause Playback") : String(localized: "Play"))
+            .accessibilityLabel(playbackPresentation.isPlaying ? String(localized: "Pause Playback") : String(localized: "Play"))
+            .help(playbackPresentation.isPlaying ? String(localized: "Pause Playback") : String(localized: "Play"))
             .id("playPause")
 
             capsuleButton(Icons.forwardFill, size: 15, weight: .medium, help: String(localized: "Next")) {
@@ -114,11 +128,11 @@ struct PlayerView: View {
             }
 
             capsuleButton(
-                Icons.repeatIcon(for: playlistManager.repeatMode),
+                Icons.repeatIcon(for: playlistTransport.repeatMode),
                 size: 11,
-                isActive: playlistManager.repeatMode != .off,
+                isActive: playlistTransport.repeatMode != .off,
                 isToggle: true,
-                help: playlistManager.repeatMode.tooltip
+                help: playlistTransport.repeatMode.tooltip
             ) { playlistManager.toggleRepeatMode() }
         }
     }
@@ -130,9 +144,14 @@ struct PlayerView: View {
 
         var body: some View {
             let coordinator = AppCoordinator()
-            PlayerView(rightSidebarContent: $rightSidebarContent)
+            PlayerView(
+                playbackManager: coordinator.playbackManager,
+                playlistManager: coordinator.playlistManager,
+                rightSidebarContent: $rightSidebarContent
+            )
                 .environmentObject(coordinator.playbackManager)
                 .environmentObject(coordinator.playlistManager)
+                .environmentObject(coordinator.libraryManager)
                 .environmentObject(coordinator.playbackManager.playbackProgressState)
                 .padding(40)
         }

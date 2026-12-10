@@ -3,15 +3,23 @@ import SwiftUI
 
 /// The capsule's seek line: a thin bar under the title, as in the Music app.
 /// Hovering thickens it and shows elapsed and remaining time at its ends.
-/// Kept apart so it alone carries the `playbackProgressState` subscription:
-/// the ~10 Hz progress ticks re-render this line, not the whole capsule.
+/// Kept apart so it alone carries the `playbackProgressState` subscription and
+/// scales the fill via a GPU transform rather than mutating frame widths on
+/// every progress tick inside the glass capsule.
 struct PlayerProgressBar: View {
-    @EnvironmentObject var playbackManager: PlaybackManager
-    @EnvironmentObject var playbackProgressState: PlaybackProgressState
+    let playbackManager: PlaybackManager
+    @ObservedObject private var playbackPresentation: PlaybackPresentationObservation
+    @ObservedObject private var playbackProgressState: PlaybackProgressState
 
     @State private var isDragging = false
     @State private var scrubTime: Double = 0
     @State private var isHovered = false
+
+    init(playbackManager: PlaybackManager) {
+        self.playbackManager = playbackManager
+        playbackPresentation = playbackManager.presentationObservation
+        playbackProgressState = playbackManager.playbackProgressState
+    }
 
     private var isExpanded: Bool { isDragging || isHovered }
 
@@ -25,11 +33,12 @@ struct PlayerProgressBar: View {
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(Color.primary.opacity(0.15))
-                    Capsule()
+                    Rectangle()
                         .fill(Color.primary.opacity(isExpanded ? 0.75 : 0.5))
-                        .frame(width: geometry.size.width * fraction)
+                        .scaleEffect(x: fraction, y: 1, anchor: .leading)
                 }
                 .frame(height: isExpanded ? 4 : 2)
+                .clipShape(Capsule())
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(dragGesture(width: geometry.size.width))
@@ -47,8 +56,8 @@ struct PlayerProgressBar: View {
         .padding(.bottom, 3)
         .animation(.easeInOut(duration: 0.15), value: isExpanded)
         .onHover { isHovered = $0 }
-        .disabled(playbackManager.currentTrack == nil)
-        .onChange(of: playbackManager.currentTrack?.id) {
+        .disabled(playbackPresentation.currentTrack == nil)
+        .onChange(of: playbackPresentation.currentTrack?.id) {
             isDragging = false
             scrubTime = 0
         }
@@ -64,7 +73,7 @@ struct PlayerProgressBar: View {
     }
 
     private var duration: Double {
-        playbackManager.currentTrack?.duration ?? 0
+        playbackPresentation.currentTrack?.duration ?? 0
     }
 
     private var displayedTime: Double {

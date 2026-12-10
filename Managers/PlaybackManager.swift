@@ -31,13 +31,17 @@ class PlaybackManager: NSObject, ObservableObject {
     @Published var isPlaying: Bool = false {
         didSet {
             rowObservation.update(isPlaying: isPlaying)
+            syncProgressTimer()
             NotificationCenter.default.post(
                 name: NSNotification.Name("PlaybackStateChanged"), object: nil)
         }
     }
     var currentTime: Double {
         get { playbackProgressState.currentTime }
-        set { playbackProgressState.currentTime = newValue }
+        set {
+            guard playbackProgressState.currentTime != newValue else { return }
+            playbackProgressState.currentTime = newValue
+        }
     }
     @Published var volume: Float = 0.7 {
         didSet {
@@ -53,9 +57,11 @@ class PlaybackManager: NSObject, ObservableObject {
     let audioPlayer: PlaybackEngine
     var currentFullTrack: FullTrack?
     private var progressUpdateTimer: DispatchSourceTimer?
+    private var progressTimerInterval: Double = 0
     /// Views requesting fine progress sampling (main-window and mini-player lyrics
     /// can be visible at once); sampling stays fine while any are.
     private var fineSamplingConsumers = 0
+    var isProgressTimerActive: Bool { progressUpdateTimer != nil }
     // Detects a pinned engine position (see watchProgressForFreeze).
     let progressFreezeWatchdog = ProgressFreezeWatchdog()
     var restoredPosition: Double = 0
@@ -74,7 +80,9 @@ class PlaybackManager: NSObject, ObservableObject {
         case resumeWhenPaused(AudioEntryId, at: Double)
     }
 
-    var pendingStart = PendingStart.none
+    var pendingStart = PendingStart.none {
+        didSet { syncProgressTimer() }
+    }
 
     /// Sound settings; every change reaches the engine and `UserDefaults`.
     var effects = AudioEffects() {
@@ -137,7 +145,7 @@ class PlaybackManager: NSObject, ObservableObject {
         self.audioPlayer.effects = AudioEffects(defaults: .standard)
         self.effects = audioPlayer.effects
 
-        startProgressUpdateTimer()
+        syncProgressTimer()
         observeRepeatModeForLookahead()
     }
 
@@ -228,28 +236,47 @@ class PlaybackManager: NSObject, ObservableObject {
 }
 
 extension PlaybackManager {
-    private func startProgressUpdateTimer() {
+    private var shouldRunProgressTimer: Bool {
+        isPlaying || audioPlayer.state == .playing || pendingStart != .none
+    }
+
+    /// Runs the progress sampler only while playback is active (or resuming).
+    /// Idle and paused states cancel the timer completely for zero wakeups.
+    func syncProgressTimer() {
+        let desiredInterval: Double = fineSamplingConsumers > 0 ? 0.5 : 1
+        if playbackProgressState.sampleInterval != desiredInterval {
+            playbackProgressState.sampleInterval = desiredInterval
+        }
+
+        guard shouldRunProgressTimer else {
+            progressUpdateTimer?.cancel()
+            progressUpdateTimer = nil
+            progressTimerInterval = 0
+            return
+        }
+
+        guard progressUpdateTimer == nil || progressTimerInterval != desiredInterval else { return }
+        startProgressUpdateTimer(interval: desiredInterval)
+    }
+
+    private func startProgressUpdateTimer(interval seconds: Double) {
         progressUpdateTimer?.cancel()
 
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        // 1s by default; 0.5s only while the lyrics view is open (it needs finer
-        // line timing). Sampling faster than 1s otherwise just doubles UI
-        // re-renders for no benefit, so it's scoped to when lyrics are visible.
-        let seconds: Double = fineSamplingConsumers > 0 ? 0.5 : 1
+        let leewayMs = seconds < 1 ? 50 : 100
         timer.schedule(
-            deadline: .now(),
+            deadline: .now() + .milliseconds(Int(seconds * 1000)),
             repeating: .milliseconds(Int(seconds * 1000)),
-            leeway: .milliseconds(50)
+            leeway: .milliseconds(leewayMs)
         )
-        // Progress bars tween between samples and need the rate to do it.
-        playbackProgressState.sampleInterval = seconds
 
         timer.setEventHandler { [weak self] in
             guard let self = self else { return }
             self.healTransportState()
-            // Gate on the engine's live state, not the cached isPlaying flag, which
-            // can be briefly stale and freeze the bar at 0.
-            guard self.audioPlayer.state == .playing else { return }
+            guard self.audioPlayer.state == .playing else {
+                self.syncProgressTimer()
+                return
+            }
             let sampled = self.audioPlayer.currentPlaybackProgress
             self.currentTime = sampled
             self.watchProgressForFreeze(sampled)
@@ -258,17 +285,15 @@ extension PlaybackManager {
 
         timer.resume()
         progressUpdateTimer = timer
+        progressTimerInterval = seconds
     }
 
-    /// Switches the progress sampler to 0.5s while a lyrics view is visible (for
-    /// tight line highlighting) and back to 1s otherwise (minimum CPU during normal
-    /// listening). Reference-counted so multiple lyrics views (main window +
-    /// mini player) don't disable sampling out from under each other; called by
-    /// each lyrics view on appear (`true`) / disappear (`false`).
+    /// Switches progress sampling to 0.5s while a lyrics view is visible (ref-counted
+    /// across main window and mini player) and back to 1s otherwise.
     func setFineProgressSampling(_ enabled: Bool) {
         let wasFine = fineSamplingConsumers > 0
         fineSamplingConsumers = max(0, fineSamplingConsumers + (enabled ? 1 : -1))
         guard (fineSamplingConsumers > 0) != wasFine else { return }
-        startProgressUpdateTimer()
+        syncProgressTimer()
     }
 }

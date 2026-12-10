@@ -13,12 +13,24 @@ extension PlayerView {
             }
 
             if showingVolume {
-                volumePill
+                PlayerVolumeControl(
+                    playbackManager: playbackManager,
+                    showingVolume: $showingVolume,
+                    volumeBeforeMute: $volumeBeforeMute,
+                    glassNamespace: glassNamespace,
+                    isExpanded: true
+                )
                     .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
             } else {
                 panelToggles
                     .transition(.opacity)
-                volumeButton
+                PlayerVolumeControl(
+                    playbackManager: playbackManager,
+                    showingVolume: $showingVolume,
+                    volumeBeforeMute: $volumeBeforeMute,
+                    glassNamespace: glassNamespace,
+                    isExpanded: false
+                )
             }
         }
         .animation(.snappy(duration: 0.25), value: showingVolume)
@@ -61,43 +73,6 @@ extension PlayerView {
         }
     }
 
-    /// The open volume control: a native slider and the speaker mute button
-    /// inside an interactive glass pill, as in the Music app.
-    @ViewBuilder private var volumePill: some View {
-        let pill = HStack(spacing: 8) {
-            Slider(
-                value: Binding(
-                    get: { Double(playbackManager.volume) },
-                    set: { playbackManager.setVolume(Float($0)) }
-                ),
-                in: 0...1
-            )
-            .controlSize(.small)
-            .tint(.primary)
-            .frame(width: 104)
-            .accessibilityLabel(String(localized: "Volume"))
-
-            // The speaker mutes and unmutes, as the Music app's does.
-            Button(action: toggleMute) {
-                Image(systemName: volumeIcon)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 22, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(ControlButtonStyle())
-            .help(isMuted ? String(localized: "Unmute") : String(localized: "Mute"))
-            .accessibilityLabel(isMuted ? String(localized: "Unmute") : String(localized: "Mute"))
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .frame(height: 36)
-
-        pill
-            .glassEffect(.regular.interactive(), in: Capsule())
-            .glassEffectID("volume", in: glassNamespace)
-    }
-
     private var moreMenu: some View {
         Menu {
             if !currentTrackContextMenuItems.isEmpty {
@@ -111,7 +86,7 @@ extension PlayerView {
                 // Routed through ContentView to centralize the open animation + toolbar handling.
                 NotificationCenter.default.post(name: .toggleImmersivePlayer, object: nil)
             }
-            if let track = playbackManager.currentTrack {
+            if let track = playbackPresentation.currentTrack {
                 Button("Show Info", systemImage: Icons.infoCircle) {
                     rightSidebarContent = .trackDetail(track)
                 }
@@ -129,23 +104,6 @@ extension PlayerView {
         .fixedSize()
         .help("More")
         .accessibilityLabel(String(localized: "More"))
-    }
-
-    @ViewBuilder private var volumeButton: some View {
-        let button = Button {
-            showingVolume = true
-        } label: {
-            Image(systemName: volumeIcon)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(.primary)
-                .frame(width: Self.panelButtonSide, height: Self.panelButtonSide)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(ControlButtonStyle())
-        .help("Volume")
-        .accessibilityLabel(String(localized: "Volume"))
-
-        button.glassEffectID("volume", in: glassNamespace)
     }
 
     // MARK: - Building blocks
@@ -200,12 +158,81 @@ extension PlayerView {
     }
 
     var hasCurrentTrack: Bool {
-        playbackManager.currentTrack != nil
+        playbackPresentation.currentTrack != nil
     }
 
     var currentTrackContextMenuItems: [ContextMenuItem] {
-        guard let track = playbackManager.currentTrack else { return [] }
+        guard let track = playbackPresentation.currentTrack else { return [] }
         return TrackContextMenu.createPlayerViewMenuItems(for: track, playlistManager: playlistManager)
+    }
+}
+
+/// Isolates volume observation from `PlayerView` so volume adjustments never
+/// re-render the capsule's transport, LCD, or progress bar.
+private struct PlayerVolumeControl: View {
+    @ObservedObject var playbackManager: PlaybackManager
+    @Binding var showingVolume: Bool
+    @Binding var volumeBeforeMute: Float
+    let glassNamespace: Namespace.ID
+    let isExpanded: Bool
+
+    var body: some View {
+        if isExpanded {
+            volumePill
+        } else {
+            volumeButton
+        }
+    }
+
+    @ViewBuilder private var volumePill: some View {
+        let pill = HStack(spacing: 8) {
+            Slider(
+                value: Binding(
+                    get: { Double(playbackManager.volume) },
+                    set: { playbackManager.setVolume(Float($0)) }
+                ),
+                in: 0...1
+            )
+            .controlSize(.small)
+            .tint(.primary)
+            .frame(width: 104)
+            .accessibilityLabel(String(localized: "Volume"))
+
+            Button(action: toggleMute) {
+                Image(systemName: volumeIcon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 22, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ControlButtonStyle())
+            .help(isMuted ? String(localized: "Unmute") : String(localized: "Mute"))
+            .accessibilityLabel(isMuted ? String(localized: "Unmute") : String(localized: "Mute"))
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(height: 36)
+
+        pill
+            .glassEffect(.regular.interactive(), in: Capsule())
+            .glassEffectID("volume", in: glassNamespace)
+    }
+
+    @ViewBuilder private var volumeButton: some View {
+        let button = Button {
+            showingVolume = true
+        } label: {
+            Image(systemName: volumeIcon)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: PlayerView.panelButtonSide, height: PlayerView.panelButtonSide)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ControlButtonStyle())
+        .help("Volume")
+        .accessibilityLabel(String(localized: "Volume"))
+
+        button.glassEffectID("volume", in: glassNamespace)
     }
 
     private var volumeIcon: String {
@@ -216,13 +243,10 @@ extension PlayerView {
         } else if playbackManager.volume < 0.66 {
             return "speaker.wave.2.fill"
         } else {
-            // Full volume shows three waves, as the Music app's player.
             return "speaker.wave.3.fill"
         }
     }
 
-    /// Read from the volume, not kept beside it: the menu's volume commands
-    /// change the volume without passing through this view.
     private var isMuted: Bool {
         playbackManager.volume < 0.01
     }

@@ -11,7 +11,9 @@ private enum MainWindowImmersivePhase {
 
 /// Immersive mode, covering the main window from the bottom edge.
 struct MainWindowImmersive: ViewModifier {
-    @EnvironmentObject var playbackManager: PlaybackManager
+    /// Plain reference: while immersive mode is closed this modifier subscribes
+    /// to zero playback publications.
+    let playbackManager: PlaybackManager
 
     @AppStorage("useArtworkColors")
     private var useArtworkColors = true

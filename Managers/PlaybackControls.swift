@@ -18,6 +18,7 @@ extension PlaybackManager {
     /// show what the engine does now, whatever happened in the background.
     func refreshAfterReturningToForeground() {
         healTransportState()
+        syncProgressTimer()
         if audioPlayer.state == .playing {
             currentTime = audioPlayer.currentPlaybackProgress
         }
@@ -36,6 +37,7 @@ extension PlaybackManager {
         audioPlayer.stop()
         isPlaying = false
         pendingStart = .none
+        syncProgressTimer()
         Logger.info("Playback stopped gracefully")
     }
 

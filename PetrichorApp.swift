@@ -21,7 +21,6 @@ struct PetrichorApp: App {
     @AppStorage("miniPlayerAlwaysOnTop")
     var miniPlayerAlwaysOnTop = false
 
-    @State var menuUpdateTrigger = UUID()
     @Environment(\.openWindow)
     var openWindow
 
@@ -30,20 +29,14 @@ struct PetrichorApp: App {
             if Self.isUnitTestHost {
                 EmptyView()
             } else if let appCoordinator {
-                ContentView()
+                ContentView(
+                    playbackManager: appCoordinator.playbackManager,
+                    playlistManager: appCoordinator.playlistManager
+                )
                     .environmentObject(appCoordinator.playbackManager)
                     .environmentObject(appCoordinator.playbackManager.playbackProgressState)
                     .environmentObject(appCoordinator.libraryManager)
                     .environmentObject(appCoordinator.playlistManager)
-                    .onReceive(appCoordinator.playlistManager.$repeatMode) { _ in
-                        menuUpdateTrigger = UUID()
-                    }
-                    .onReceive(appCoordinator.playbackManager.$currentTrack) { _ in
-                        menuUpdateTrigger = UUID()
-                    }
-                    .onReceive(appCoordinator.playlistManager.$isShuffleEnabled) { _ in
-                        menuUpdateTrigger = UUID()
-                    }
             } else {
                 DatabaseUnavailableView(launch: launch)
             }
