@@ -6,8 +6,70 @@ import Foundation
 import Testing
 @testable import Petrichor
 
+#if os(iOS)
+extension PlaybackTests {
 @Suite("Playback CPU & Observation Performance")
 struct PlaybackPerfTests {
+    @MainActor
+    @Test func idlePlaybackSuspendsProgressAndPositionTimers() throws {
+        try PlaybackPerfAssertions.verifyIdleTimers()
+    }
+
+    @MainActor
+    @Test func duplicateCurrentTimeWritesSkipRedundantPublications() throws {
+        try PlaybackPerfAssertions.verifyDuplicateCurrentTimeWrites()
+    }
+
+    @MainActor
+    @Test func narrowObservationsFilterPlaybackAndQueueNoise() throws {
+        try PlaybackPerfAssertions.verifyNarrowObservations()
+    }
+}
+}
+#else
+@Suite("Playback CPU & Observation Performance", .serialized)
+struct PlaybackPerfTests {
+    @MainActor
+    @Test func idlePlaybackSuspendsProgressAndPositionTimers() throws {
+        try PlaybackPerfAssertions.verifyIdleTimers()
+    }
+
+    @MainActor
+    @Test func duplicateCurrentTimeWritesSkipRedundantPublications() throws {
+        try PlaybackPerfAssertions.verifyDuplicateCurrentTimeWrites()
+    }
+
+    @MainActor
+    @Test func narrowObservationsFilterPlaybackAndQueueNoise() throws {
+        try PlaybackPerfAssertions.verifyNarrowObservations()
+    }
+
+    @MainActor
+    @Test func nowPlayingBarsStopsAnimationsWhenDetached() {
+        let bars = NowPlayingBarsView(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+        bars.isAnimating = true
+
+        let detachedCount = bars.layer?.sublayers?.filter { $0.animation(forKey: "bounce") != nil }.count ?? 0
+        #expect(detachedCount == 0)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+            styleMask: [],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView?.addSubview(bars)
+        bars.removeFromSuperview()
+
+        let afterDetachCount = bars.layer?.sublayers?.filter { $0.animation(forKey: "bounce") != nil }.count ?? 0
+        #expect(afterDetachCount == 0)
+    }
+}
+#endif
+
+private enum PlaybackPerfAssertions {
+    private static let savedStateKeys = ["SavedPlaybackState", "SavedPlaybackUIState", "SavedPlaybackPosition"]
+
     private static func makeTempDatabase() throws -> (root: URL, dbManager: DatabaseManager) {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("petrichor-playback-perf-\(UUID().uuidString)", isDirectory: true)
@@ -15,9 +77,25 @@ struct PlaybackPerfTests {
         return (root, try DatabaseManager(pool: makeTestDatabasePool(in: root)))
     }
 
+    private static func makeSampleTracks(count: Int) -> [Track] {
+        (0..<count).map { index -> Track in
+            var track = Track(url: URL(fileURLWithPath: "/music/song-\(index).mp3"))
+            track.trackId = Int64(index + 1)
+            track.title = "Song \(index)"
+            return track
+        }
+    }
+
     @MainActor
-    @Test func idlePlaybackSuspendsProgressAndPositionTimers() throws {
-        let (root, dbManager) = try Self.makeTempDatabase()
+    static func verifyIdleTimers() throws {
+        let defaults = UserDefaults.standard
+        let priorValues = savedStateKeys.map { defaults.data(forKey: $0) }
+        defer {
+            for (key, value) in zip(savedStateKeys, priorValues) {
+                defaults.set(value, forKey: key)
+            }
+        }
+        let (root, dbManager) = try makeTempDatabase()
         defer { try? FileManager.default.removeItem(at: root) }
 
         let coordinator = AppCoordinator(databaseManager: dbManager, deferLaunchWork: true)
@@ -41,8 +119,8 @@ struct PlaybackPerfTests {
     }
 
     @MainActor
-    @Test func duplicateCurrentTimeWritesSkipRedundantPublications() throws {
-        let (root, dbManager) = try Self.makeTempDatabase()
+    static func verifyDuplicateCurrentTimeWrites() throws {
+        let (root, dbManager) = try makeTempDatabase()
         defer { try? FileManager.default.removeItem(at: root) }
 
         let library = LibraryManager(databaseManager: dbManager, deferLaunchWork: true)
@@ -63,24 +141,15 @@ struct PlaybackPerfTests {
         #expect(emissions == 2)
     }
 
-    private static func makeSampleTracks(count: Int) -> [Track] {
-        (0..<count).map { index -> Track in
-            var track = Track(url: URL(fileURLWithPath: "/music/song-\(index).mp3"))
-            track.trackId = Int64(index + 1)
-            track.title = "Song \(index)"
-            return track
-        }
-    }
-
     @MainActor
-    @Test func narrowObservationsFilterPlaybackAndQueueNoise() throws {
-        let (root, dbManager) = try Self.makeTempDatabase()
+    static func verifyNarrowObservations() throws {
+        let (root, dbManager) = try makeTempDatabase()
         defer { try? FileManager.default.removeItem(at: root) }
 
         let library = LibraryManager(databaseManager: dbManager, deferLaunchWork: true)
         let playlists = PlaylistManager()
         let playback = PlaybackManager(libraryManager: library, playlistManager: playlists)
-        let tracks = Self.makeSampleTracks(count: 10)
+        let tracks = makeSampleTracks(count: 10)
         var samplePlaylist = Playlist(name: "Roadtrip", tracks: [])
         samplePlaylist.trackCount = tracks.count
         playlists.playlists = [samplePlaylist]
@@ -106,28 +175,4 @@ struct PlaybackPerfTests {
         #expect(counts.meta == 0)
         #expect(counts.transport == 0)
     }
-
-    #if os(macOS)
-    @MainActor
-    @Test func nowPlayingBarsStopsAnimationsWhenDetached() {
-        let bars = NowPlayingBarsView(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
-        bars.isAnimating = true
-
-        // Without a visible window, no infinite CoreAnimation layers should run.
-        let detachedCount = bars.layer?.sublayers?.filter { $0.animation(forKey: "bounce") != nil }.count ?? 0
-        #expect(detachedCount == 0)
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
-            styleMask: [],
-            backing: .buffered,
-            defer: false
-        )
-        window.contentView?.addSubview(bars)
-        bars.removeFromSuperview()
-
-        let afterDetachCount = bars.layer?.sublayers?.filter { $0.animation(forKey: "bounce") != nil }.count ?? 0
-        #expect(afterDetachCount == 0)
-    }
-    #endif
 }
