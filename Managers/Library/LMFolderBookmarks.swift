@@ -37,9 +37,13 @@ extension LibraryManager {
     }
 
     internal func prepareFolderForScanning(_ folder: Folder) async throws -> Folder {
+        await folderAccessResolutionTask?.value
         var effectiveFolder = folder
-        if let bookmarkData = folder.bookmarkData {
-            effectiveFolder = try await prepareBookmarkFolder(folder, bookmarkData: bookmarkData)
+        if folder.bookmarkData != nil, let updated = folders.first(where: { $0.id == folder.id }) {
+            effectiveFolder = updated
+        }
+        if let bookmarkData = effectiveFolder.bookmarkData {
+            effectiveFolder = try await prepareBookmarkFolder(effectiveFolder, bookmarkData: bookmarkData)
         }
         try validateFolderForScanning(effectiveFolder.url, name: effectiveFolder.name)
         return effectiveFolder
@@ -129,25 +133,6 @@ extension LibraryManager {
 
     // MARK: - Startup Bookmark Resolution
 
-    internal struct BookmarkUpdate: Sendable {
-        let folderId: Int64
-        let path: String
-        let data: Data
-    }
-
-    internal struct FolderResolutionOutcome: Sendable {
-        let folder: Folder
-        var bookmarkUpdate: BookmarkUpdate?
-        var relocatedName: String?
-        var failedRelocationName: String?
-        let accessible: Bool
-    }
-
-    internal struct FolderResolutionContext: Sendable {
-        let databaseManager: DatabaseManager
-        let securityScopedFolderStore: SecurityScopedFolderStore
-    }
-
     nonisolated internal static func resolveLibraryFolder(
         _ folder: Folder,
         context: FolderResolutionContext
@@ -174,7 +159,12 @@ extension LibraryManager {
         do {
             let resolvedBookmark = try resolveBookmark(for: folder)
             let resolvedURL = resolvedBookmark.url
-            guard context.securityScopedFolderStore.retain(url: resolvedURL, for: folder) else {
+            guard !Task.isCancelled,
+                  context.securityScopedFolderStore.retain(
+                      url: resolvedURL,
+                      for: folder,
+                      expectedGeneration: context.expectedGeneration
+                  ) else {
                 Logger.error("Failed to start accessing security scoped resource for \(folder.name)")
                 return nil
             }
@@ -266,7 +256,12 @@ extension LibraryManager {
     ) -> FolderResolutionOutcome {
         Logger.info("Attempting to create new bookmark for accessible folder \(folder.name)")
         requestICloudDownloadIfNeeded(for: folder)
-        guard context.securityScopedFolderStore.retain(url: folder.url, for: folder) else {
+        guard !Task.isCancelled,
+              context.securityScopedFolderStore.retain(
+                  url: folder.url,
+                  for: folder,
+                  expectedGeneration: context.expectedGeneration
+              ) else {
             return FolderResolutionOutcome(folder: folder, accessible: false)
         }
         do {

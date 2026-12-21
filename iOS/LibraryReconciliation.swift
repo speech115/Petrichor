@@ -52,46 +52,51 @@ extension LibraryManager {
     /// A trigger that arrives while a reconciliation runs is not dropped: it
     /// waits for one follow-up pass (I-5.2, D-4), since the running one may
     /// have checked `Documents` before the change it is about.
-    static let foregroundReconciliationCooldown: Duration = .seconds(30)
+    static let foregroundReconciliationCooldown: TimeInterval = 30
 
     func shouldReconcileAfterForeground(
-        cooldown: Duration = foregroundReconciliationCooldown,
-        now: ContinuousClock.Instant = .now
+        cooldown: TimeInterval = foregroundReconciliationCooldown,
+        now: Date = Date()
     ) -> Bool {
-        if reconciliationRunner.isRunning {
-            return false
-        }
-        if let lastCompleted = lastReconciliationCompletedAt,
-           lastCompleted.duration(to: now) < cooldown {
-            return false
-        }
-        return true
+        guard let lastCompleted = lastReconciliationCompletedAt else { return true }
+        return now.timeIntervalSince(lastCompleted) >= cooldown
     }
 
     @discardableResult
     func reconcileAfterForegroundIfNeeded(
-        cooldown: Duration = foregroundReconciliationCooldown,
-        now: ContinuousClock.Instant = .now
+        cooldown: TimeInterval = foregroundReconciliationCooldown,
+        now: @escaping @Sendable () -> Date = Date.init,
+        reconcile: (@MainActor @Sendable () async throws -> Void)? = nil
     ) async throws -> Bool {
-        guard shouldReconcileAfterForeground(cooldown: cooldown, now: now) else {
+        // Only apply the cooldown when idle; an active reconciliation/scan may
+        // have already enumerated Documents, so let CoalescingRunner coalesce
+        // a foreground return into one follow-up pass (I-5.2).
+        if !reconciliationRunner.isRunning, !shouldReconcileAfterForeground(cooldown: cooldown, now: now()) {
             Logger.info("Skipping foreground reconciliation within cooldown")
             return false
         }
-        try await reconcileLibrary(completedAt: now)
+        if let reconcile {
+            try await reconciliationRunner.run { [weak self] in
+                try await reconcile()
+                self?.lastReconciliationCompletedAt = now()
+            }
+        } else {
+            try await reconcileLibrary(now: now)
+        }
         return true
     }
 
     func reconcileLibrary() async throws {
-        try await reconcileLibrary(completedAt: .now)
+        try await reconcileLibrary(now: Date.init)
     }
 
-    private func reconcileLibrary(completedAt: ContinuousClock.Instant) async throws {
+    private func reconcileLibrary(now: @escaping @Sendable () -> Date) async throws {
         try await reconciliationRunner.run { [weak self] in
-            try await self?.performReconciliation(completedAt: completedAt)
+            try await self?.performReconciliation(now: now)
         }
     }
 
-    private func performReconciliation(completedAt: ContinuousClock.Instant) async throws {
+    private func performReconciliation(now: @escaping @Sendable () -> Date) async throws {
         do {
             if databaseManager.getAllFolders().isEmpty {
                 try await scanLibraryRoot()
@@ -100,7 +105,6 @@ extension LibraryManager {
             } else {
                 Logger.info("Library contents unchanged, skipping reconciliation")
             }
-            lastReconciliationCompletedAt = completedAt
         } catch {
             await applyPeerJournal()
             throw error
@@ -111,6 +115,8 @@ extension LibraryManager {
         // played them together, and an event that finds no track is
         // skipped behind the cursor for good (I-7.3, D-8).
         await applyPeerJournal()
+        // Stamp cooldown at actual completion (after scan, playlists, and peer journal).
+        lastReconciliationCompletedAt = now()
         // The system search index is kept in step from `scanLibraryRoot()`
         // (the single scheduling call site): a launch whose contents did
         // not change never scans, and never needs a resync.
@@ -152,7 +158,7 @@ extension LibraryManager {
         let folders = try await databaseManager.addFoldersAsync([root], bookmarkDataMap: [:])
         guard !folders.isEmpty else { return }
         await MainActor.run {
-            self.lastReconciliationCompletedAt = .now
+            self.lastReconciliationCompletedAt = Date()
             self.scheduleLibraryReload()
         }
         // The single Spotlight scheduling call site: both `reconcileLibrary()`

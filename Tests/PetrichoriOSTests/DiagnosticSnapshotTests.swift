@@ -116,25 +116,107 @@ struct DiagnosticSnapshotTests {
     }
 }
 
+@MainActor
+struct FolderAccessConcurrencyTests {
+    @MainActor
+    private final class Flag {
+        var value = false
+    }
+
+    @Test func securityScopedStoreRejectsStaleGenerationAfterReleaseAndReload() throws {
+        let store = SecurityScopedFolderStore()
+        let gen0 = store.currentGeneration()
+        let folder = Folder(url: FileManager.default.temporaryDirectory, id: 42)
+        store.release { $0 == 42 }
+        #expect(store.currentGeneration() != gen0)
+        #expect(!store.retain(url: folder.url, for: folder, expectedGeneration: gen0))
+    }
+
+    @Test func prepareFolderForScanningWaitsForRelocationAndPostsChangeNotification() async throws {
+        let (database, directory) = try makeTestDatabaseManager()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let old = directory.appendingPathComponent("Old", isDirectory: true)
+        let new = directory.appendingPathComponent("New", isDirectory: true)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let bookmark = try old.bookmarkData(
+            options: LibraryPathStore.bookmarkCreationOptions,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+        try await database.dbQueue.write { db in
+            try Folder(url: old).insert(db)
+            try db.execute(
+                sql: "UPDATE folders SET bookmark_data = ? WHERE id = ?",
+                arguments: [bookmark, db.lastInsertedRowID]
+            )
+        }
+        let stored = try #require(database.getAllFolders().first)
+        try FileManager.default.moveItem(at: old, to: new)
+
+        let sawDataDidChange = Flag()
+        let token = NotificationCenter.default.addObserver(forName: .libraryDataDidChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { sawDataDidChange.value = true }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let library = LibraryManager(databaseManager: database, deferLaunchWork: true)
+        let prepared = try await library.prepareFolderForScanning(stored)
+        #expect(prepared.name == "New" && library.libraryRevision >= 2 && sawDataDidChange.value)
+    }
+}
+
 #if os(iOS)
 @MainActor
 struct ForegroundReconciliationCooldownTests {
-    @Test func transientForegroundReturnsAreDebouncedBy30Seconds() async throws {
+    @MainActor
+    private final class State {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        var calls = 0
+        var started = false
+        var gate: CheckedContinuation<Void, Never>?
+    }
+
+    @Test func transientForegroundReturnsAreDebouncedFromCompletionAndActiveScanCoalesces() async throws {
         let (database, directory) = try makeTestDatabaseManager()
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = LibraryManager(databaseManager: database, deferLaunchWork: true)
+        let state = State()
+        let now: @Sendable () -> Date = { MainActor.assumeIsolated { state.clock } }
 
-        let folderURL = LibraryPathStore.libraryRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folderURL) }
-        try await database.dbQueue.write { db in
-            try Folder(url: folderURL).insert(db)
+        // First call runs and takes 45s; cooldown is measured from completion (1_045), not start (1_000).
+        let first = try await library.reconcileAfterForegroundIfNeeded(now: now) {
+            state.calls += 1
+            state.clock = state.clock.addingTimeInterval(45)
         }
+        #expect(first && state.calls == 1)
+        #expect(!library.shouldReconcileAfterForeground(now: state.clock.addingTimeInterval(5)))
+        let withinCooldown = try await library.reconcileAfterForegroundIfNeeded(
+            now: { MainActor.assumeIsolated { state.clock.addingTimeInterval(5) } }
+        ) { state.calls += 1 }
+        #expect(!withinCooldown && state.calls == 1)
 
-        let t0 = ContinuousClock.now
-        #expect(try await library.reconcileAfterForegroundIfNeeded(now: t0))
-        #expect(try await !library.reconcileAfterForegroundIfNeeded(now: t0.advanced(by: .seconds(5))))
-        #expect(try await library.reconcileAfterForegroundIfNeeded(now: t0.advanced(by: .seconds(30))))
+        // After 30s from completion, foreground return runs again.
+        state.clock = state.clock.addingTimeInterval(30)
+        #expect(library.shouldReconcileAfterForeground(now: state.clock))
+        let afterCooldown = try await library.reconcileAfterForegroundIfNeeded(now: now) { state.calls += 1 }
+        #expect(afterCooldown && state.calls == 2)
+
+        // Active-scan coalescing: a foreground return arriving mid-scan is NOT dropped (I-5.2).
+        let activeScan = Task {
+            try await library.reconcileAfterForegroundIfNeeded(cooldown: 0, now: now) {
+                state.calls += 1
+                state.started = true
+                await withCheckedContinuation { state.gate = $0 }
+            }
+        }
+        while !state.started { await Task.yield() }
+        let followUp = Task {
+            try await library.reconcileAfterForegroundIfNeeded(now: now) { state.calls += 1 }
+        }
+        for _ in 0..<3 { await Task.yield() }
+        state.gate?.resume()
+        _ = try await (activeScan.value, followUp.value)
+        #expect(state.calls == 4)
     }
 }
 #endif

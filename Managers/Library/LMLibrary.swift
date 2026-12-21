@@ -8,10 +8,44 @@
 import Foundation
 
 extension LibraryManager {
+    internal struct BookmarkUpdate: Sendable {
+        let folderId: Int64
+        let path: String
+        let data: Data
+    }
+
+    internal struct FolderResolutionOutcome: Sendable {
+        let folder: Folder
+        var bookmarkUpdate: BookmarkUpdate?
+        var relocatedName: String?
+        var failedRelocationName: String?
+        let accessible: Bool
+    }
+
+    internal struct FolderResolutionContext: Sendable {
+        let databaseManager: DatabaseManager
+        let securityScopedFolderStore: SecurityScopedFolderStore
+        let expectedGeneration: UInt64
+    }
+
+    nonisolated internal static func resolveAllLibraryFolders(
+        _ dbFolders: [Folder],
+        context: FolderResolutionContext
+    ) async -> [FolderResolutionOutcome] {
+        var outcomes: [FolderResolutionOutcome] = []
+        outcomes.reserveCapacity(dbFolders.count)
+        for folder in dbFolders {
+            guard !Task.isCancelled else { return [] }
+            outcomes.append(resolveLibraryFolder(folder, context: context))
+        }
+        return outcomes
+    }
+
     func loadMusicLibrary() {
         Logger.info("Loading music library from database...")
         let dbFolders = databaseManager.getAllFolders()
 
+        folderAccessResolutionTask?.cancel()
         applyLoadedFolders(dbFolders)
         scheduleFolderAccessResolution(for: dbFolders)
 
@@ -22,8 +56,20 @@ extension LibraryManager {
         refreshEntities()
     }
 
+    /// Awaits pending bookmark/relocation resolution before starting macOS reconciliation
+    /// so `reconcileMacLibraryInBackground()` never races with `relocateFolder`.
+    func reconcileMacLibraryAfterFolderResolution() {
+        guard let resolutionTask = folderAccessResolutionTask else {
+            reconcileMacLibraryInBackground()
+            return
+        }
+        Task(priority: .utility) { @MainActor [weak self] in
+            await resolutionTask.value
+            self?.reconcileMacLibraryInBackground()
+        }
+    }
+
     private func scheduleFolderAccessResolution(for dbFolders: [Folder]) {
-        folderAccessResolutionTask?.cancel()
         guard !dbFolders.isEmpty else {
             folderAccessResolutionTask = nil
             return
@@ -31,23 +77,27 @@ extension LibraryManager {
 
         let context = FolderResolutionContext(
             databaseManager: databaseManager,
-            securityScopedFolderStore: securityScopedFolderStore
+            securityScopedFolderStore: securityScopedFolderStore,
+            expectedGeneration: securityScopedFolderStore.currentGeneration()
         )
-        folderAccessResolutionTask = Task { @MainActor [weak self] in
-            let outcomes = await Task.detached(priority: .userInitiated) {
-                dbFolders.map { Self.resolveLibraryFolder($0, context: context) }
-            }.value
+        folderAccessResolutionTask = Task(priority: .userInitiated) { @MainActor [weak self] in
+            let outcomes = await Self.resolveAllLibraryFolders(dbFolders, context: context)
             guard !Task.isCancelled, let self else { return }
             self.applyFolderResolutionOutcomes(outcomes)
         }
     }
 
     private func applyFolderResolutionOutcomes(_ outcomes: [FolderResolutionOutcome]) {
+        let activeIDs = Set(folders.compactMap(\.id))
         var resolvedFolders: [Folder] = []
         var bookmarkUpdates: [BookmarkUpdate] = []
         var relocatedFolderNames: [String] = []
 
         for outcome in outcomes {
+            if let folderId = outcome.folder.id, !activeIDs.contains(folderId) {
+                releaseSecurityScopedAccess { $0 == folderId }
+                continue
+            }
             resolvedFolders.append(outcome.folder)
             if let update = outcome.bookmarkUpdate { bookmarkUpdates.append(update) }
             if let relocated = outcome.relocatedName { relocatedFolderNames.append(relocated) }
@@ -59,11 +109,22 @@ extension LibraryManager {
             }
         }
 
-        if Set(folders.compactMap(\.id)) == Set(resolvedFolders.compactMap(\.id)) {
+        if activeIDs == Set(resolvedFolders.compactMap(\.id)) {
             folders = resolvedFolders
         }
         notifyRelocatedFolders(relocatedFolderNames)
+        invalidateCachesAfterRelocationIfNeeded(relocatedFolderNames)
         persistBookmarkUpdates(bookmarkUpdates)
+    }
+
+    private func invalidateCachesAfterRelocationIfNeeded(_ relocatedFolderNames: [String]) {
+        guard !relocatedFolderNames.isEmpty else { return }
+        tracks = []
+        libraryRevision += 1
+        refreshLibraryCategories()
+        updateSearchResults()
+        refreshEntities()
+        NotificationCenter.default.post(name: .libraryDataDidChange, object: nil)
     }
 
     private func applyLoadedFolders(_ resolvedFolders: [Folder]) {

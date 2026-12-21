@@ -70,7 +70,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         guard !Self.isUnitTestHost else { return }
         AppCoordinator.shared?.playbackManager.refreshAfterReturningToForeground()
-        AppCoordinator.shared?.libraryManager.reconcileMacLibraryInBackground()
+        AppCoordinator.shared?.libraryManager.reconcileMacLibraryAfterFolderResolution()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -112,7 +112,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         observeDockRefreshNotification("CurrentTrackChanged")
         if !Self.isUnitTestHost {
             externalLibraryObserver = LibraryManager.observeExternalLibraryChanges()
-            AppCoordinator.shared?.libraryManager.reconcileMacLibraryInBackground()
+            AppCoordinator.shared?.libraryManager.reconcileMacLibraryAfterFolderResolution()
         }
         Logger.info("App finished launching")
     }

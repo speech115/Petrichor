@@ -11,13 +11,26 @@ import PetrichorCore
 
 internal final class SecurityScopedFolderStore: @unchecked Sendable {
     private var urls: [Int64: URL] = [:]
+    private var generation: UInt64 = 0
     private let lock = NSLock()
 
-    func retain(url: URL, for folder: Folder, restartExisting: Bool = false) -> Bool {
+    func currentGeneration() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation
+    }
+
+    func retain(
+        url: URL,
+        for folder: Folder,
+        restartExisting: Bool = false,
+        expectedGeneration: UInt64? = nil
+    ) -> Bool {
         guard let folderId = folder.id else { return false }
         let standardizedURL = url.standardizedFileURL
         lock.lock()
         defer { lock.unlock() }
+        if let expectedGeneration, generation != expectedGeneration { return false }
         if !restartExisting, urls[folderId]?.path == standardizedURL.path { return true }
         guard standardizedURL.startAccessingSecurityScopedResource() else { return false }
         let previousURL = urls.updateValue(standardizedURL, forKey: folderId)
@@ -27,6 +40,7 @@ internal final class SecurityScopedFolderStore: @unchecked Sendable {
 
     func release(where shouldRelease: (Int64) -> Bool) {
         lock.lock()
+        generation &+= 1
         let released = urls.filter { shouldRelease($0.key) }
         urls = urls.filter { !shouldRelease($0.key) }
         lock.unlock()
@@ -96,7 +110,7 @@ class LibraryManager: ObservableObject {
     internal let userDefaults = UserDefaults.standard
     nonisolated internal let securityScopedFolderStore = SecurityScopedFolderStore()
     internal var folderAccessResolutionTask: Task<Void, Never>?
-    internal var lastReconciliationCompletedAt: ContinuousClock.Instant?
+    internal var lastReconciliationCompletedAt: Date?
     internal var pendingLibraryReload: DispatchWorkItem?
     /// Serializes launch/foreground reconciliation. Scene-phase transitions can
     /// arrive again while the filesystem walk is still running; the runner
@@ -210,6 +224,8 @@ class LibraryManager: ObservableObject {
     // MARK: - Database Management
 
     func resetAllData() async throws {
+        folderAccessResolutionTask?.cancel()
+        folderAccessResolutionTask = nil
         releaseSecurityScopedAccess { _ in true }
         try databaseManager.resetDatabase()
         folders.removeAll()

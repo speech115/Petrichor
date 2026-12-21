@@ -123,6 +123,7 @@ struct LibraryManagerQueryTests {
         #expect(library.folders.map(\.name) == ["New"])
         #expect(library.folders.map(\.id) == [stored.id])
         #expect(database.getAllFolders().map(\.name) == ["New"])
+        #expect(library.libraryRevision >= 2)
     }
 
     @Test func loadKeepsTheOldRowWhenTheRenamedFolderCannotBeRead() async throws {
