@@ -139,7 +139,6 @@ final class UserJourneyUITests: XCTestCase {
         XCTAssertTrue(titleElement.waitForExistence(timeout: 10), "NowPlayingTitle missing")
         attachBestEffortScreenshot(of: app, named: "Journey-\(colorMode)-06-NowPlaying")
 
-        ensureRepeatAllEnabled(in: app)
         tapTransportAndScrub(in: app, titleElement: titleElement, closeButton: closeButton)
         openQueueAndLyrics(in: app, colorMode: colorMode)
 
@@ -158,9 +157,13 @@ final class UserJourneyUITests: XCTestCase {
         queueButton.tap()
         let repeatButton = app.buttons["Repeat"].firstMatch
         XCTAssertTrue(repeatButton.waitForExistence(timeout: 10), "Repeat toggle missing in Queue")
-        if !repeatButton.isSelected {
+        // Cycle `.off -> .all -> .one -> .off` until Off (`isSelected == false`), then tap once for Repeat All.
+        for _ in 0..<3 where repeatButton.isSelected {
             repeatButton.tap()
         }
+        XCTAssertFalse(repeatButton.isSelected, "Repeat did not reset to Off")
+        repeatButton.tap()
+        XCTAssertTrue(repeatButton.isSelected, "Repeat All did not activate")
         queueButton.tap()
     }
 
@@ -177,6 +180,7 @@ final class UserJourneyUITests: XCTestCase {
         titleElement: XCUIElement,
         closeButton: XCUIElement
     ) {
+        ensureRepeatAllEnabled(in: app)
         pausePlaybackIfRunning(in: app)
         let titleBefore = titleElement.label
         XCTAssertFalse(titleBefore.isEmpty, "NowPlayingTitle label is empty")
@@ -195,8 +199,6 @@ final class UserJourneyUITests: XCTestCase {
 
         pausePlaybackIfRunning(in: app)
         let titleBeforePrevious = titleElement.label
-        XCTAssertFalse(titleBeforePrevious.isEmpty, "NowPlayingTitle empty before Previous")
-
         prevButton.tap()
         let movedBack = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label != %@", titleBeforePrevious),

@@ -252,7 +252,9 @@ def analyze_video(path: Path, contact_dir: Path | None = None) -> dict:
     contact_sheet = None
     if contact_dir is not None and native_frames:
         contact_dir.mkdir(parents=True, exist_ok=True)
-        sheet_path = contact_dir / f"{path.stem}_contact.png"
+        parent_tag = path.parent.name.strip()
+        sheet_name = f"{parent_tag}_{path.stem}_contact.png" if parent_tag else f"{path.stem}_contact.png"
+        sheet_path = contact_dir / sheet_name
         dur = max(info["duration"], 0.5)
         fps_tile = min(4.0, 12.0 / dur)
         cmd = [
@@ -466,6 +468,7 @@ def main() -> int:
     parser.add_argument("--check-placeholders", action="store_true", help="Flag neutral-gray stuck artwork patches")
     parser.add_argument("--strict", action="store_true", help="Exit 1 on missing/empty inputs, blank/flat frames, or 0-frame videos")
     parser.add_argument("--fail-on-stalls", action="store_true", help="Treat video mid_motion_stalls as failures under --strict")
+    parser.add_argument("--require-motion", action="store_true", help="Fail under --strict if a video has zero active motion frames")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("BEFORE_DIR", "AFTER_DIR"), help="Generate Before->After sheets")
     parser.add_argument("--compare-out", type=Path, default=None, help="Output directory for Before->After sheets")
     parser.add_argument("--self-test", action="store_true", help="Run synthetic verification with ffmpeg lavfi")
@@ -512,6 +515,7 @@ def main() -> int:
     placeholder_shots = [s["file"] for s in screenshots if s.get("potential_placeholder_stall")]
     blank_videos = [v["file"] for v in videos if v.get("blank_frames", 0) > 0]
     zero_frame_videos = [v["file"] for v in videos if v.get("native_frames_checked", 0) == 0]
+    static_videos = [v["file"] for v in videos if v.get("active_motion_frames", 0) == 0]
     stalled_videos = [v["file"] for v in videos if v.get("mid_motion_stalls")]
 
     report = {
@@ -525,6 +529,7 @@ def main() -> int:
             "placeholder_stalled_screenshots": placeholder_shots,
             "videos_with_blank_frames": blank_videos,
             "videos_with_zero_frames": zero_frame_videos,
+            "videos_with_zero_motion": static_videos,
             "videos_with_mid_motion_stalls": stalled_videos,
             "before_after_sheets": comparisons,
         },
@@ -551,6 +556,8 @@ def main() -> int:
         if args.check_placeholders and placeholder_shots:
             failed = True
         if args.fail_on_stalls and stalled_videos:
+            failed = True
+        if args.require_motion and static_videos:
             failed = True
         if failed:
             return 1

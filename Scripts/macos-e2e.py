@@ -5,9 +5,9 @@ Launches the current checkout's built `Petrichor.app` / `Petrichor Dev.app` bina
 inside an isolated `CFFIXED_USER_HOME` directory (never modifying
 ~/Library/Application Support or ~/Library/Preferences and stripping sync-folder
 bookmarks so real journals are never touched), drives the core user journey in
-Light and Dark mode, verifies window-scoped scroll video, `1000x650` resize,
-playback start, clean PID-scoped quit, and restored track/position on relaunch,
-and optionally runs `Scripts/check-e2e-frames.py`.
+Light and Dark mode, verifies content-pane navigation, content-pane scroll
+video, `1000x650` resize, playback start, clean PID-scoped quit, and restored
+track/position in the player bar on relaunch.
 """
 
 from __future__ import annotations
@@ -17,12 +17,16 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+TIME_LABEL_RE = re.compile(r"^\s*(\d+):([0-5]\d)\s*$")
+TABLE_ROLES = frozenset({"axtable", "axrow", "axcell", "table", "row", "cell"})
 
 
 def run_cua(tool: str, args: dict, *, screenshot_out: Path | None = None) -> dict:
@@ -128,21 +132,80 @@ def snapshot_window(
     return extract_structured(run_cua("get_window_state", payload, screenshot_out=screenshot_out))
 
 
+def element_bounds(el: dict) -> tuple[float, float, float, float] | None:
+    frame = el.get("frame")
+    if not isinstance(frame, dict):
+        return None
+    return (
+        float(frame.get("x", 0.0)),
+        float(frame.get("y", 0.0)),
+        float(frame.get("width", 0.0)),
+        float(frame.get("height", 0.0)),
+    )
+
+
+def collect_table_bounds(state: dict) -> list[tuple[float, float, float, float]]:
+    """Collect bounding boxes of all AXTable/AXRow containers so child texts are excluded."""
+    container_roles = {"axtable", "axrow", "table", "row"}
+    rects: list[tuple[float, float, float, float]] = []
+    for el in state.get("elements") or []:
+        role = (el.get("role") or "").lower()
+        if role not in container_roles:
+            continue
+        bounds = element_bounds(el)
+        if bounds is not None and bounds[2] > 0.0 and bounds[3] > 0.0:
+            rects.append(bounds)
+    return rects
+
+
+def bounds_inside_any(
+    bounds: tuple[float, float, float, float],
+    rects: list[tuple[float, float, float, float]],
+) -> bool:
+    cx = bounds[0] + bounds[2] * 0.5
+    cy = bounds[1] + bounds[3] * 0.5
+    for rx, ry, rw, rh in rects:
+        if rx <= cx <= rx + rw and ry <= cy <= ry + rh:
+            return True
+    return False
+
+
 def find_element(
     state: dict,
     candidates: list[str],
     *,
     roles: set[str] | None = None,
+    exclude_roles: set[str] | frozenset[str] | None = None,
     exact: bool = False,
+    min_x: float | None = None,
+    min_y: float | None = None,
+    max_y: float | None = None,
+    exclude_token: str | None = None,
+    require_token: bool = True,
+    exclude_rects: list[tuple[float, float, float, float]] | None = None,
 ) -> dict | None:
     elements = state.get("elements") or []
     lowered = [c.lower() for c in candidates]
     for needle in lowered:
         for el in elements:
+            token = el.get("element_token")
+            if require_token and not token:
+                continue
+            if exclude_token and token and str(token) == exclude_token:
+                continue
             role = (el.get("role") or "").lower()
             if roles and role not in roles:
                 continue
-            if not el.get("element_token"):
+            if exclude_roles and role in exclude_roles:
+                continue
+            bounds = element_bounds(el)
+            if min_x is not None and (bounds is None or bounds[0] < min_x):
+                continue
+            if min_y is not None and (bounds is None or bounds[1] < min_y):
+                continue
+            if max_y is not None and (bounds is None or bounds[1] > max_y):
+                continue
+            if exclude_rects and bounds is not None and bounds_inside_any(bounds, exclude_rects):
                 continue
             fields = [str(el.get(k) or "").strip().lower() for k in ("label", "value", "automation_id")]
             if exact:
@@ -154,6 +217,36 @@ def find_element(
     return None
 
 
+def compute_content_min_x(window_x: float, sidebar_bounds: tuple[float, float, float, float] | None) -> float:
+    """Compute content-pane min_x relative to window origin (never hardcoded screen coords)."""
+    if sidebar_bounds is not None:
+        sidebar_width = (sidebar_bounds[0] - window_x) + sidebar_bounds[2]
+        return window_x + max(sidebar_width - 4.0, 180.0)
+    return window_x + 180.0
+
+
+def find_content_scroll_target(state: dict, *, min_x: float) -> dict | None:
+    """Pick the largest scroll/table container in the main content pane (never sidebar)."""
+    scroll_roles = {"axtable", "axscrollarea", "axoutline", "table", "scrollarea", "outline"}
+    candidates: list[tuple[float, dict]] = []
+    for el in state.get("elements") or []:
+        token = el.get("element_token")
+        role = (el.get("role") or "").lower()
+        if not token or role not in scroll_roles:
+            continue
+        bounds = element_bounds(el)
+        if bounds is None:
+            continue
+        x, _, w, h = bounds
+        if x < min_x or w < 200 or h < 150:
+            continue
+        candidates.append((w * h, el))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
 def click_required(
     pid: int,
     window_id: int,
@@ -161,20 +254,38 @@ def click_required(
     stage: str,
     candidates: list[str],
     *,
-    expected_any: list[str] | None = None,
+    expected_content: list[str],
+    window_x: float = 0.0,
     wait_s: float = 0.9,
-) -> dict:
+) -> tuple[dict, float]:
     state = snapshot_window(pid, window_id, session)
     el = find_element(state, candidates, exact=True)
     if el is None:
-        raise RuntimeError(f"Stage '{stage}' failed: exact element {candidates} not found")
-    run_cua("click", {"element_token": str(el["element_token"]), "session": session})
+        raise RuntimeError(f"Stage '{stage}' failed: exact sidebar element {candidates} not found")
+
+    clicked_token = str(el["element_token"])
+    content_min_x = compute_content_min_x(window_x, element_bounds(el))
+
+    run_cua("click", {"element_token": clicked_token, "session": session})
     time.sleep(wait_s)
     after = snapshot_window(pid, window_id, session)
-    if expected_any:
-        if find_element(after, expected_any, exact=False) is None:
-            raise RuntimeError(f"Stage '{stage}' failed: expected destination content {expected_any} missing after click")
-    return after
+
+    table_rects = collect_table_bounds(after)
+    content_hit = find_element(
+        after,
+        expected_content,
+        exclude_roles=TABLE_ROLES,
+        exact=True,
+        min_x=content_min_x,
+        exclude_token=clicked_token,
+        require_token=False,
+        exclude_rects=table_rects,
+    )
+    if content_hit is None:
+        raise RuntimeError(
+            f"Stage '{stage}' failed: no exact content-pane heading {expected_content} at x>={content_min_x:.0f}"
+        )
+    return after, content_min_x
 
 
 def sanitize_plist_for_e2e(plist_path: Path, color_mode: str) -> None:
@@ -247,25 +358,39 @@ def launch_isolated(
     return subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def capture_window_scroll_video(pid: int, wid: int, session: str, rec_dir: Path) -> str:
-    """Capture window-scoped frames without invalidating scroll element tokens."""
+def capture_window_scroll_video(
+    pid: int,
+    wid: int,
+    session: str,
+    rec_dir: Path,
+    *,
+    content_min_x: float,
+) -> str:
+    """Capture window-scoped frames scrolling the content-pane table/scrollarea."""
     rec_dir.mkdir(parents=True, exist_ok=True)
     state = snapshot_window(pid, wid, session)
-    scroll_el = find_element(state, ["Songs", "All Songs", "Все треки", "Tracks", "Table", "Scroll"])
-    scroll_args: dict = {"pid": pid, "direction": "down", "amount": 12, "session": session}
-    if scroll_el:
-        scroll_args["element_token"] = str(scroll_el["element_token"])
+    scroll_el = find_content_scroll_target(state, min_x=content_min_x)
+    if scroll_el is None:
+        raise RuntimeError(f"Stage 'scroll_video' failed: no content-pane table/scrollarea at x>={content_min_x:.0f}")
+    scroll_args: dict = {
+        "pid": pid,
+        "direction": "down",
+        "amount": 12,
+        "element_token": str(scroll_el["element_token"]),
+        "session": session,
+    }
 
     out_mp4 = rec_dir / "window_scroll.mp4"
     frames_dir = rec_dir / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
     for idx in range(12):
         frame_path = frames_dir / f"frame_{idx:03d}.png"
-        # include_accessibility_tree=False preserves existing element_token validity across frames.
+        # include_accessibility_tree=False keeps scroll_el's element_token valid across iterations.
         snapshot_window(pid, wid, session, screenshot_out=frame_path, include_accessibility_tree=False)
         if idx % 3 == 0:
             run_cua("scroll", scroll_args)
         time.sleep(0.12)
+
     ffmpeg_cmd = [
         "ffmpeg", "-y", "-v", "error",
         "-framerate", "8",
@@ -279,38 +404,121 @@ def capture_window_scroll_video(pid: int, wid: int, session: str, rec_dir: Path)
     return str(out_mp4)
 
 
-def start_track_and_verify_playback(pid: int, wid: int, session: str) -> str:
+def player_bar_y_band(state: dict, window_y: float, window_height: float) -> tuple[float, float]:
+    pause_or_play = find_element(
+        state,
+        ["Pause Playback", "Play", "Пауза", "Воспроизвести"],
+        roles={"axbutton", "button"},
+        exact=True,
+        min_y=window_y + window_height * 0.65,
+        require_token=False,
+    )
+    if pause_or_play is not None:
+        bounds = element_bounds(pause_or_play)
+        if bounds is not None:
+            play_y = bounds[1]
+            return (max(window_y, play_y - 36.0), play_y + 44.0)
+    return (window_y + window_height * 0.72, window_y + window_height)
+
+
+def extract_player_bar_elapsed_seconds(
+    state: dict,
+    min_y: float,
+    *,
+    max_y: float | None = None,
+    exclude_rects: list[tuple[float, float, float, float]] | None = None,
+) -> float | None:
+    matches: list[tuple[float, float, float]] = []
+    for el in state.get("elements") or []:
+        role = (el.get("role") or "").lower()
+        if role in TABLE_ROLES:
+            continue
+        bounds = element_bounds(el)
+        if bounds is None or bounds[1] < min_y:
+            continue
+        if max_y is not None and bounds[1] > max_y:
+            continue
+        if exclude_rects and bounds_inside_any(bounds, exclude_rects):
+            continue
+        for key in ("label", "value"):
+            raw = str(el.get(key) or "").strip()
+            if m := TIME_LABEL_RE.match(raw):
+                matches.append((bounds[0], bounds[1], float(int(m.group(1)) * 60 + int(m.group(2)))))
+                break
+    if not matches:
+        return None
+    matches.sort(key=lambda item: (item[0], item[1]))
+    return matches[0][2]
+
+
+def start_track_and_verify_playback(
+    pid: int,
+    wid: int,
+    session: str,
+    *,
+    content_min_x: float,
+    window_y: float,
+    window_height: float,
+) -> str:
     state = snapshot_window(pid, wid, session)
-    row_el = find_element(state, ["row", "cell"], roles={"axrow", "axcell", "row", "cell"})
+    row_el = find_element(state, [""], roles={"axrow", "axcell", "row", "cell"}, exact=False, min_x=content_min_x)
     track_label = ""
     if row_el is not None:
         track_label = str(row_el.get("label") or row_el.get("value") or "").strip()
         run_cua("double_click", {"element_token": str(row_el["element_token"]), "session": session})
     else:
-        play_el = find_element(state, ["Play"], roles={"axbutton", "button"}, exact=True)
+        play_el = find_element(state, ["Play"], roles={"axbutton", "button"}, exact=True, min_x=content_min_x)
         if play_el is None:
-            raise RuntimeError("Stage 'playback_start' failed: neither track row nor Play button found")
+            raise RuntimeError("Stage 'playback_start' failed: neither track row nor Play button found in content pane")
         run_cua("click", {"element_token": str(play_el["element_token"]), "session": session})
 
     time.sleep(1.2)
     after = snapshot_window(pid, wid, session)
-    pause_el = find_element(after, ["Pause", "Пауза"], roles={"axbutton", "button"}, exact=True)
+    pause_el = find_element(
+        after,
+        ["Pause Playback", "Pause", "Пауза"],
+        roles={"axbutton", "button"},
+        exact=True,
+    )
     if pause_el is None:
-        raise RuntimeError("Stage 'playback_start' failed: Pause control did not appear after starting track")
+        raise RuntimeError("Stage 'playback_start' failed: Pause Playback control did not appear")
+    _ = player_bar_y_band(after, window_y, window_height)
     return track_label
 
 
-def read_saved_playback_state(plist_path: Path) -> dict | None:
+def read_saved_plist_json(plist_path: Path, key: str) -> dict | None:
     if not plist_path.exists():
         return None
     with plist_path.open("rb") as f:
         prefs = plistlib.load(f)
-    raw = prefs.get("SavedPlaybackState")
+    raw = prefs.get(key)
     if isinstance(raw, (bytes, bytearray)):
         return json.loads(raw.decode("utf-8"))
     if isinstance(raw, str):
         return json.loads(raw)
     return None
+
+
+def read_saved_playback_state(plist_path: Path) -> dict | None:
+    return read_saved_plist_json(plist_path, "SavedPlaybackState")
+
+
+def read_saved_playback_ui_state(plist_path: Path) -> dict | None:
+    return read_saved_plist_json(plist_path, "SavedPlaybackUIState")
+
+
+def is_empty_library_state(state: dict) -> bool:
+    if find_element(state, ["Discover", "Открытия"], exact=True) is not None:
+        return False
+    return (
+        find_element(
+            state,
+            ["Add Music Folder", "Добавить папку с музыкой"],
+            exact=False,
+            require_token=False,
+        )
+        is not None
+    )
 
 
 def quit_app_cleanly_by_pid(proc: subprocess.Popen, pid: int, wid: int, session: str, meta: dict[str, str]) -> None:
@@ -348,7 +556,7 @@ def quit_app_cleanly_by_pid(proc: subprocess.Popen, pid: int, wid: int, session:
         raise RuntimeError(f"Test process pid={pid} exited with non-zero status {rc} on clean quit")
 
 
-def verify_resize(pid: int, wid: int, session: str, width: int, height: int) -> None:
+def verify_resize(pid: int, wid: int, session: str, width: int, height: int) -> tuple[float, float, float, float]:
     run_cua("set_window_frame", {"pid": pid, "window_id": wid, "width": width, "height": height, "session": session})
     time.sleep(0.6)
     resp = extract_structured(run_cua("list_windows", {"pid": pid, "session": session}))
@@ -356,10 +564,13 @@ def verify_resize(pid: int, wid: int, session: str, width: int, height: int) -> 
     if not matching:
         raise RuntimeError(f"Stage 'resize_{width}x{height}' failed: window {wid} missing")
     bounds = matching[0].get("bounds") or {}
+    actual_x = float(bounds.get("x", 0.0))
+    actual_y = float(bounds.get("y", 0.0))
     actual_w = int(round(bounds.get("width", 0)))
     actual_h = int(round(bounds.get("height", 0)))
     if abs(actual_w - width) > 8 or abs(actual_h - height) > 8:
         raise RuntimeError(f"Stage 'resize_{width}x{height}' failed: actual bounds {actual_w}x{actual_h}")
+    return actual_x, actual_y, float(actual_w), float(actual_h)
 
 
 def verify_relaunch_restore(
@@ -367,6 +578,10 @@ def verify_relaunch_restore(
     plist_path: Path,
     saved_before_relaunch: dict | None,
     started_label: str,
+    window_y: float,
+    window_height: float,
+    *,
+    hover_ok: bool = True,
 ) -> None:
     if saved_before_relaunch is None:
         raise RuntimeError("Stage 'relaunch_restore' failed: SavedPlaybackState missing after clean quit")
@@ -375,6 +590,10 @@ def verify_relaunch_restore(
     saved_pos = float(saved_before_relaunch.get("playbackPosition") or 0.0)
     if saved_id is None and not saved_path:
         raise RuntimeError("Stage 'relaunch_restore' failed: SavedPlaybackState lacks track identity")
+    if saved_pos < 4.0:
+        raise RuntimeError(
+            f"Stage 'relaunch_restore' failed: saved playbackPosition {saved_pos:.2f}s < 4.0s"
+        )
 
     restored_after = read_saved_playback_state(plist_path)
     if restored_after is None:
@@ -387,14 +606,49 @@ def verify_relaunch_restore(
         raise RuntimeError(
             f"Stage 'relaunch_restore' failed: trackPath mismatch ({restored_after.get('currentTrackPath')} != {saved_path})"
         )
+
+    table_rects = collect_table_bounds(restored_state)
+    bar_min_y, bar_max_y = player_bar_y_band(restored_state, window_y, window_height)
+    ui_state_after = read_saved_playback_ui_state(plist_path)
+    ui_title = str((ui_state_after or {}).get("trackTitle") or "").strip()
+    expected_stem = Path(str(saved_path)).stem if saved_path else ""
+    ui_needle = ui_title or started_label or expected_stem
+    if ui_needle and find_element(
+        restored_state,
+        [ui_needle],
+        exclude_roles=TABLE_ROLES,
+        exact=False,
+        min_y=bar_min_y,
+        max_y=bar_max_y,
+        require_token=False,
+        exclude_rects=table_rects,
+    ) is None:
+        raise RuntimeError(
+            f"Stage 'relaunch_restore' failed: floating player bar (y in [{bar_min_y:.0f}, {bar_max_y:.0f}]) "
+            f"missing restored track '{ui_needle}'"
+        )
+
+    if not hover_ok:
+        raise RuntimeError("Stage 'relaunch_restore' failed: progress bar cursor hover failed")
+
+    ui_elapsed = extract_player_bar_elapsed_seconds(
+        restored_state, bar_min_y, max_y=bar_max_y, exclude_rects=table_rects
+    )
+    if ui_elapsed is None:
+        raise RuntimeError(
+            f"Stage 'relaunch_restore' failed: player bar elapsed timestamp missing (saved {saved_pos:.1f}s)"
+        )
+    if ui_elapsed < 1.0:
+        raise RuntimeError(
+            f"Stage 'relaunch_restore' failed: player bar elapsed {ui_elapsed:.1f}s < 1.0s (not restored from {saved_pos:.1f}s)"
+        )
+    if abs(ui_elapsed - saved_pos) > 3.0:
+        raise RuntimeError(
+            f"Stage 'relaunch_restore' failed: player bar elapsed {ui_elapsed:.1f}s != saved {saved_pos:.1f}s"
+        )
     restored_pos = float(restored_after.get("playbackPosition") or 0.0)
     if abs(restored_pos - saved_pos) > 3.0:
-        raise RuntimeError(f"Stage 'relaunch_restore' failed: position drifted ({restored_pos:.2f}s vs {saved_pos:.2f}s)")
-
-    expected_stem = Path(str(saved_path)).stem if saved_path else ""
-    ui_needle = started_label or expected_stem
-    if ui_needle and find_element(restored_state, [ui_needle], exact=False) is None:
-        raise RuntimeError(f"Stage 'relaunch_restore' failed: restored UI missing track '{ui_needle}'")
+        raise RuntimeError(f"Stage 'relaunch_restore' failed: saved position drifted ({restored_pos:.2f}s vs {saved_pos:.2f}s)")
 
 
 def run_mode_journey(
@@ -419,7 +673,11 @@ def run_mode_journey(
     video_path: str | None = None
 
     try:
-        wid, _ = wait_for_window(proc.pid, session)
+        wid, win_info = wait_for_window(proc.pid, session)
+        bounds = win_info.get("bounds") or {}
+        win_x = float(bounds.get("x") or 0.0)
+        win_y = float(bounds.get("y") or 0.0)
+        win_height = float(bounds.get("height") or 800.0)
         time.sleep(1.5)
 
         def snap(name: str) -> dict:
@@ -428,46 +686,84 @@ def run_mode_journey(
             captured.append(str(path))
             return st
 
-        snap("01_home")
+        home_state = snap("01_home")
 
-        nav_stages = [
-            ("02_discover", ["Discover", "Открытия"], ["Discover", "Открытия"]),
-            ("03_artists", ["Artists", "Артисты"], ["Artists", "Артисты"]),
-            ("04_albums", ["Albums", "Альбомы"], ["Albums", "Альбомы"]),
-            ("05_all_tracks", ["Songs", "All Songs", "Все треки"], ["Songs", "All Songs", "Все треки"]),
-            ("06_favorites", ["Favorites", "Favorite Songs", "Любимые песни"], ["Favorites", "Favorite Songs", "Любимые песни"]),
-        ]
-        for label, candidates, expected in nav_stages:
-            click_required(proc.pid, wid, session, label, candidates, expected_any=expected, wait_s=1.0)
-            snap(label)
+        if not require_playback and is_empty_library_state(home_state):
+            snap("02_empty_library")
+            win_x, win_y, _, win_height = verify_resize(proc.pid, wid, session, 1000, 650)
+            snap("08_resized_1000x650")
+            quit_app_cleanly_by_pid(proc, proc.pid, wid, session, meta)
+        else:
+            nav_stages = [
+                ("02_discover", ["Discover", "Открытия"], ["Discover", "Открытия"]),
+                ("03_artists", ["Artists", "Артисты"], ["Artists", "Артисты"]),
+                ("04_albums", ["Albums", "Альбомы"], ["Albums", "Альбомы"]),
+                ("05_all_tracks", ["Songs", "Песни"], ["Songs", "Песни"]),
+                ("06_favorites", ["Favorites", "Favorite Songs", "Любимые песни"], ["Favorite Songs", "Любимые песни"]),
+            ]
+            content_min_x = compute_content_min_x(win_x, None)
+            for label, candidates, expected in nav_stages:
+                _, content_min_x = click_required(
+                    proc.pid, wid, session, label, candidates, expected_content=expected, window_x=win_x, wait_s=1.0
+                )
+                snap(label)
 
-        started_label = ""
-        if require_playback:
-            click_required(
-                proc.pid, wid, session, "return_to_songs",
-                ["Songs", "All Songs", "Все треки"],
-                expected_any=["Songs", "All Songs", "Все треки"],
-                wait_s=1.0,
+            started_label = ""
+            playback_started_at: float | None = None
+            if require_playback or record_video:
+                _, content_min_x = click_required(
+                    proc.pid, wid, session, "return_to_songs",
+                    ["Songs", "Песни"],
+                    expected_content=["Songs", "Песни"],
+                    window_x=win_x,
+                    wait_s=1.0,
+                )
+            if require_playback:
+                started_label = start_track_and_verify_playback(
+                    proc.pid, wid, session, content_min_x=content_min_x, window_y=win_y, window_height=win_height
+                )
+                playback_started_at = time.monotonic()
+                snap("06b_playback_started")
+
+            if record_video:
+                video_path = capture_window_scroll_video(
+                    proc.pid, wid, session, out_dir / f"{mode_tag}_video", content_min_x=content_min_x
+                )
+                snap("07_scrolled")
+
+            win_x, win_y, _, win_height = verify_resize(proc.pid, wid, session, 1000, 650)
+            snap("08_resized_1000x650")
+
+            if playback_started_at is not None:
+                remaining_advance = 4.5 - (time.monotonic() - playback_started_at)
+                if remaining_advance > 0.0:
+                    time.sleep(remaining_advance)
+
+            quit_app_cleanly_by_pid(proc, proc.pid, wid, session, meta)
+            saved_before = read_saved_playback_state(plist_path)
+
+            proc = launch_isolated(app_path, meta, isolated_home, color_mode)
+            wid, relaunched_info = wait_for_window(proc.pid, session)
+            rel_bounds = relaunched_info.get("bounds") or {}
+            rel_y = float(rel_bounds.get("y") or win_y)
+            rel_w = float(rel_bounds.get("width") or 1000.0)
+            rel_h = float(rel_bounds.get("height") or win_height)
+            time.sleep(1.5)
+            hover_resp = run_cua(
+                "move_cursor",
+                {
+                    "target": {"kind": "window", "pid": proc.pid, "window_id": wid},
+                    "x": rel_w * 0.5,
+                    "y": rel_h - 32.0,
+                    "session": session,
+                },
             )
-            started_label = start_track_and_verify_playback(proc.pid, wid, session)
-            snap("06b_playback_started")
-
-        if record_video:
-            video_path = capture_window_scroll_video(proc.pid, wid, session, out_dir / f"{mode_tag}_video")
-            snap("07_scrolled")
-
-        verify_resize(proc.pid, wid, session, 1000, 650)
-        snap("08_resized_1000x650")
-
-        quit_app_cleanly_by_pid(proc, proc.pid, wid, session, meta)
-        saved_before = read_saved_playback_state(plist_path)
-
-        proc = launch_isolated(app_path, meta, isolated_home, color_mode)
-        wid, _ = wait_for_window(proc.pid, session)
-        time.sleep(1.5)
-        restored_state = snap("09_relaunch_restore")
-        if require_playback:
-            verify_relaunch_restore(restored_state, plist_path, saved_before, started_label)
+            hover_ok = not bool(hover_resp.get("isError"))
+            restored_state = snap("09_relaunch_restore")
+            if require_playback:
+                verify_relaunch_restore(
+                    restored_state, plist_path, saved_before, started_label, rel_y, rel_h, hover_ok=hover_ok
+                )
 
     finally:
         try:
@@ -542,14 +838,21 @@ def main() -> int:
     if args.verify:
         checker = Path(__file__).resolve().parent / "check-e2e-frames.py"
         artifacts: list[str] = []
+        videos: list[str] = []
         for r in results:
             artifacts.extend(r["screenshots"])
             if r["video"]:
-                artifacts.append(r["video"])
-        subprocess.run(
-            [sys.executable, str(checker), *artifacts, "--strict", "--json-out", str(out_dir / "frame_check.json")],
-            check=True,
-        )
+                videos.append(r["video"])
+        if artifacts:
+            subprocess.run(
+                [sys.executable, str(checker), *artifacts, "--strict", "--json-out", str(out_dir / "frame_check_shots.json")],
+                check=True,
+            )
+        if videos:
+            subprocess.run(
+                [sys.executable, str(checker), *videos, "--strict", "--require-motion", "--json-out", str(out_dir / "frame_check_videos.json")],
+                check=True,
+            )
 
     return 0
 
