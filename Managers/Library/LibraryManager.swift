@@ -9,6 +9,31 @@
 import Foundation
 import PetrichorCore
 
+internal final class SecurityScopedFolderStore: @unchecked Sendable {
+    private var urls: [Int64: URL] = [:]
+    private let lock = NSLock()
+
+    func retain(url: URL, for folder: Folder, restartExisting: Bool = false) -> Bool {
+        guard let folderId = folder.id else { return false }
+        let standardizedURL = url.standardizedFileURL
+        lock.lock()
+        defer { lock.unlock() }
+        if !restartExisting, urls[folderId]?.path == standardizedURL.path { return true }
+        guard standardizedURL.startAccessingSecurityScopedResource() else { return false }
+        let previousURL = urls.updateValue(standardizedURL, forKey: folderId)
+        previousURL?.stopAccessingSecurityScopedResource()
+        return true
+    }
+
+    func release(where shouldRelease: (Int64) -> Bool) {
+        lock.lock()
+        let released = urls.filter { shouldRelease($0.key) }
+        urls = urls.filter { !shouldRelease($0.key) }
+        lock.unlock()
+        released.values.forEach { $0.stopAccessingSecurityScopedResource() }
+    }
+}
+
 @MainActor
 class LibraryManager: ObservableObject {
     @Published var tracks: [Track] = []
@@ -69,8 +94,9 @@ class LibraryManager: ObservableObject {
     internal var cachedLibraryCategories: [LibraryFilterType: [LibraryFilterItem]] = [:]
     internal var libraryCategoriesLoaded = false
     internal let userDefaults = UserDefaults.standard
-    internal var securityScopedFolderURLs: [Int64: URL] = [:]
-    internal let securityScopedFolderURLsLock = NSLock()
+    nonisolated internal let securityScopedFolderStore = SecurityScopedFolderStore()
+    internal var folderAccessResolutionTask: Task<Void, Never>?
+    internal var lastReconciliationCompletedAt: ContinuousClock.Instant?
     internal var pendingLibraryReload: DispatchWorkItem?
     /// Serializes launch/foreground reconciliation. Scene-phase transitions can
     /// arrive again while the filesystem walk is still running; the runner
@@ -110,6 +136,7 @@ class LibraryManager: ObservableObject {
     }
 
     isolated deinit {
+        folderAccessResolutionTask?.cancel()
         releaseSecurityScopedAccess { _ in true }
     }
 

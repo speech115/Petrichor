@@ -8,12 +8,41 @@ extension PlaybackManager {
         tempTrack.title = uiState.trackTitle
         tempTrack.artist = uiState.trackArtist
         tempTrack.album = uiState.trackAlbum
+        tempTrack.albumId = uiState.albumId
         tempTrack.albumArtworkData = uiState.artworkData
         tempTrack.duration = uiState.trackDuration
 
         currentTrack = tempTrack
         restoredPosition = uiState.playbackPosition
         volume = uiState.volume
+
+        if tempTrack.albumArtworkData == nil, uiState.albumId != nil || uiState.trackId != nil {
+            enrichRestoredTileArtwork(
+                albumId: uiState.albumId,
+                trackId: uiState.trackId,
+                identity: tempTrack.id
+            )
+        }
+    }
+
+    private func enrichRestoredTileArtwork(albumId: Int64?, trackId: Int64?, identity: Track.ID) {
+        artworkEnrichmentTask?.cancel()
+        let database = libraryManager.databaseManager
+        artworkEnrichmentTask = Task { @MainActor [weak self] in
+            let artwork = await Task.detached(priority: .userInitiated) {
+                database.getArtworkData(albumId: albumId, trackId: trackId)
+            }.value
+            guard !Task.isCancelled,
+                  let self,
+                  var current = self.currentTrack,
+                  current.id == identity else { return }
+            if let artwork {
+                current.albumArtworkData = artwork
+                self.currentTrack = current
+            } else {
+                self.nowPlayingArtwork.artworkResolved(for: identity, artwork: nil)
+            }
+        }
     }
 
     func prepareTrackForRestoration(_ track: Track, at position: Double) {

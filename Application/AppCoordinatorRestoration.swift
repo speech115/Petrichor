@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import GRDB
 
 extension AppCoordinator {
     func clearAllSavedState() {
@@ -73,8 +74,10 @@ extension AppCoordinator {
             return
         }
         let database = libraryManager.databaseManager
+        let libraryManager = self.libraryManager
         Task {
             defer { isRestoringPlayback = false }
+            await libraryManager.folderAccessResolutionTask?.value
             let outcome = await Task.detached(priority: .userInitiated) {
                 Self.loadRestoration(from: data, database: database)
             }.value
@@ -111,12 +114,18 @@ extension AppCoordinator {
         }
         guard Date().timeIntervalSince(state.savedDate) <= 7 * 24 * 60 * 60 else { return .discard }
 
+        let savedQueueCount = !state.queueTrackIds.isEmpty ? state.queueTrackIds.count : state.queueTrackPaths.count
+        guard savedQueueCount > 0 else { return .discard }
+
         let restoredQueue = resolveRestoredQueue(from: state, database: database)
-        let restorationRatio = Double(restoredQueue.count) / Double(state.queueTrackPaths.count)
+        let restorationRatio = Double(restoredQueue.count) / Double(savedQueueCount)
         guard restorationRatio >= 0.5, !restoredQueue.isEmpty else { return .discard }
 
         let (currentTrackId, queueIndex, position) = resolvePlayhead(state: state, restoredQueue: restoredQueue)
         let currentTrack = currentTrackId.flatMap { id in restoredQueue.first { $0.trackId == id } }
+            ?? state.currentTrackPath.flatMap { path in
+                restoredQueue.first { LibraryPathStore.storedPath(for: $0.url) == path }
+            }
         let isReadable = currentTrack.map {
             FileManager.default.fileExists(atPath: $0.url.path)
                 && FileManager.default.isReadableFile(atPath: $0.url.path)
@@ -137,7 +146,13 @@ extension AppCoordinator {
         database: DatabaseManager
     ) -> [Track] {
         let trackIdsNeeded = Set(state.queueTrackIds + [state.currentTrackId].compactMap { $0 })
-        let relevantTracks = database.getTracks(byIds: Array(trackIdsNeeded))
+        var relevantTracks = trackIdsNeeded.isEmpty ? [] : database.getTracks(byIds: Array(trackIdsNeeded))
+        if relevantTracks.isEmpty, !state.queueTrackPaths.isEmpty {
+            relevantTracks = (try? database.dbQueue.read { db in
+                try Track.filter(state.queueTrackPaths.contains(Track.Columns.path)).fetchAll(db)
+            }) ?? []
+        }
+
         let trackIdMap = Dictionary(
             relevantTracks.compactMap { track in track.trackId.map { ($0, track) } }
         ) { first, _ in first }
@@ -145,17 +160,16 @@ extension AppCoordinator {
             relevantTracks.map { (LibraryPathStore.storedPath(for: $0.url), $0) }
         ) { first, _ in first }
 
-        var restoredQueue: [Track] = []
-        restoredQueue.reserveCapacity(state.queueTrackIds.count)
-        for (index, trackId) in state.queueTrackIds.enumerated() {
-            if let track = trackIdMap[trackId] {
-                restoredQueue.append(track)
-            } else if index < state.queueTrackPaths.count,
-                      let track = trackPathMap[state.queueTrackPaths[index]] {
-                restoredQueue.append(track)
-            }
+        if state.queueTrackIds.isEmpty {
+            return state.queueTrackPaths.compactMap { trackPathMap[$0] }
         }
-        return restoredQueue
+        return state.queueTrackIds.enumerated().compactMap { index, trackId in
+            if let track = trackIdMap[trackId] {
+                return track
+            }
+            guard index < state.queueTrackPaths.count else { return nil }
+            return trackPathMap[state.queueTrackPaths[index]]
+        }
     }
 
     nonisolated private static func resolvePlayhead(

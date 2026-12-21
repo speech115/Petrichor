@@ -52,13 +52,46 @@ extension LibraryManager {
     /// A trigger that arrives while a reconciliation runs is not dropped: it
     /// waits for one follow-up pass (I-5.2, D-4), since the running one may
     /// have checked `Documents` before the change it is about.
+    static let foregroundReconciliationCooldown: Duration = .seconds(30)
+
+    func shouldReconcileAfterForeground(
+        cooldown: Duration = foregroundReconciliationCooldown,
+        now: ContinuousClock.Instant = .now
+    ) -> Bool {
+        if reconciliationRunner.isRunning {
+            return false
+        }
+        if let lastCompleted = lastReconciliationCompletedAt,
+           lastCompleted.duration(to: now) < cooldown {
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    func reconcileAfterForegroundIfNeeded(
+        cooldown: Duration = foregroundReconciliationCooldown,
+        now: ContinuousClock.Instant = .now
+    ) async throws -> Bool {
+        guard shouldReconcileAfterForeground(cooldown: cooldown, now: now) else {
+            Logger.info("Skipping foreground reconciliation within cooldown")
+            return false
+        }
+        try await reconcileLibrary(completedAt: now)
+        return true
+    }
+
     func reconcileLibrary() async throws {
+        try await reconcileLibrary(completedAt: .now)
+    }
+
+    private func reconcileLibrary(completedAt: ContinuousClock.Instant) async throws {
         try await reconciliationRunner.run { [weak self] in
-            try await self?.performReconciliation()
+            try await self?.performReconciliation(completedAt: completedAt)
         }
     }
 
-    private func performReconciliation() async throws {
+    private func performReconciliation(completedAt: ContinuousClock.Instant) async throws {
         do {
             if databaseManager.getAllFolders().isEmpty {
                 try await scanLibraryRoot()
@@ -67,6 +100,7 @@ extension LibraryManager {
             } else {
                 Logger.info("Library contents unchanged, skipping reconciliation")
             }
+            lastReconciliationCompletedAt = completedAt
         } catch {
             await applyPeerJournal()
             throw error
@@ -118,6 +152,7 @@ extension LibraryManager {
         let folders = try await databaseManager.addFoldersAsync([root], bookmarkDataMap: [:])
         guard !folders.isEmpty else { return }
         await MainActor.run {
+            self.lastReconciliationCompletedAt = .now
             self.scheduleLibraryReload()
         }
         // The single Spotlight scheduling call site: both `reconcileLibrary()`

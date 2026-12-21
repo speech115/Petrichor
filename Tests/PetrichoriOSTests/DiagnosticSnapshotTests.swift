@@ -86,4 +86,55 @@ struct DiagnosticSnapshotTests {
         #expect(json.contains("\"totalDurationSec\" : 0"))
         #expect(!json.contains("\"available\""))
     }
+
+    @Test func completeLibraryFieldsPopulatesDatabaseAggregatesOffMainActor() async throws {
+        let (database, directory) = try makeTestDatabaseManager()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await database.dbQueue.write { db in
+            var track = try insertTestTrack(db, file: "song.mp3", title: "Song", artist: "Artist")
+            track.duration = 125.0
+            track.fileSize = 4_096
+            try track.update(db)
+        }
+
+        let inMemory = DiagnosticSnapshot.InMemoryLibraryFields(
+            folderCount: 1,
+            trackCount: 1,
+            artistCount: 1,
+            albumCount: 1,
+            playlistCount: 0,
+            folderPaths: ["~/Music"]
+        )
+        let completed = DiagnosticSnapshot.completeLibraryFields(inMemory, database: database)
+        #expect(completed?.folderCount == 1)
+        #expect(completed?.trackCount == 1)
+        #expect(completed?.totalDurationSec == 125.0)
+        #expect(completed?.totalSizeBytes == 4_096)
+        #expect(completed?.formats["mp3"] == 1)
+        #expect(DiagnosticSnapshot.completeLibraryFields(nil, database: database) == nil)
+        #expect(DiagnosticSnapshot.completeLibraryFields(inMemory, database: nil) == nil)
+    }
 }
+
+#if os(iOS)
+@MainActor
+struct ForegroundReconciliationCooldownTests {
+    @Test func transientForegroundReturnsAreDebouncedBy30Seconds() async throws {
+        let (database, directory) = try makeTestDatabaseManager()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = LibraryManager(databaseManager: database, deferLaunchWork: true)
+
+        let folderURL = LibraryPathStore.libraryRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folderURL) }
+        try await database.dbQueue.write { db in
+            try Folder(url: folderURL).insert(db)
+        }
+
+        let t0 = ContinuousClock.now
+        #expect(try await library.reconcileAfterForegroundIfNeeded(now: t0))
+        #expect(try await !library.reconcileAfterForegroundIfNeeded(now: t0.advanced(by: .seconds(5))))
+        #expect(try await library.reconcileAfterForegroundIfNeeded(now: t0.advanced(by: .seconds(30))))
+    }
+}
+#endif

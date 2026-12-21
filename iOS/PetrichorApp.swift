@@ -209,7 +209,7 @@ struct PetrichorApp: App {
         // once the files it names are scanned.
         Task(priority: .utility) {
             do {
-                try await libraryManager.reconcileLibrary()
+                _ = try await libraryManager.reconcileAfterForegroundIfNeeded()
             } catch {
                 Logger.error("Failed to reconcile the library after returning to foreground: \(error)")
             }

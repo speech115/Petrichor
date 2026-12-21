@@ -85,10 +85,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             coordinator.libraryManager.databaseManager.checkpoint()
         }
 
-        let library = DiagnosticSnapshot.captureLibraryFields()
+        let inMemoryLibrary = DiagnosticSnapshot.captureInMemoryLibraryFields()
+        let databaseManager = AppCoordinator.shared?.libraryManager.databaseManager
         let semaphore = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .userInitiated).async {
-            DiagnosticSnapshot.write(phase: "Termination", library: library)
+            DiagnosticSnapshot.write(phase: "Termination", inMemoryLibrary: inMemoryLibrary, database: databaseManager)
             semaphore.signal()
         }
         if semaphore.wait(timeout: .now() + 2.0) == .timedOut {
@@ -98,11 +99,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureLogging()
-        let launchLibrary = DiagnosticSnapshot.captureLibraryFields()
-        DispatchQueue.global(qos: .utility).async {
-            DiagnosticSnapshot.write(phase: "Launch", library: launchLibrary)
+        let inMemoryLibrary = DiagnosticSnapshot.captureInMemoryLibraryFields()
+        let databaseManager = AppCoordinator.shared?.libraryManager.databaseManager
+        Task.detached(priority: .utility) {
+            DiagnosticSnapshot.write(phase: "Launch", inMemoryLibrary: inMemoryLibrary, database: databaseManager)
         }
-
         NSWindow.allowsAutomaticWindowTabbing = false
         DispatchQueue.main.async { self.removeUnwantedMenus() }
         NSApp.windows.first?.makeKeyAndOrderFront(nil)
@@ -184,9 +185,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             : "  \(track.artist)"
         menu.addItem(makeDockItem(title: subtitle, enabled: false))
 
-        let favoriteTitle = track.isFavorite
-            ? String(localized: "Remove from Favorites")
-            : String(localized: "Add to Favorites")
+        let favoriteTitle = track.isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")
         menu.addItem(makeDockItem(title: favoriteTitle, action: #selector(toggleFavorite)))
     }
 

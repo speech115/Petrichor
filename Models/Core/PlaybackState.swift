@@ -4,6 +4,8 @@ struct PlaybackUIState: Codable, Sendable {
     let trackTitle: String
     let trackArtist: String
     let trackAlbum: String
+    let trackId: Int64?
+    let albumId: Int64?
     let artworkData: Data?
     let playbackPosition: Double
     let trackDuration: Double
@@ -11,7 +13,7 @@ struct PlaybackUIState: Codable, Sendable {
 }
 
 struct PlaybackState: Codable, Sendable {
-    static let currentVersion = 1
+    static let currentVersion = 2
     let version: Int
 
     // Track identification
@@ -60,7 +62,7 @@ struct PlaybackState: Codable, Sendable {
         self.playbackPosition = playbackPosition
         self.trackDuration = currentTrack?.duration ?? 0
 
-        self.queueTrackPaths = queue.map { LibraryPathStore.storedPath(for: $0.url) }
+        self.queueTrackPaths = []
         self.queueTrackIds = queue.compactMap { $0.trackId }
         self.currentQueueIndex = currentQueueIndex
 
@@ -109,8 +111,8 @@ struct PlaybackState: Codable, Sendable {
         self.currentTrackId = try container.decodeIfPresent(Int64.self, forKey: .currentTrackId)
         self.playbackPosition = try container.decode(Double.self, forKey: .playbackPosition)
         self.trackDuration = try container.decode(Double.self, forKey: .trackDuration)
-        self.queueTrackPaths = try container.decode([String].self, forKey: .queueTrackPaths)
-        self.queueTrackIds = try container.decode([Int64].self, forKey: .queueTrackIds)
+        self.queueTrackPaths = try container.decodeIfPresent([String].self, forKey: .queueTrackPaths) ?? []
+        self.queueTrackIds = try container.decodeIfPresent([Int64].self, forKey: .queueTrackIds) ?? []
         self.currentQueueIndex = try container.decode(Int.self, forKey: .currentQueueIndex)
         self.queueSource = try container.decode(String.self, forKey: .queueSource)
         self.sourceIdentifier = try container.decodeIfPresent(String.self, forKey: .sourceIdentifier)
@@ -146,9 +148,9 @@ struct PlaybackState: Codable, Sendable {
             trackTitle: track.title,
             trackArtist: track.artist,
             trackAlbum: track.album,
-            // The launch placeholder needs a mini-player cover, not the full
-            // artwork: UserDefaults is read whole at every launch.
-            artworkData: track.artworkData.flatMap { ImageUtils.makeThumbnail(from: $0) },
+            trackId: track.trackId,
+            albumId: track.albumId,
+            artworkData: nil,
             playbackPosition: playbackPosition,
             trackDuration: trackDuration,
             volume: volume
