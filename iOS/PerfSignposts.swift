@@ -77,6 +77,10 @@ enum PerfSignposts {
             signposter.endInterval(openPlaylist, state)
         }
     }
+
+    static func startTelemetry() {
+        PerfMetricKit.shared.start()
+    }
 }
 
 #if DEBUG

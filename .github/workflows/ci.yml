@@ -241,6 +241,40 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             | xcbeautify --renderer github-actions
 
+      - name: macOS Performance Gate (main / manual)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          PETRICHOR_MAC_PERF: '1'
+          TEST_RUNNER_PETRICHOR_MAC_PERF: '1'
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            -clonedSourcePackagesDirPath "$SPM_DIR" \
+            -derivedDataPath "$DD_DIR" \
+            -only-testing:PetrichorTests/MacPerfGateTests \
+            ONLY_ACTIVE_ARCH=YES \
+            ENABLE_DEBUG_DYLIB=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee "$RUNNER_TEMP/mac-perf.log" \
+            | xcbeautify --renderer github-actions
+
+      - name: Publish macOS Performance Gate Summary
+        if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        continue-on-error: true
+        run: |
+          if [ ! -f "$RUNNER_TEMP/mac-perf.log" ]; then
+            echo "No macOS perf log produced"
+            exit 1
+          fi
+          python3 Scripts/mac-perf-gate.py --parse-log "$RUNNER_TEMP/mac-perf.log"
+
       - name: Upload xcresult on failure
         if: failure()
         uses: actions/upload-artifact@v7
@@ -476,6 +510,8 @@ jobs:
             tests: PetrichoriOSUITests/AccessibilityAuditUITests
           - shard: player
             tests: PetrichoriOSUITests/NowPlayingScrubberUITests PetrichoriOSUITests/PlaybackSmokeUITests PetrichoriOSUITests/PerformanceUITests
+          - shard: journey
+            tests: PetrichoriOSUITests/UserJourneyUITests
     steps:
       - name: Select Xcode
         run: |

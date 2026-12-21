@@ -1,10 +1,14 @@
 {
-  "_comment": "Upper bounds for the CI benchmark's medians (Tests/PetrichoriOSUITests/PerformanceUITests.swift), read by .github/scripts/perf-gate.py. Calibrated on GitHub-hosted macos-26 (Debug build, iPhone 17 Pro Max simulator) over the first three runs, 2026-11-07: about 2x the worst observed median, so a gross regression fails and runner noise does not. NavigationTransition includes the fixed ~1 s zoom animation, so its headroom is absolute (+0.6 s of main-thread stall). Open Now Playing is bimodal on the runner (0.13-0.2 s or ~0.48 s per iteration), hence 0.8. Scroll_Deceleration is the fixed animation length and CPU Cycles/Instructions read 0 in the simulator: reported, not budgeted. Recalibrate from several runs' tables, never from one outlier.",
+  "_comment": "Upper bounds for the CI benchmark's medians (Tests/PetrichoriOSUITests/PerformanceUITests.swift), read by .github/scripts/perf-gate.py. Recalibrated from Phase 1 main @ afeb7c3f baseline (2026-12-21) with ~2x CI runner headroom on macos-26 so gross regressions fail and runner noise does not. NavigationTransition includes the fixed ~1 s zoom animation, so its headroom is absolute (+0.6 s of main-thread stall). Open Now Playing is bimodal on the runner (0.13-0.2 s or ~0.48 s per iteration), hence 0.8. Scroll_Deceleration is the fixed animation length and CPU Cycles/Instructions read 0 in the simulator: reported, not budgeted. Recalibrate from several runs' tables, never from one outlier.",
   "budgets": [
-    { "test": "testLaunch", "metric": "ApplicationFirstFramePresentationResponsive", "max": 6.0, "observed": 3.12 },
-    { "test": "testHomeReady", "metric": "Prepare Home", "max": 0.6, "observed": 0.18 },
-    { "test": "testOpenLongPlaylist", "metric": "NavigationTransition", "max": 1.6, "observed": 1.03 },
-    { "test": "testOpenNowPlaying", "metric": "Open Now Playing", "max": 0.8, "observed": 0.22 },
-    { "test": "testScrollLongPlaylist", "metric": "CPU Time", "max": 2.0, "observed": 1.05 }
+    { "test": "testLaunch", "metric": "ApplicationFirstFramePresentationResponsive", "max": 6.5, "observed": 4.18 },
+    { "test": "testHomeReady", "metric": "Prepare Home", "max": 0.6, "observed": 0.25 },
+    { "test": "testOpenLongPlaylist", "metric": "NavigationTransition", "max": 1.6, "observed": 0.99 },
+    { "test": "testOpenNowPlaying", "metric": "Open Now Playing", "max": 0.8, "observed": 0.09 },
+    { "test": "testScrollLongPlaylist", "metric": "CPU Time", "max": 2.0, "observed": 0.61 },
+    { "test": "testSwitchTabs", "metric": "Switch Tab", "max": 0.35, "observed": 0.07 },
+    { "test": "testSwitchTabs", "metric": "CPU Time", "max": 3.6, "observed": 1.70 },
+    { "test": "testOpenMultiplePlaylists", "metric": "NavigationTransition", "max": 1.6, "observed": 0.98 },
+    { "test": "testOpenMultiplePlaylists", "metric": "CPU Time", "max": 7.5, "observed": 3.66 }
   ]
 }

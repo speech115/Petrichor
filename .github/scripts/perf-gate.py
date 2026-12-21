@@ -44,10 +44,23 @@ def collect(node, test=None, out=None):
 
 
 def matches(entry, test, name):
-    return entry["test"] in test and entry["metric"] in name
+    method = test.rsplit("/", 1)[-1].split("(", 1)[0]
+    test_matches = (method == entry["test"]) if "/" in test else (entry["test"] in test)
+    return test_matches and entry["metric"] in name
+
+
+def format_delta(median, observed):
+    if not observed or observed <= 0:
+        return ""
+    pct = ((median - observed) / observed) * 100.0
+    sign = "+" if pct >= 0 else ""
+    return f"{sign}{pct:.1f}%"
 
 
 def main():
+    if len(sys.argv) < 3:
+        print("Usage: perf-gate.py <metrics.json> <perf-budget.json>", file=sys.stderr)
+        return 2
     metrics_path, budget_path = sys.argv[1], sys.argv[2]
     with open(metrics_path, encoding="utf-8") as f:
         results = collect(json.load(f))
@@ -60,22 +73,29 @@ def main():
         median = statistics.median(values)
         entry = next((b for b in budget if matches(b, test, name)), None)
         if entry is None:
-            status, limit = "report", ""
-        elif median > entry["max"]:
-            status, limit = "OVER", f"{entry['max']:g}"
-            failures.append(f"{test} / {name}: median {median:.3f} {unit} > budget {entry['max']:g}")
+            status, limit, baseline, delta = "report", "", "", ""
         else:
-            status, limit = "ok", f"{entry['max']:g}"
+            observed = entry.get("observed")
+            baseline = f"{observed:.2f}" if isinstance(observed, (int, float)) else ""
+            delta = format_delta(median, observed) if isinstance(observed, (int, float)) else ""
+            limit = f"{entry['max']:g}"
+            if median > entry["max"]:
+                status = "OVER"
+                failures.append(f"{test} / {name}: median {median:.3f} {unit} > budget {entry['max']:g}")
+            else:
+                status = "ok"
         spread = ", ".join(f"{v:.3f}" for v in values)
-        rows.append(f"| {test} | {name} | {median:.3f} {unit} | {limit} | {status} | {spread} |")
+        rows.append(
+            f"| {test} | {name} | {median:.3f} {unit} | {baseline} | {delta} | {limit} | {status} | {spread} |"
+        )
 
     for entry in budget:
         if not any(matches(entry, test, name) for test, name, _, _ in results):
             failures.append(f"{entry['test']} / {entry['metric']}: no measurements in the result bundle")
 
     table = "\n".join([
-        "| Test | Metric | Median | Budget | Status | Runs |",
-        "|---|---|---|---|---|---|",
+        "| Test | Metric | Median | Baseline | Delta | Budget | Status | Runs |",
+        "|---|---|---|---|---|---|---|---|",
         *rows,
     ])
     print(table)

@@ -46,6 +46,7 @@ struct PlayerLCD: View, Equatable {
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                                 .help(track.title)
+                                .accessibilityIdentifier("FloatingPlayerTrackTitle")
 
                             FavoriteButtonView(
                                 trackId: track.id,

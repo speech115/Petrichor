@@ -91,6 +91,7 @@ struct ContentView: View {
 
     var body: some View {
         mainInterface
+        .task { PerfSignposts.startTelemetry() }
         .toastHost(isActive: !isShowingNowPlaying)
         .background {
             LibraryPreparation(playlistManager: playlistManager, playlistMetadata: playlistManager.metadataObservation)

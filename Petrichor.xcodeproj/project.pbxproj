@@ -91,7 +91,11 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				"build-installer.sh",
+				"check-e2e-frames.py",
 				"deploy-mac.sh",
+				"e2e-visual-checklist.md",
+				"mac-perf-gate.py",
+				"macos-e2e.py",
 				"refactor-manifest.py",
 				"xc.sh",
 			);
