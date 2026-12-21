@@ -125,8 +125,7 @@ final class UserJourneyUITests: XCTestCase {
         XCTAssertFalse(playedTitle.isEmpty, "Active track title is empty before terminate")
         closeButton.tap()
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10), "MiniPlayer missing after closing Now Playing")
-        XCUIDevice.shared.press(.home)
-        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         return (playedTitle, expectedElapsed)
     }
 
