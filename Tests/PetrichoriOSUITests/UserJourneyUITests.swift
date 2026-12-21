@@ -3,8 +3,8 @@
 //
 // Permanent deterministic end-to-end user-journey suite across Light and Dark
 // modes: Home -> Discover -> Playlists -> Favorites -> Search -> MiniPlayer ->
-// Now Playing (Next/Prev, Scrubber, Queue, Lyrics, Favorite) -> Relaunch
-// restore.
+// Now Playing (Next/Prev title verification, Scrubber, Queue, Lyrics, Favorite)
+// -> Relaunch restore.
 //
 // Uses `--uitest-seed-fixtures` by default so CI (`shard: journey`) stays
 // fast and never collides with `--perf-seed-library`. Set `PETRICHOR_PERF=1`
@@ -22,11 +22,6 @@ final class UserJourneyUITests: XCTestCase {
     private static var seedTrackName: String {
         if usesPerfLibrary { return "Perf Song 0001" }
         return "Alpha One"
-    }
-
-    private static var searchQueryText: String {
-        if usesPerfLibrary { return "Perf Song 0001" }
-        return "Alpha"
     }
 
     override func setUpWithError() throws {
@@ -94,6 +89,9 @@ final class UserJourneyUITests: XCTestCase {
         let searchTab = app.tabBars.buttons["Search"].firstMatch
         XCTAssertTrue(searchTab.waitForExistence(timeout: 10), "Search tab missing")
         searchTab.tap()
+
+        verifySearchQuery(in: app, colorMode: colorMode)
+
         let allMusicRow = app.buttons["library.allMusic"].firstMatch
         XCTAssertTrue(allMusicRow.waitForExistence(timeout: 15), "All Music row missing in Search")
         allMusicRow.tap()
@@ -104,23 +102,29 @@ final class UserJourneyUITests: XCTestCase {
 
         let miniPlayer = app.buttons["MiniPlayer"].firstMatch
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 30), "MiniPlayer did not appear")
-        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 15), "MiniPlayer did not start playing")
-
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(allMusicRow.waitForExistence(timeout: 10), "Did not return to Search root")
-        verifySearchQuery(in: app, colorMode: colorMode)
+        let pauseButton = app.buttons["Pause"].firstMatch
+        XCTAssertTrue(pauseButton.waitForExistence(timeout: 15), "MiniPlayer did not start playing")
+        // Pause immediately so 1s test fixtures stay at ~0s before Now Playing Next/Prev checks.
+        pauseButton.tap()
         attachBestEffortScreenshot(of: app, named: "Journey-\(colorMode)-05b-MiniPlayer")
         return miniPlayer
     }
 
     private func verifySearchQuery(in app: XCUIApplication, colorMode: String) {
         let searchField = app.searchFields.firstMatch
-        guard searchField.waitForExistence(timeout: 5) else { return }
+        XCTAssertTrue(searchField.waitForExistence(timeout: 10), "Search field missing")
         searchField.tap()
-        searchField.typeText(Self.searchQueryText)
+        searchField.typeText(Self.seedTrackName)
+
+        let songsScope = app.buttons["Songs"].firstMatch
+        XCTAssertTrue(songsScope.waitForExistence(timeout: 10), "Songs search scope missing")
+        songsScope.tap()
+
+        XCTAssertTrue(app.staticTexts["Tracks"].firstMatch.waitForExistence(timeout: 15), "Tracks section missing in search")
         let searchHit = matchingTrackButton(in: app, query: Self.seedTrackName)
-        XCTAssertTrue(searchHit.waitForExistence(timeout: 15), "FTS search did not return '\(Self.seedTrackName)'")
+        XCTAssertTrue(searchHit.waitForExistence(timeout: 10), "FTS search did not return track '\(Self.seedTrackName)'")
         attachBestEffortScreenshot(of: app, named: "Journey-\(colorMode)-05-SearchResults")
+
         let cancelSearch = app.buttons["Cancel"].firstMatch
         if cancelSearch.exists && cancelSearch.isHittable {
             cancelSearch.tap()
@@ -131,13 +135,11 @@ final class UserJourneyUITests: XCTestCase {
         miniPlayer.tap()
         let closeButton = app.buttons["Close"].firstMatch
         XCTAssertTrue(closeButton.waitForExistence(timeout: 15), "Now Playing did not open")
-        XCTAssertTrue(
-            app.descendants(matching: .any)["NowPlayingTitle"].firstMatch.waitForExistence(timeout: 10),
-            "NowPlayingTitle missing"
-        )
+        let titleElement = app.staticTexts["NowPlayingTitle"].firstMatch
+        XCTAssertTrue(titleElement.waitForExistence(timeout: 10), "NowPlayingTitle missing")
         attachBestEffortScreenshot(of: app, named: "Journey-\(colorMode)-06-NowPlaying")
 
-        tapTransportAndScrub(in: app, closeButton: closeButton)
+        tapTransportAndScrub(in: app, titleElement: titleElement, closeButton: closeButton)
         openQueueAndLyrics(in: app, colorMode: colorMode)
 
         let favoriteButton = app.buttons["Favorite"].firstMatch
@@ -149,13 +151,32 @@ final class UserJourneyUITests: XCTestCase {
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10), "MiniPlayer missing after closing Now Playing")
     }
 
-    private func tapTransportAndScrub(in app: XCUIApplication, closeButton: XCUIElement) {
+    private func tapTransportAndScrub(
+        in app: XCUIApplication,
+        titleElement: XCUIElement,
+        closeButton: XCUIElement
+    ) {
+        let titleBefore = titleElement.label
+        XCTAssertFalse(titleBefore.isEmpty, "NowPlayingTitle label is empty")
+
         let nextButton = app.buttons["Next"].firstMatch
         let prevButton = app.buttons["Previous"].firstMatch
         XCTAssertTrue(nextButton.waitForExistence(timeout: 5), "Next button missing")
         XCTAssertTrue(prevButton.waitForExistence(timeout: 5), "Previous button missing")
+
         nextButton.tap()
+        let advanced = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label != %@", titleBefore),
+            object: titleElement
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [advanced], timeout: 5), .completed, "Next did not advance track title")
+
         prevButton.tap()
+        let returned = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", titleBefore),
+            object: titleElement
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 5), .completed, "Previous did not return to '\(titleBefore)'")
 
         let scrubber = app.descendants(matching: .any)["Playback position"].firstMatch
         XCTAssertTrue(scrubber.waitForExistence(timeout: 5), "Scrubber missing")
@@ -185,10 +206,8 @@ final class UserJourneyUITests: XCTestCase {
         let relaunched = makeApp(colorMode: colorMode)
         relaunched.launch()
         waitUntilHomeReady(in: relaunched)
-        XCTAssertTrue(
-            relaunched.buttons["MiniPlayer"].firstMatch.waitForExistence(timeout: 20),
-            "MiniPlayer did not restore playback state after relaunch"
-        )
+        let miniPlayer = relaunched.buttons["MiniPlayer"].firstMatch
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 20), "MiniPlayer did not restore after relaunch")
         attachBestEffortScreenshot(of: relaunched, named: "Journey-\(colorMode)-09-RelaunchRestore")
         relaunched.terminate()
     }

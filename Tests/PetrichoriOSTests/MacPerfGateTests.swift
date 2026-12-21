@@ -79,16 +79,16 @@ struct MacPerfGateTests {
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let library = LibraryManager(databaseManager: fixture.database, deferLaunchWork: true)
 
-        let loadMedianMs = medianGateMs(runs: 5) {
+        let loadMedianMs = try medianGateMs(runs: 5) {
             var tracks = fixture.database.loadTracksForPlaylist(fixture.playlistID, populateArtwork: false)
             fixture.database.populateAlbumArtworkThumbnailsForTracks(&tracks)
             #expect(tracks.count == 2200)
         }
-        let homeMedianMs = medianGateMs(runs: 5) {
+        let homeMedianMs = try medianGateMs(runs: 5) {
             let feed = library.homeFeedAlbumsAndArtists(excludingFromHeavy: [], trackCountsByAlbumID: [:], now: Self.now)
             #expect(!feed.recentlyAdded.isEmpty)
         }
-        let searchMedianMs = medianGateMs(runs: 5) {
+        let searchMedianMs = try medianGateMs(runs: 5) {
             #expect(!fixture.database.searchTracksUsingFTS("Song", populateArtwork: false).isEmpty)
         }
 
@@ -110,11 +110,11 @@ struct MacPerfGateTests {
         table.layoutSubtreeIfNeeded()
         table.resetCounters()
 
-        let unchangedMs = measureGateMs { for _ in 0..<60 { coordinator.update(with: initial) } }
+        let unchangedMs = try measureGateMs { for _ in 0..<60 { coordinator.update(with: initial) } }
         #expect(table.fullReloadCount == 0 && table.incrementalReloadCount == 0)
 
-        let playbackSwitchMs = measureGatePlaybackSwitches(fixture: fixture, coordinator: coordinator, table: table)
-        let scrollSweepMs = measureGateMs {
+        let playbackSwitchMs = try measureGatePlaybackSwitches(fixture: fixture, coordinator: coordinator, table: table)
+        let scrollSweepMs = try measureGateMs {
             for row in stride(from: 0, to: fixture.tracks.count, by: 200) {
                 table.scrollRowToVisible(row)
                 scrollView.layoutSubtreeIfNeeded()
@@ -132,25 +132,27 @@ struct MacPerfGateTests {
         let fixture = try makeGateFixture(trackCount: 2200, albumCount: 150, now: Self.now)
         defer { try? FileManager.default.removeItem(at: fixture.root) }
 
+        let expectedIDs = fixture.tracks.compactMap { $0.trackId }
+        #expect(expectedIDs.count == 2200)
         let state = makeGatePlaybackState(fixture: fixture)
         var encodedBytes = 0
-        let roundTripMs = medianGateMs(runs: 5) {
-            let data = (try? JSONEncoder().encode(state)) ?? Data()
+        let roundTripMs = try medianGateMs(runs: 5) {
+            let data = try JSONEncoder().encode(state)
+            let decoded = try JSONDecoder().decode(PlaybackState.self, from: data)
+            #expect(decoded.queueTrackIds == expectedIDs)
             encodedBytes = data.count
-            _ = try? JSONDecoder().decode(PlaybackState.self, from: data)
         }
-        let coldRestoreMs = measureGateMs {
-            if let pool = try? DatabasePool(path: fixture.dbURL.path), let reopened = try? DatabaseManager(pool: pool) {
-                #expect(reopened.loadTracksForPlaylist(fixture.playlistID, populateArtwork: false).count == 2200)
-            } else {
-                Issue.record("Failed to reopen test DatabaseManager at \(fixture.dbURL.path)")
-            }
+        let coldRestoreMs = try measureGateMs {
+            let pool = try DatabasePool(path: fixture.dbURL.path)
+            let reopened = try DatabaseManager(pool: pool)
+            let restored = reopened.loadTracksForPlaylist(fixture.playlistID, populateArtwork: false)
+            #expect(restored.count == 2200)
         }
 
         emitGateMetric("playback_state_json_bytes", value: Double(encodedBytes), budget: 512_000.0, unit: "B")
         emitGateMetric("playback_state_roundtrip_ms", value: roundTripMs, budget: 100.0, unit: "ms")
         emitGateMetric("cold_db_restore_2200_ms", value: coldRestoreMs, budget: 250.0, unit: "ms")
-        #expect(encodedBytes < 512_000 && roundTripMs < 100.0 && coldRestoreMs < 250.0)
+        #expect(encodedBytes > 0 && encodedBytes < 512_000 && roundTripMs < 100.0 && coldRestoreMs < 250.0)
     }
 
     @MainActor
@@ -177,12 +179,8 @@ struct MacPerfGateTests {
 // MARK: - Helpers
 
 @MainActor
-private func measureGatePlaybackSwitches(
-    fixture: GateFixture,
-    coordinator: TrackTable.Coordinator,
-    table: GateTrackTableView
-) -> Double {
-    measureGateMs {
+private func measureGatePlaybackSwitches(fixture: GateFixture, coordinator: TrackTable.Coordinator, table: GateTrackTableView) throws -> Double {
+    try measureGateMs {
         for idx in 1...20 {
             let next = makeGateTrackTable(fixture: fixture, currentTrack: fixture.tracks[idx], isPlaying: true)
             coordinator.update(with: next)
@@ -193,15 +191,10 @@ private func measureGatePlaybackSwitches(
 
 private func makeGateThumbJPEG() throws -> Data {
     let bitmapInfo = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-    guard let ctx = CGContext(
-        data: nil,
-        width: 120,
-        height: 120,
-        bitsPerComponent: 8,
-        bytesPerRow: 0,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: bitmapInfo
-    ) else { throw MacPerfGateError.imageEncodingFailed }
+    let space = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: bitmapInfo) else {
+        throw MacPerfGateError.imageEncodingFailed
+    }
     ctx.setFillColor(CGColor(red: 0.2, green: 0.45, blue: 0.75, alpha: 1))
     ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
     guard let image = ctx.makeImage(), let data = ImageUtils.encodeJPEG(image, quality: 0.85) else {
@@ -249,20 +242,16 @@ private func seedGateDatabase(_ dbManager: DatabaseManager, trackCount: Int, alb
             track.playCount = trackIdx % 10
             try track.insert(db)
         }
-        return try insertGatePlaylist(db: db, count: trackCount, now: now)
+        let playlist = Playlist(name: "Gate Playlist")
+        try playlist.insert(db)
+        let trackIDs: [Int64] = try Int64.fetchAll(db, sql: "SELECT id FROM tracks ORDER BY id LIMIT ?", arguments: [trackCount])
+        let rows = trackIDs.enumerated().map {
+            let dateAdded = now.addingTimeInterval(TimeInterval($0.offset))
+            return PlaylistTrack(playlistId: playlist.id.uuidString, trackId: $0.element, position: $0.offset, dateAdded: dateAdded)
+        }
+        try PlaylistTrack.insertMany(rows, db: db)
+        return playlist.id
     }
-}
-
-private func insertGatePlaylist(db: Database, count: Int, now: Date) throws -> UUID {
-    let playlist = Playlist(name: "Gate Playlist")
-    try playlist.insert(db)
-    let trackIDs: [Int64] = try Int64.fetchAll(db, sql: "SELECT id FROM tracks ORDER BY id LIMIT ?", arguments: [count])
-    let rows = trackIDs.enumerated().map {
-        let dateAdded = now.addingTimeInterval(TimeInterval($0.offset))
-        return PlaylistTrack(playlistId: playlist.id.uuidString, trackId: $0.element, position: $0.offset, dateAdded: dateAdded)
-    }
-    try PlaylistTrack.insertMany(rows, db: db)
-    return playlist.id
 }
 
 private func makeGatePlaybackState(fixture: GateFixture) -> PlaybackState {
@@ -313,25 +302,21 @@ private func makeGateScrollView(coordinator: TrackTable.Coordinator) -> (NSScrol
         tableCol.isHidden = !visibleIDs.contains(col.id)
         table.addTableColumn(tableCol)
     }
-    table.rowHeight = TableRowSize.expanded.rowHeight
-    table.dataSource = coordinator
-    table.delegate = coordinator
-    coordinator.table = table
-    coordinator.refreshColumnMetadata(in: table)
+    table.rowHeight = TableRowSize.expanded.rowHeight; table.dataSource = coordinator; table.delegate = coordinator
+    coordinator.table = table; coordinator.refreshColumnMetadata(in: table)
     let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 1100, height: 800))
-    scrollView.documentView = table
-    scrollView.layoutSubtreeIfNeeded()
+    scrollView.documentView = table; scrollView.layoutSubtreeIfNeeded()
     return (scrollView, table)
 }
 
-private func measureGateMs(_ block: () -> Void) -> Double {
+private func measureGateMs(_ block: () throws -> Void) rethrows -> Double {
     let start = DispatchTime.now().uptimeNanoseconds
-    block()
+    try block()
     return Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000.0
 }
 
-private func medianGateMs(runs: Int, _ block: () -> Void) -> Double {
-    (0..<runs).map { _ in measureGateMs(block) }.sorted()[runs / 2]
+private func medianGateMs(runs: Int, _ block: () throws -> Void) rethrows -> Double {
+    try (0..<runs).map { _ in try measureGateMs(block) }.sorted()[runs / 2]
 }
 
 private func currentPhysFootprintMB() -> Double {
@@ -345,8 +330,6 @@ private func currentPhysFootprintMB() -> Double {
 }
 
 private func emitGateMetric(_ name: String, value: Double, budget: Double, unit: String) {
-    let formatted = String(format: "%.2f", value)
-    let formattedBudget = String(format: "%.2f", budget)
-    print("[MacPerfGate] metric=\(name) value=\(formatted) budget=\(formattedBudget) unit=\(unit)")
+    print("[MacPerfGate] metric=\(name) value=\(String(format: "%.2f", value)) budget=\(String(format: "%.2f", budget)) unit=\(unit)")
 }
 #endif

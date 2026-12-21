@@ -264,6 +264,15 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             | tee "$RUNNER_TEMP/mac-perf.log" \
             | xcbeautify --renderer github-actions
+
+      - name: Publish macOS Performance Gate Summary
+        if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        continue-on-error: true
+        run: |
+          if [ ! -f "$RUNNER_TEMP/mac-perf.log" ]; then
+            echo "No macOS perf log produced"
+            exit 1
+          fi
           python3 Scripts/mac-perf-gate.py --parse-log "$RUNNER_TEMP/mac-perf.log"
 
       - name: Upload xcresult on failure

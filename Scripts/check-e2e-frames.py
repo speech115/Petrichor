@@ -3,7 +3,8 @@
 
 Uses ffmpeg/ffprobe + Python stdlib only (no PIL/numpy dependency).
 Detects:
-  1. Blank / solid-white / solid-black / low-variance PNG screenshots and MP4/MOV frames.
+  1. Blank / solid-white / solid-black / low-variance PNG screenshots and ALL
+     native MP4/MOV video frames (prior to any fps downsampling).
   2. Video frame-diff mid-motion stalls (frozen runs flanked closely by motion) and
      sudden motion-jump spikes, plus per-video contact sheets.
   3. Stuck neutral-gray artwork placeholder patches on settled screenshots.
@@ -193,17 +194,24 @@ def frame_mad(a: bytes, b: bytes, step: int = 2) -> float:
 def analyze_video(path: Path, contact_dir: Path | None = None) -> dict:
     info = probe_video(path)
     src_fps = info["fps"] if info["fps"] > 0 else 30.0
-    sample_fps = min(30.0, src_fps)
-    w, h, frames = decode_rgb_frames(path, scale_w=160, fps=sample_fps)
-    n = len(frames)
 
+    # Pass 1: Check ALL native frames for blank/white/black/flat flashes before any fps downsampling.
+    w, h, native_frames = decode_rgb_frames(path, scale_w=160, fps=None)
     blank_indices: list[int] = []
-    for idx, frame in enumerate(frames):
+    for idx, frame in enumerate(native_frames):
         st = analyze_image_frame(frame, w, h)
         if st["is_blank_or_flat"]:
             blank_indices.append(idx)
 
-    diffs = [frame_mad(frames[i - 1], frames[i]) for i in range(1, n)]
+    # Pass 2: Sample at <= 30 fps for motion / stall / spike analysis (reuse Pass 1 if already <= 30 fps).
+    if src_fps > 30.0:
+        sample_fps = 30.0
+        _, _, motion_frames = decode_rgb_frames(path, scale_w=160, fps=sample_fps)
+    else:
+        sample_fps = src_fps
+        motion_frames = native_frames
+
+    diffs = [frame_mad(motion_frames[i - 1], motion_frames[i]) for i in range(1, len(motion_frames))]
     motion_thresh = 1.2
     frozen_thresh = 0.20
     active_indices = [i for i, d in enumerate(diffs) if d > motion_thresh]
@@ -242,7 +250,7 @@ def analyze_video(path: Path, contact_dir: Path | None = None) -> dict:
     ]
 
     contact_sheet = None
-    if contact_dir is not None and n > 0:
+    if contact_dir is not None and native_frames:
         contact_dir.mkdir(parents=True, exist_ok=True)
         sheet_path = contact_dir / f"{path.stem}_contact.png"
         dur = max(info["duration"], 0.5)
@@ -266,7 +274,8 @@ def analyze_video(path: Path, contact_dir: Path | None = None) -> dict:
         "height": info["height"],
         "duration_s": round(info["duration"], 2),
         "fps": round(sample_fps, 2),
-        "frames_analyzed": n,
+        "native_frames_checked": len(native_frames),
+        "frames_analyzed": len(motion_frames),
         "blank_frames": len(blank_indices),
         "blank_frame_indices": blank_indices[:10],
         "active_motion_frames": len(active_vals),
@@ -310,25 +319,44 @@ def generate_before_after_sheets(before_dir: Path, after_dir: Path, out_dir: Pat
     return generated
 
 
-def expand_inputs(raw_paths: list[str]) -> list[Path]:
+def expand_inputs(raw_paths: list[str]) -> tuple[list[Path], list[str]]:
     collected: list[Path] = []
+    missing: list[str] = []
+    seen: set[Path] = set()
     for raw in raw_paths:
         p = Path(raw)
+        if not p.exists():
+            missing.append(raw)
+            continue
         if p.is_dir():
-            collected.extend(sorted(child for child in p.iterdir() if child.is_file()))
-        elif p.exists():
+            for child in sorted(p.rglob("*")):
+                if not child.is_file():
+                    continue
+                # Skip intermediate window-scroll raw frame dumps and generated sheets if inside root
+                if "frames" in child.parts and child.parent.name == "frames":
+                    continue
+                if child.name.endswith("_contact.png") or child.name.endswith("_before_after.png"):
+                    continue
+                if child not in seen:
+                    seen.add(child)
+                    collected.append(child)
+        elif p.is_file() and p not in seen:
+            seen.add(p)
             collected.append(p)
-    return collected
+    return collected, missing
 
 
 def run_self_test() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        good_png = root / "good.png"
+        nested = root / "light_screenshots"
+        nested.mkdir()
+        good_png = nested / "good.png"
         white_png = root / "white.png"
         black_png = root / "black.png"
         flat_png = root / "flat.png"
         stalled_mp4 = root / "stalled.mp4"
+        flash60_mp4 = root / "flash60.mp4"
         contacts = root / "contacts"
 
         subprocess.run(
@@ -347,7 +375,7 @@ def run_self_test() -> int:
             ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=gray:size=320x240:duration=1", "-frames:v", "1", str(flat_png)],
             check=True,
         )
-        # Moving pattern (1s) -> 0.3s frozen frame -> moving pattern (1s)
+
         seg1 = root / "seg1.mp4"
         seg_hold = root / "hold.mp4"
         seg2 = root / "seg2.mp4"
@@ -370,7 +398,31 @@ def run_self_test() -> int:
             check=True,
         )
 
-        good_res = analyze_image_frame(*decode_rgb_frames(good_png, scale_w=180)[2][0:1], 180, decode_rgb_frames(good_png, scale_w=180)[1])
+        # 60fps video with a single white flash frame (caught by native-frame pass before 30fps sampling)
+        flash1 = root / "f1.mp4"
+        flash_w = root / "fw.mp4"
+        flash2 = root / "f2.mp4"
+        flash_txt = root / "flash.txt"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=60:duration=0.25", "-pix_fmt", "yuv420p", str(flash1)],
+            check=True,
+        )
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", "60", "-i", str(white_png), "-frames:v", "1", "-pix_fmt", "yuv420p", str(flash_w)],
+            check=True,
+        )
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=60:duration=0.25", "-pix_fmt", "yuv420p", str(flash2)],
+            check=True,
+        )
+        flash_txt.write_text(f"file '{flash1}'\nfile '{flash_w}'\nfile '{flash2}'\n", encoding="utf-8")
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(flash_txt), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(flash60_mp4)],
+            check=True,
+        )
+
+        good_w, good_h, good_f = decode_rgb_frames(good_png, scale_w=180)
+        good_res = analyze_image_frame(good_f[0], good_w, good_h)
         white_w, white_h, white_f = decode_rgb_frames(white_png, scale_w=180)
         white_res = analyze_image_frame(white_f[0], white_w, white_h)
         black_w, black_h, black_f = decode_rgb_frames(black_png, scale_w=180)
@@ -378,18 +430,23 @@ def run_self_test() -> int:
         flat_w, flat_h, flat_f = decode_rgb_frames(flat_png, scale_w=180)
         flat_res = analyze_image_frame(flat_f[0], flat_w, flat_h, detect_placeholders=True)
         vid_res = analyze_video(stalled_mp4, contact_dir=contacts)
+        flash_res = analyze_video(flash60_mp4)
+        nested_files, missing = expand_inputs([str(root), str(root / "does_not_exist")])
 
+        assert good_png in nested_files, "recursive expand_inputs missed nested screenshot"
+        assert len(missing) == 1, "missing input path not tracked"
         assert not good_res["is_blank_or_flat"], f"good.png flagged blank: {good_res}"
         assert white_res["is_blank_or_flat"], f"white.png missed: {white_res}"
         assert black_res["is_blank_or_flat"], f"black.png missed: {black_res}"
         assert flat_res["is_blank_or_flat"], f"flat.png missed: {flat_res}"
         assert vid_res["blank_frames"] == 0, f"unexpected blank video frames: {vid_res}"
         assert len(vid_res["mid_motion_stalls"]) >= 1, f"synthetic mid-motion stall missed: {vid_res}"
+        assert flash_res["blank_frames"] >= 1, f"1-frame 60fps flash missed: {flash_res}"
         assert vid_res["contact_sheet"] and Path(vid_res["contact_sheet"]).exists(), "contact sheet missing"
 
         print(
-            f"check-e2e-frames self-test passed (good=ok, white/black/flat=flagged, "
-            f"stalls={len(vid_res['mid_motion_stalls'])}, contact_sheet=ok)."
+            f"check-e2e-frames self-test passed (nested=ok, missing=flagged, white/black/flat=flagged, "
+            f"stalls={len(vid_res['mid_motion_stalls'])}, flash60={flash_res['blank_frames']}, contact_sheet=ok)."
         )
         return 0
 
@@ -400,7 +457,7 @@ def main() -> int:
     parser.add_argument("--contact-dir", type=Path, default=None, help="Directory for video contact sheets")
     parser.add_argument("--json-out", type=Path, default=None, help="Write JSON report to file")
     parser.add_argument("--check-placeholders", action="store_true", help="Flag neutral-gray stuck artwork patches")
-    parser.add_argument("--strict", action="store_true", help="Exit 1 on blank/flat frames (and stalls if --fail-on-stalls)")
+    parser.add_argument("--strict", action="store_true", help="Exit 1 on missing/empty inputs, blank/flat frames, or 0-frame videos")
     parser.add_argument("--fail-on-stalls", action="store_true", help="Treat video mid_motion_stalls as failures under --strict")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("BEFORE_DIR", "AFTER_DIR"), help="Generate Before->After sheets")
     parser.add_argument("--compare-out", type=Path, default=None, help="Output directory for Before->After sheets")
@@ -416,8 +473,9 @@ def main() -> int:
     contact_dir = args.contact_dir
     screenshots: list[dict] = []
     videos: list[dict] = []
+    expanded, missing_inputs = expand_inputs(args.paths)
 
-    for p in expand_inputs(args.paths):
+    for p in expanded:
         ext = p.suffix.lower()
         if ext in IMAGE_EXTS:
             w, h, frames = decode_rgb_frames(p, scale_w=180)
@@ -436,15 +494,18 @@ def main() -> int:
     blank_shots = [s["file"] for s in screenshots if s.get("is_blank_or_flat")]
     placeholder_shots = [s["file"] for s in screenshots if s.get("potential_placeholder_stall")]
     blank_videos = [v["file"] for v in videos if v.get("blank_frames", 0) > 0]
+    zero_frame_videos = [v["file"] for v in videos if v.get("native_frames_checked", 0) == 0]
     stalled_videos = [v["file"] for v in videos if v.get("mid_motion_stalls")]
 
     report = {
         "summary": {
+            "missing_inputs": missing_inputs,
             "screenshots_checked": len(screenshots),
             "videos_checked": len(videos),
             "blank_or_flat_screenshots": blank_shots,
             "placeholder_stalled_screenshots": placeholder_shots,
             "videos_with_blank_frames": blank_videos,
+            "videos_with_zero_frames": zero_frame_videos,
             "videos_with_mid_motion_stalls": stalled_videos,
             "before_after_sheets": comparisons,
         },
@@ -459,7 +520,7 @@ def main() -> int:
     print(json.dumps(report, indent=2))
 
     if args.strict:
-        failed = bool(blank_shots or blank_videos)
+        failed = bool(missing_inputs or (len(screenshots) + len(videos) == 0) or blank_shots or blank_videos or zero_frame_videos)
         if args.check_placeholders and placeholder_shots:
             failed = True
         if args.fail_on_stalls and stalled_videos:

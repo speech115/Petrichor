@@ -73,7 +73,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run and verify macOS MacPerfGateTests.")
     parser.add_argument("--parse-log", type=Path, default=None, help="Parse an existing test log instead of running xc.sh")
     parser.add_argument("--json-out", type=Path, default=None, help="Optional JSON report path")
-    parser.add_argument("--configuration", default="Debug", choices=["Debug", "Release"], help="Build configuration")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
@@ -88,8 +87,6 @@ def main() -> int:
         cmd = [
             str(repo_root / "Scripts" / "xc.sh"),
             "test-mac",
-            "-configuration",
-            args.configuration,
             "-only-testing:PetrichorTests/MacPerfGateTests",
         ]
         proc = subprocess.run(
