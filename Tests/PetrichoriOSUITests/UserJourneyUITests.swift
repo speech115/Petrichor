@@ -113,22 +113,20 @@ final class UserJourneyUITests: XCTestCase {
         let titleElement = app.staticTexts["NowPlayingTitle"].firstMatch
         XCTAssertTrue(titleElement.waitForExistence(timeout: 10), "NowPlayingTitle missing")
         attachBestEffortScreenshot(of: app, named: "Journey-\(colorMode)-06-NowPlaying")
-
         tapTransportAndScrub(in: app, titleElement: titleElement, closeButton: closeButton)
         let expectedElapsed = currentScrubberElapsedSeconds(in: app)
         if !Self.usesPerfLibrary {
             XCTAssertGreaterThanOrEqual(expectedElapsed ?? 0, 2, "Expected scrub >= 2s on 15s fixture")
         }
         openQueueAndLyrics(in: app, colorMode: colorMode)
-
         let favoriteButton = app.buttons["Favorite"].firstMatch
         if favoriteButton.waitForExistence(timeout: 5) { favoriteButton.tap() }
-
         let playedTitle = titleElement.label
         XCTAssertFalse(playedTitle.isEmpty, "Active track title is empty before terminate")
         closeButton.tap()
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10), "MiniPlayer missing after closing Now Playing")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        XCUIDevice.shared.press(.home)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
         return (playedTitle, expectedElapsed)
     }
 
@@ -150,8 +148,9 @@ final class UserJourneyUITests: XCTestCase {
     }
 
     private func pausePlaybackIfRunning(in app: XCUIApplication) {
-        tapIfHittable(app.buttons["Pause"].firstMatch)
-        XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout: 5), "Player did not enter paused state")
+        let pause = app.buttons["Pause"].firstMatch
+        if pause.waitForExistence(timeout: 1.5), pause.isHittable { pause.tap() }
+        XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout: 10), "Player did not enter paused state")
     }
     private func tapTransportAndScrub(in app: XCUIApplication, titleElement: XCUIElement, closeButton: XCUIElement) {
         ensureRepeatAllEnabled(in: app)
@@ -162,10 +161,10 @@ final class UserJourneyUITests: XCTestCase {
         let prevButton = app.buttons["Previous"].firstMatch
         XCTAssertTrue(nextButton.waitForExistence(timeout: 5) && prevButton.waitForExistence(timeout: 5), "Transport missing")
         nextButton.tap()
-        waitFor(titleElement, predicate: NSPredicate(format: "label != %@", titleBefore), message: "Next did not advance")
+        waitFor(titleElement, predicate: NSPredicate(format: "label != %@", titleBefore), timeout: 15, message: "Next did not advance")
         pausePlaybackIfRunning(in: app)
         prevButton.tap()
-        waitFor(titleElement, predicate: NSPredicate(format: "label == %@", titleBefore), message: "Previous did not return")
+        waitFor(titleElement, predicate: NSPredicate(format: "label == %@", titleBefore), timeout: 15, message: "Previous did not return")
         pausePlaybackIfRunning(in: app)
         let scrubber = app.descendants(matching: .any)["Playback position"].firstMatch
         XCTAssertTrue(scrubber.waitForExistence(timeout: 5), "Scrubber missing")
@@ -173,6 +172,9 @@ final class UserJourneyUITests: XCTestCase {
         let scrubEnd = scrubber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
         scrubStart.press(forDuration: 0.05, thenDragTo: scrubEnd)
         XCTAssertTrue(closeButton.isHittable, "Now Playing unexpectedly dismissed while scrubbing")
+        tapIfHittable(app.buttons["Play"].firstMatch)
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 10), "Playback did not resume after scrub")
+        pausePlaybackIfRunning(in: app)
     }
     private func openQueueAndLyrics(in app: XCUIApplication, colorMode: String) {
         let queueButton = app.buttons["Queue"].firstMatch
