@@ -19,7 +19,7 @@ enum LibrarySearch {
     static func searchTracks(
         _ tracks: [Track],
         with query: String,
-        populateArtwork: Bool = true,
+        populateArtwork: Bool = false,
         databaseManager: DatabaseManager?
     ) -> [Track] {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)

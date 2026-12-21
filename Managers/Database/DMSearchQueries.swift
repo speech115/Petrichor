@@ -9,7 +9,7 @@ import GRDB
 
 extension DatabaseManager {
     /// Search tracks using FTS5 with language-aware query strategy
-    func searchTracksUsingFTS(_ searchText: String, populateArtwork: Bool = true) -> [Track] {
+    func searchTracksUsingFTS(_ searchText: String, populateArtwork: Bool = false) -> [Track] {
         do {
             var tracks = try dbQueue.read { db in
                 let ftsQuery = buildFTS5Query(searchText)
@@ -32,9 +32,8 @@ extension DatabaseManager {
                     .fetchAll(db)
             }
             
-            // List contexts pass `false` and fill thumbnails themselves
-            // (populateAlbumArtworkThumbnailsForTracks); the macOS search table
-            // keeps the full-size pass.
+            // Default is `false` so list/picker callers skip full-size artwork;
+            // callers that need full artwork opt in with `populateArtwork: true`.
             if populateArtwork {
                 populateAlbumArtworkForTracks(&tracks)
             }

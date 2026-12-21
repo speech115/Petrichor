@@ -113,16 +113,20 @@ extension DatabaseManager {
 
     private func albumsFilterSelectSQL(hideDuplicates: Bool) -> String {
         if hideDuplicates {
+            // `+` keeps the planner on idx_tracks_album_id_duplicate; idx_albums_listing covers title/sort_title.
             return """
                 SELECT
                     a.title as name,
                     a.sort_title,
-                    COUNT(DISTINCT CASE WHEN t.is_duplicate = 0 THEN t.id END) as track_count,
+                    counts.track_count,
                     a.id as id
-                FROM albums a
-                LEFT JOIN tracks t ON a.id = t.album_id
-                GROUP BY a.id, a.title, a.sort_title
-                HAVING track_count > 0
+                FROM albums a INDEXED BY idx_albums_listing
+                JOIN (
+                    SELECT album_id, COUNT(*) as track_count
+                    FROM tracks
+                    WHERE album_id IS NOT NULL AND +is_duplicate = 0
+                    GROUP BY album_id
+                ) counts ON counts.album_id = a.id
                 """
         }
         return """

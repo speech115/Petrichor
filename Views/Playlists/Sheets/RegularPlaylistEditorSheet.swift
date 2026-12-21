@@ -232,13 +232,15 @@ extension RegularPlaylistEditorSheet {
     /// Debounced FTS5 search of the whole library. `apply` runs unless a newer keystroke
     /// cancelled the task first.
     private func searchLibrary(for query: String, apply: @escaping @MainActor ([Track]) -> Void) -> Task<Void, Never> {
-        Task {
+        let databaseManager = libraryManager.databaseManager
+        return Task.detached(priority: .userInitiated) {
             try? await Task.sleep(nanoseconds: TimeConstants.searchDebounceDuration)
             guard !Task.isCancelled else { return }
 
             let results = LibrarySearch.searchTracks(
-                [], with: query, databaseManager: AppCoordinator.shared?.libraryManager.databaseManager
+                [], with: query, populateArtwork: false, databaseManager: databaseManager
             )
+            guard !Task.isCancelled else { return }
 
             await MainActor.run {
                 guard !Task.isCancelled else { return }

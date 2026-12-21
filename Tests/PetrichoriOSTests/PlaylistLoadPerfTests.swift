@@ -22,8 +22,6 @@ import Testing
     let dbManager = try DatabaseManager(pool: makeTestDatabasePool(in: root))
     let playlistID = try seedPerfDatabase(dbManager)
 
-    // Correctness first: 1200 tracks, position order preserved, no duplicate
-    // trackIds (schema guarantee, asserted anyway), thumbnails filled.
     let expectedOrder: [Int64] = try dbManager.dbQueue.read { db in
         try Int64.fetchAll(db, sql: "SELECT id FROM tracks ORDER BY id LIMIT 1200")
     }
@@ -32,11 +30,167 @@ import Testing
     for _ in 0..<5 {
         var tracks = dbManager.loadTracksForPlaylist(playlistID, populateArtwork: false)
         dbManager.populateAlbumArtworkThumbnailsForTracks(&tracks)
-
         #expect(tracks.count == 1200)
-        #expect(tracks.compactMap { $0.trackId } == expectedOrder)
-        #expect(Set(tracks.compactMap { $0.trackId }).count == 1200)
+        #expect(tracks.compactMap(\.trackId) == expectedOrder)
+        #expect(Set(tracks.compactMap(\.trackId)).count == 1200)
         #expect(tracks.allSatisfy { $0.albumArtworkThumbnail != nil })
+    }
+
+    try assertPlaylistOrderQueryPlan(dbManager, playlistID: playlistID)
+}
+
+private func assertPlaylistOrderQueryPlan(_ dbManager: DatabaseManager, playlistID: UUID) throws {
+    let plan = try dbManager.dbQueue.read { db in
+        try Row.fetchAll(
+            db,
+            sql: """
+                EXPLAIN QUERY PLAN
+                SELECT tracks.id, playlist_tracks.date_added AS playlist_date_added
+                FROM playlist_tracks
+                JOIN tracks ON tracks.id = playlist_tracks.track_id
+                WHERE playlist_tracks.playlist_id = ?
+                ORDER BY playlist_tracks.position
+                """,
+            arguments: [playlistID.uuidString]
+        )
+        .compactMap { $0["detail"] as? String }
+    }
+    #expect(plan.contains { $0.contains("idx_playlist_tracks_playlist_position") })
+    #expect(!plan.contains { $0.contains("TEMP B-TREE FOR ORDER BY") })
+}
+
+@Suite(.serialized)
+struct QueryPlanAndSearchArtworkDefaultsTests {
+    @Test func albumFilterItemsUsesCoveringIndexWithoutTableScanOrDistinctTempBTree() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("petrichor-album-filter-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let dbManager = try DatabaseManager(pool: DatabaseFactory.makePool(at: root.appendingPathComponent("test.db")))
+        try seedAlbumFilterFixture(in: dbManager)
+
+        let key = "hideDuplicateTracks"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+
+        UserDefaults.standard.set(true, forKey: key)
+        let hiddenDupItems = dbManager.getAlbumFilterItems()
+        #expect(hiddenDupItems.map(\.name) == ["Indexed Album", "Unknown Album"])
+        #expect(hiddenDupItems.map(\.count) == [1, 1])
+
+        try assertAlbumFilterQueryPlan(in: dbManager)
+    }
+
+    @Test func ftsSearchDefaultsToNoArtworkUnlessExplicitlyRequested() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("petrichor-search-art-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let dbManager = try DatabaseManager(pool: DatabaseFactory.makePool(at: root.appendingPathComponent("test.db")))
+        let artworkBytes = Data(repeating: 0xAA, count: 256)
+        try seedSearchTrack(title: "Searchable Moonlight", artworkBytes: artworkBytes, in: dbManager)
+
+        let ftsDefault = dbManager.searchTracksUsingFTS("Moonlight")
+        #expect(ftsDefault.count == 1)
+        #expect(ftsDefault.first?.albumArtworkData == nil)
+        #expect(ftsDefault.first?.albumArtworkThumbnail == nil)
+
+        let libraryDefault = LibrarySearch.searchTracks([], with: "Moonlight", databaseManager: dbManager)
+        #expect(libraryDefault.count == 1)
+        #expect(libraryDefault.first?.albumArtworkData == nil)
+
+        let explicitArtwork = LibrarySearch.searchTracks([], with: "Moonlight", populateArtwork: true, databaseManager: dbManager)
+        #expect(explicitArtwork.count == 1)
+        #expect(explicitArtwork.first?.albumArtworkData == artworkBytes)
+    }
+
+    private func seedAlbumFilterFixture(in dbManager: DatabaseManager) throws {
+        try dbManager.dbQueue.write { db in
+            let folderId = try insertLibraryRootFolder(db)
+            let album = Album(title: "Indexed Album")
+            album.totalTracks = 1
+            try album.insert(db)
+            let albumId = try #require(album.id)
+
+            for (index, duplicate) in [false, true].enumerated() {
+                var track = FullTrack(url: LibraryPathStore.libraryRoot.appendingPathComponent("track_\(index).mp3"))
+                track.folderId = folderId
+                track.title = "Song \(index)"
+                track.artist = "Artist"
+                track.album = "Indexed Album"
+                track.albumId = albumId
+                track.isDuplicate = duplicate
+                try track.insert(db)
+            }
+
+            var unknown = FullTrack(url: LibraryPathStore.libraryRoot.appendingPathComponent("unknown.mp3"))
+            unknown.folderId = folderId
+            unknown.title = "Loose Song"
+            unknown.artist = "Artist"
+            unknown.album = "Unknown Album"
+            try unknown.insert(db)
+            try db.execute(sql: "ANALYZE")
+        }
+    }
+
+    private func assertAlbumFilterQueryPlan(in dbManager: DatabaseManager) throws {
+        let plan = try dbManager.dbQueue.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    EXPLAIN QUERY PLAN
+                    SELECT
+                        a.title as name,
+                        a.sort_title,
+                        counts.track_count,
+                        a.id as id
+                    FROM albums a INDEXED BY idx_albums_listing
+                    JOIN (
+                        SELECT album_id, COUNT(*) as track_count
+                        FROM tracks
+                        WHERE album_id IS NOT NULL AND +is_duplicate = 0
+                        GROUP BY album_id
+                    ) counts ON counts.album_id = a.id
+                    UNION ALL
+                    SELECT
+                        'Unknown Album' as name,
+                        'Unknown Album' as sort_title,
+                        COUNT(*) as track_count,
+                        NULL as id
+                    FROM tracks t
+                    WHERE t.album = 'Unknown Album' AND t.is_duplicate = 0
+                    GROUP BY t.album
+                    ORDER BY sort_title COLLATE NOCASE
+                    """
+            )
+            .compactMap { $0["detail"] as? String }
+        }
+        #expect(plan.contains { $0.contains("idx_tracks_album_id_duplicate") })
+        #expect(plan.contains { $0.contains("idx_albums_listing") })
+        #expect(!plan.contains { $0.contains("SCAN a\n") || $0 == "SCAN a" })
+        #expect(!plan.contains { $0.contains("TEMP B-TREE FOR count(DISTINCT)") })
+    }
+
+    private func seedSearchTrack(title: String, artworkBytes: Data, in dbManager: DatabaseManager) throws {
+        try dbManager.dbQueue.write { db in
+            let folderId = try insertLibraryRootFolder(db)
+            let album = Album(title: "Cover Album")
+            album.artworkData = artworkBytes
+            try album.insert(db)
+            let albumId = try #require(album.id)
+
+            var track = FullTrack(url: LibraryPathStore.libraryRoot.appendingPathComponent("searchable.mp3"))
+            track.folderId = folderId
+            track.title = title
+            track.artist = "Searchable Artist"
+            track.album = "Cover Album"
+            track.albumId = albumId
+            try track.insert(db)
+        }
     }
 }
 
@@ -45,55 +199,64 @@ import Testing
 private func seedPerfDatabase(_ dbManager: DatabaseManager) throws -> UUID {
     try dbManager.dbQueue.write { db in
         let thumbnail = Data((0..<10_000).map { _ in UInt8.random(in: 0...255) })
-
-        // Tracks.folder_id is NOT NULL, so a Folder row comes first (the
-        // library root, exactly like the iOS scan registers it).
         let folder = Folder(url: LibraryPathStore.libraryRoot)
         try folder.insert(db)
         guard let folderId = try Int64.fetchOne(db, sql: "SELECT id FROM folders ORDER BY id LIMIT 1") else {
             throw TestSeedError.missingFolderID
         }
 
-        var albumIDs: [Int64] = []
-        for albumIndex in 0..<100 {
-            let album = Album(title: "Perf Album \(albumIndex)")
-            album.artworkThumbnail = thumbnail
-            try album.insert(db)
-            albumIDs.append(album.id!)
-        }
-
-        for trackIndex in 0..<1500 {
-            let albumIndex = trackIndex / 15
-            let relativePath = "Music/Perf Album \(albumIndex)/\(String(format: "%04d", trackIndex)).mp3"
-            let url = LibraryPathStore.libraryRoot.appendingPathComponent(relativePath)
-            var track = FullTrack(url: url)
-            track.folderId = folderId
-            track.title = "Track \(trackIndex)"
-            track.artist = "Artist \(albumIndex)"
-            track.album = "Perf Album \(albumIndex)"
-            track.albumId = albumIDs[albumIndex]
-            try track.insert(db)
-        }
-
-        let playlist = Playlist(name: "Perf Big Playlist")
-        try playlist.insert(db)
-
-        let trackIds: [Int64] = try Int64.fetchAll(db, sql: "SELECT id FROM tracks ORDER BY id LIMIT 1200")
-        let now = Date()
-        let rows: [PlaylistTrack] = trackIds.enumerated().map { position, trackId in
-            PlaylistTrack(
-                playlistId: playlist.id.uuidString,
-                trackId: trackId,
-                position: position,
-                dateAdded: now.addingTimeInterval(TimeInterval(position))
-            )
-        }
-        try PlaylistTrack.insertMany(rows, db: db)
-
-        return playlist.id
+        let albumIDs = try insertPerfAlbums(count: 100, thumbnail: thumbnail, in: db)
+        try insertPerfTracks(count: 1500, folderId: folderId, albumIDs: albumIDs, in: db)
+        return try insertPerfPlaylist(trackLimit: 1200, in: db)
     }
+}
+
+private func insertPerfAlbums(count: Int, thumbnail: Data, in db: Database) throws -> [Int64] {
+    var albumIDs: [Int64] = []
+    for albumIndex in 0..<count {
+        let album = Album(title: "Perf Album \(albumIndex)")
+        album.artworkThumbnail = thumbnail
+        try album.insert(db)
+        guard let albumId = album.id else { throw TestSeedError.missingAlbumID }
+        albumIDs.append(albumId)
+    }
+    return albumIDs
+}
+
+private func insertPerfTracks(count: Int, folderId: Int64, albumIDs: [Int64], in db: Database) throws {
+    for trackIndex in 0..<count {
+        let albumIndex = trackIndex / 15
+        let relativePath = "Music/Perf Album \(albumIndex)/\(String(format: "%04d", trackIndex)).mp3"
+        let url = LibraryPathStore.libraryRoot.appendingPathComponent(relativePath)
+        var track = FullTrack(url: url)
+        track.folderId = folderId
+        track.title = "Track \(trackIndex)"
+        track.artist = "Artist \(albumIndex)"
+        track.album = "Perf Album \(albumIndex)"
+        track.albumId = albumIDs[albumIndex]
+        try track.insert(db)
+    }
+}
+
+private func insertPerfPlaylist(trackLimit: Int, in db: Database) throws -> UUID {
+    let playlist = Playlist(name: "Perf Big Playlist")
+    try playlist.insert(db)
+
+    let trackIds: [Int64] = try Int64.fetchAll(db, sql: "SELECT id FROM tracks ORDER BY id LIMIT ?", arguments: [trackLimit])
+    let now = Date()
+    let rows: [PlaylistTrack] = trackIds.enumerated().map { position, trackId in
+        PlaylistTrack(
+            playlistId: playlist.id.uuidString,
+            trackId: trackId,
+            position: position,
+            dateAdded: now.addingTimeInterval(TimeInterval(position))
+        )
+    }
+    try PlaylistTrack.insertMany(rows, db: db)
+    return playlist.id
 }
 
 private enum TestSeedError: Error {
     case missingFolderID
+    case missingAlbumID
 }
