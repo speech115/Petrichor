@@ -60,6 +60,10 @@ class PlaylistManager: ObservableObject {
     /// overlap its initial `.task`; both callers otherwise materialize the same
     /// track and artwork arrays at once.
     internal var regularPlaylistLoads: [UUID: Task<Void, Never>] = [:]
+    internal var smartPlaylistRefreshTask: Task<Void, Never>?
+    /// Monotonic epoch bumped whenever tracks relocate in the database so
+    /// in-flight playlist reads cannot write pre-relocation URLs back.
+    internal var relocationEpoch: UInt64 = 0
 
     /// Context menus ask the same membership question for every visible row.
     /// Keep one ID set per loaded playlist so those checks stay O(1) instead of
@@ -183,27 +187,50 @@ class PlaylistManager: ObservableObject {
     /// `loadSmartPlaylistTracks`). `nonisolated` so the read and the row
     /// decoding (1000+ rows) run off the main actor; the class is `@MainActor`.
     nonisolated func loadPlaylistTracks(for playlistId: UUID) async {
-        let task = await MainActor.run { () -> Task<Void, Never>? in
-            if let pending = regularPlaylistLoads[playlistId] { return pending }
-            guard let dbManager = libraryManager?.databaseManager,
-                  let playlist = playlists.first(where: { $0.id == playlistId }),
-                  playlist.type == .regular, playlist.tracks.isEmpty else { return nil }
-            let task = Task { @MainActor in
-                let tracks = await Task.detached(priority: .userInitiated) {
-                    var rows = dbManager.loadTracksForPlaylist(playlistId, populateArtwork: false)
-                    dbManager.populateAlbumArtworkThumbnailsForTracks(&rows, limit: 4)
-                    return rows
-                }.value
-                if let index = playlists.firstIndex(where: { $0.id == playlistId }),
-                   playlists[index].dateModified == playlist.dateModified {
-                    playlists[index].tracks = tracks
-                }
-                regularPlaylistLoads[playlistId] = nil
+        while !Task.isCancelled {
+            let state = await MainActor.run {
+                nextRegularPlaylistLoad(for: playlistId)
             }
-            regularPlaylistLoads[playlistId] = task
-            return task
+            guard let task = state.task else { return }
+            await task.value
+            let shouldRetry = await MainActor.run {
+                relocationEpoch != state.epoch
+                    && (playlists.first { $0.id == playlistId }?.tracks.isEmpty == true)
+            }
+            if !shouldRetry { return }
         }
-        await task?.value
+    }
+
+    private func nextRegularPlaylistLoad(for playlistId: UUID) -> (task: Task<Void, Never>?, epoch: UInt64) {
+        if let pending = regularPlaylistLoads[playlistId] {
+            return (pending, relocationEpoch)
+        }
+        guard let dbManager = libraryManager?.databaseManager,
+              let playlist = playlists.first(where: { $0.id == playlistId }),
+              playlist.type == .regular, playlist.tracks.isEmpty else {
+            return (nil, relocationEpoch)
+        }
+        let expectedEpoch = relocationEpoch
+        let task = Task { @MainActor in
+            let tracks = await Task.detached(priority: .userInitiated) {
+                var rows = dbManager.loadTracksForPlaylist(playlistId, populateArtwork: false)
+                dbManager.populateAlbumArtworkThumbnailsForTracks(&rows, limit: 4)
+                return rows
+            }.value
+            guard !Task.isCancelled, relocationEpoch == expectedEpoch else {
+                if relocationEpoch == expectedEpoch {
+                    regularPlaylistLoads[playlistId] = nil
+                }
+                return
+            }
+            if let index = playlists.firstIndex(where: { $0.id == playlistId }),
+               playlists[index].dateModified == playlist.dateModified {
+                playlists[index].tracks = tracks
+            }
+            regularPlaylistLoads[playlistId] = nil
+        }
+        regularPlaylistLoads[playlistId] = task
+        return (task, expectedEpoch)
     }
 
     /// Get tracks for a playlist, loading them if needed. Async: the load

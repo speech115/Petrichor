@@ -60,6 +60,49 @@ extension PlaybackManager {
         !mirror.isEmpty
     }
 
+    func updateMirroredTracks(using tracksById: [Int64: Track]) {
+        for index in mirror.indices {
+            let entry = mirror[index]
+            guard let updated = relocatedTrackCopy(from: entry.track, tracksById: tracksById) else { continue }
+            mirror[index] = MirroredEntry(entryId: entry.entryId, track: updated)
+            if updated.url != entry.track.url, entry.entryId != currentEntryId {
+                replaceEngineQueueEntry(entryId: entry.entryId, url: updated.url)
+            }
+        }
+        updateUnmirroredTracks(using: tracksById)
+        updateInjectedNextTrack(using: tracksById)
+    }
+
+    private func updateUnmirroredTracks(using tracksById: [Int64: Track]) {
+        for (key, existing) in unmirroredTracks {
+            if let updated = relocatedTrackCopy(from: existing, tracksById: tracksById) {
+                unmirroredTracks[key] = updated
+            }
+        }
+    }
+
+    private func updateInjectedNextTrack(using tracksById: [Int64: Track]) {
+        guard let injected = injectedNext,
+              let updated = relocatedTrackCopy(from: injected.track, tracksById: tracksById) else { return }
+        injectedNext = InjectedNext(entryId: injected.entryId, track: updated, standsInFor: injected.standsInFor)
+        if updated.url != injected.track.url {
+            replaceEngineQueueEntry(entryId: injected.entryId, url: updated.url)
+        }
+    }
+
+    private func relocatedTrackCopy(from existing: Track, tracksById: [Int64: Track]) -> Track? {
+        guard let trackId = existing.trackId, var updated = tracksById[trackId] else { return nil }
+        updated.albumArtworkData = existing.albumArtworkData
+        updated.albumArtworkThumbnail = existing.albumArtworkThumbnail
+        return updated
+    }
+
+    private func replaceEngineQueueEntry(entryId: AudioEntryId, url: URL) {
+        guard let engineIdx = audioPlayer.queueIndex(of: entryId) else { return }
+        audioPlayer.removeQueueEntry(at: engineIdx)
+        audioPlayer.insert(QueueEntry(entryId: entryId, url: url), at: engineIdx)
+    }
+
     /// The queue position now playing, for a caller resyncing its cursor.
     var mirroredQueuePosition: Int? {
         currentEntryId.flatMap { queuePosition(ofEntry: $0) }

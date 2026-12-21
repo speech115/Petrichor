@@ -14,13 +14,74 @@ extension PlaylistManager {
         AppCoordinator.shared?.playbackJournal
     }
 
-    func reconcileRelocatedTracks() {
+    func reconcileRelocatedTracks(reloadingInterruptedLoads: Bool = false) {
+        let interrupted: (regularIDs: [UUID], smartPlaylists: [Playlist]) = reloadingInterruptedLoads
+            ? interruptInFlightPlaylistLoads()
+            : ([], [])
+        let trackIds = collectLoadedTrackIDs()
+        if !trackIds.isEmpty {
+            applyRelocatedTracks(for: trackIds)
+        }
+        for playlistID in interrupted.regularIDs {
+            Task { await self.loadPlaylistTracks(for: playlistID) }
+        }
+        for playlist in interrupted.smartPlaylists {
+            Task { await self.loadSmartPlaylistTracks(playlist) }
+        }
+    }
+
+    private func interruptInFlightPlaylistLoads() -> (regularIDs: [UUID], smartPlaylists: [Playlist]) {
+        relocationEpoch &+= 1
+        smartPlaylistRefreshTask?.cancel()
+        smartPlaylistRefreshTask = nil
+        return (drainInterruptedRegularLoads(), drainInterruptedSmartLoads())
+    }
+
+    private func drainInterruptedRegularLoads() -> [UUID] {
+        let ids = regularPlaylistLoads.compactMap { playlistID, task -> UUID? in
+            task.cancel()
+            guard let playlist = playlists.first(where: { $0.id == playlistID }),
+                  playlist.tracks.isEmpty else {
+                return nil
+            }
+            return playlistID
+        }
+        regularPlaylistLoads.removeAll()
+        return ids
+    }
+
+    private func drainInterruptedSmartLoads() -> [Playlist] {
+        let list = smartPlaylistLoads.compactMap { playlistID, task -> Playlist? in
+            task.cancel()
+            guard let playlist = playlists.first(where: { $0.id == playlistID }),
+                  playlist.tracks.isEmpty else {
+                return nil
+            }
+            return playlist
+        }
+        smartPlaylistLoads.removeAll()
+        return list
+    }
+
+    private func collectLoadedTrackIDs() -> Set<Int64> {
         var trackIds = Set(currentQueue.compactMap(\.trackId))
         if let currentTrackId = audioPlayer?.currentTrack?.trackId {
             trackIds.insert(currentTrackId)
         }
-        guard !trackIds.isEmpty else { return }
+        if let audioPlayer {
+            trackIds.formUnion(audioPlayer.mirror.compactMap(\.track.trackId))
+            trackIds.formUnion(audioPlayer.unmirroredTracks.values.compactMap(\.trackId))
+        }
+        if let currentPlaylist {
+            trackIds.formUnion(currentPlaylist.tracks.compactMap(\.trackId))
+        }
+        for playlist in playlists where !playlist.tracks.isEmpty {
+            trackIds.formUnion(playlist.tracks.compactMap(\.trackId))
+        }
+        return trackIds
+    }
 
+    private func applyRelocatedTracks(for trackIds: Set<Int64>) {
         let relocatedTracks = libraryManager?.databaseManager.getTracks(byIds: Array(trackIds)) ?? []
         let tracksById = Dictionary(uniqueKeysWithValues: relocatedTracks.compactMap { track in
             track.trackId.map { ($0, track) }
@@ -38,6 +99,26 @@ extension PlaylistManager {
             relocatedTrack.albumArtworkData = currentTrack.albumArtworkData
             relocatedTrack.albumArtworkThumbnail = currentTrack.albumArtworkThumbnail
             audioPlayer?.currentTrack = relocatedTrack
+        }
+        audioPlayer?.updateMirroredTracks(using: tracksById)
+
+        if var activePlaylist = currentPlaylist, !activePlaylist.tracks.isEmpty {
+            reconcileTracks(&activePlaylist.tracks, using: tracksById)
+            currentPlaylist = activePlaylist
+        }
+        for playlistIndex in playlists.indices where !playlists[playlistIndex].tracks.isEmpty {
+            reconcileTracks(&playlists[playlistIndex].tracks, using: tracksById)
+        }
+    }
+
+    private func reconcileTracks(_ tracks: inout [Track], using tracksById: [Int64: Track]) {
+        for index in tracks.indices {
+            let existing = tracks[index]
+            guard let trackId = existing.trackId,
+                  var relocatedTrack = tracksById[trackId] else { continue }
+            relocatedTrack.albumArtworkData = existing.albumArtworkData
+            relocatedTrack.albumArtworkThumbnail = existing.albumArtworkThumbnail
+            tracks[index] = relocatedTrack
         }
     }
 

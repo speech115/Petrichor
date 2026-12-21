@@ -8,26 +8,6 @@
 import Foundation
 
 extension LibraryManager {
-    internal struct BookmarkUpdate: Sendable {
-        let folderId: Int64
-        let path: String
-        let data: Data
-    }
-
-    internal struct FolderResolutionOutcome: Sendable {
-        let folder: Folder
-        var bookmarkUpdate: BookmarkUpdate?
-        var relocatedName: String?
-        var failedRelocationName: String?
-        let accessible: Bool
-    }
-
-    internal struct FolderResolutionContext: Sendable {
-        let databaseManager: DatabaseManager
-        let securityScopedFolderStore: SecurityScopedFolderStore
-        let expectedGeneration: UInt64
-    }
-
     nonisolated internal static func resolveAllLibraryFolders(
         _ dbFolders: [Folder],
         context: FolderResolutionContext
@@ -35,7 +15,7 @@ extension LibraryManager {
         var outcomes: [FolderResolutionOutcome] = []
         outcomes.reserveCapacity(dbFolders.count)
         for folder in dbFolders {
-            guard !Task.isCancelled else { return [] }
+            guard !Task.isCancelled else { return outcomes }
             outcomes.append(resolveLibraryFolder(folder, context: context))
         }
         return outcomes
@@ -86,27 +66,53 @@ extension LibraryManager {
             return
         }
 
-        let db = databaseManager
-        let store = securityScopedFolderStore
+        let context = FolderResolutionContext(
+            databaseManager: databaseManager,
+            securityScopedFolderStore: securityScopedFolderStore,
+            expectedGeneration: expectedGeneration
+        )
         folderAccessResolutionTask = Task(priority: .userInitiated) { @MainActor [weak self] in
-            // Serialize behind any previous pass so two concurrent loads cannot race `relocateFolder`.
-            await previousTask?.value
-            guard !Task.isCancelled, let self, self.folderAccessResolutionID == currentID else { return }
-            let freshFolders = previousTask == nil ? initialFolders : db.getAllFolders()
-            guard !freshFolders.isEmpty else { return }
-            let context = FolderResolutionContext(
-                databaseManager: db,
-                securityScopedFolderStore: store,
-                expectedGeneration: expectedGeneration
+            await self?.runFolderAccessResolution(
+                currentID: currentID, previousTask: previousTask, context: context, initialFolders: initialFolders
             )
-            let outcomes = await Self.resolveAllLibraryFolders(freshFolders, context: context)
-            guard !Task.isCancelled, self.folderAccessResolutionID == currentID else { return }
-            self.applyFolderResolutionOutcomes(outcomes)
         }
+    }
+
+    private func runFolderAccessResolution(
+        currentID: UInt64,
+        previousTask: Task<Void, Never>?,
+        context: FolderResolutionContext,
+        initialFolders: [Folder]
+    ) async {
+        defer {
+            if folderAccessResolutionID == currentID {
+                folderAccessResolutionTask = nil
+            }
+        }
+        // Serialize behind any previous pass so two concurrent loads cannot race `relocateFolder`.
+        await previousTask?.value
+        guard !Task.isCancelled, folderAccessResolutionID == currentID else { return }
+        let freshFolders = previousTask == nil ? initialFolders : context.databaseManager.getAllFolders()
+        guard !freshFolders.isEmpty else { return }
+        let outcomes = await Self.resolveAllLibraryFolders(freshFolders, context: context)
+        await onDidResolveFoldersForTesting?()
+        guard !Task.isCancelled, folderAccessResolutionID == currentID else {
+            recordCancelledRelocationsIfNeeded(from: outcomes)
+            return
+        }
+        applyFolderResolutionOutcomes(outcomes)
+    }
+
+    private func recordCancelledRelocationsIfNeeded(from outcomes: [FolderResolutionOutcome]) {
+        let relocatedByCancelledTask = outcomes.compactMap(\.relocatedName)
+        guard !relocatedByCancelledTask.isEmpty else { return }
+        hasPendingRelocationInvalidation = true
+        pendingRelocatedFolderNames.append(contentsOf: relocatedByCancelledTask)
     }
 
     private func applyFolderResolutionOutcomes(_ outcomes: [FolderResolutionOutcome]) {
         let activeIDs = Set(folders.compactMap(\.id))
+        let previousPathsByID = folderPathsByID(folders)
         var resolvedFolders: [Folder] = []
         var bookmarkUpdates: [BookmarkUpdate] = []
         var relocatedFolderNames: [String] = []
@@ -127,21 +133,55 @@ extension LibraryManager {
             }
         }
 
+        let hasPathDelta = hasFolderPathDelta(previousPathsByID: previousPathsByID, resolved: resolvedFolders)
         if activeIDs == Set(resolvedFolders.compactMap(\.id)) {
             folders = resolvedFolders
         }
-        notifyRelocatedFolders(relocatedFolderNames)
-        invalidateCachesAfterRelocationIfNeeded(relocatedFolderNames)
+        finalizeFolderResolution(
+            relocatedFolderNames: relocatedFolderNames,
+            hasPathDelta: hasPathDelta,
+            bookmarkUpdates: bookmarkUpdates
+        )
+    }
+
+    private func folderPathsByID(_ list: [Folder]) -> [Int64: String] {
+        Dictionary(
+            uniqueKeysWithValues: list.compactMap { folder in
+                folder.id.map { ($0, folder.url.standardizedFileURL.path) }
+            }
+        )
+    }
+
+    private func hasFolderPathDelta(previousPathsByID: [Int64: String], resolved: [Folder]) -> Bool {
+        resolved.contains { folder in
+            guard let id = folder.id, let oldPath = previousPathsByID[id] else { return false }
+            return oldPath != folder.url.standardizedFileURL.path
+        }
+    }
+
+    private func finalizeFolderResolution(
+        relocatedFolderNames: [String],
+        hasPathDelta: Bool,
+        bookmarkUpdates: [BookmarkUpdate]
+    ) {
+        let allRelocatedNames = pendingRelocatedFolderNames + relocatedFolderNames
+        let needsInvalidation = !allRelocatedNames.isEmpty || hasPathDelta || hasPendingRelocationInvalidation
+        hasPendingRelocationInvalidation = false
+        pendingRelocatedFolderNames.removeAll()
+        notifyRelocatedFolders(allRelocatedNames)
+        if needsInvalidation {
+            invalidateCachesAfterRelocation()
+        }
         persistBookmarkUpdates(bookmarkUpdates)
     }
 
-    private func invalidateCachesAfterRelocationIfNeeded(_ relocatedFolderNames: [String]) {
-        guard !relocatedFolderNames.isEmpty else { return }
+    private func invalidateCachesAfterRelocation() {
         tracks = []
         libraryRevision += 1
+        let shouldReloadDiscover = !discoverTracks.isEmpty || discoverLoadTask != nil
         discoverLoadTask?.cancel()
         discoverLoadTask = nil
-        if !discoverTracks.isEmpty {
+        if shouldReloadDiscover {
             discoverTracks = []
             Task { await loadDiscoverTracks() }
         }
@@ -149,9 +189,8 @@ extension LibraryManager {
         updateSearchResults()
         refreshEntities()
         if let playlistManager = AppCoordinator.shared?.playlistManager {
-            playlistManager.loadPlaylists()
+            playlistManager.reconcileRelocatedTracks(reloadingInterruptedLoads: true)
             playlistManager.updateSmartPlaylists()
-            playlistManager.reconcileRelocatedTracks()
         }
         NotificationCenter.default.post(name: .libraryDataDidChange, object: nil)
     }
@@ -172,7 +211,6 @@ extension LibraryManager {
 
     private func notifyRelocatedFolders(_ relocatedFolderNames: [String]) {
         guard !relocatedFolderNames.isEmpty else { return }
-        AppCoordinator.shared?.playlistManager.reconcileRelocatedTracks()
         let message = relocatedFolderNames.count == 1
             ? String(localized: "Updated the location of '\(relocatedFolderNames[0])'")
             : String(localized: "Updated the locations of \(relocatedFolderNames.count) music folders")

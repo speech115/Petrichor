@@ -79,12 +79,14 @@ extension LibraryManager {
     }
 
     private func applyRelocatedFolder(_ folder: Folder, to url: URL, bookmark: Data) async throws -> Folder {
+        try Task.checkCancellation()
         let relocated = try databaseManager.relocateFolder(folder, to: url, bookmarkData: bookmark)
         await MainActor.run {
             if let index = folders.firstIndex(where: { $0.id == folder.id }) {
                 folders[index] = relocated
             }
-            AppCoordinator.shared?.playlistManager.reconcileRelocatedTracks()
+            libraryRevision += 1
+            AppCoordinator.shared?.playlistManager.reconcileRelocatedTracks(reloadingInterruptedLoads: true)
             NotificationManager.shared.addMessage(
                 .info,
                 String(localized: "Updated the location of '\(relocated.name)'")

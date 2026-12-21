@@ -57,6 +57,26 @@ internal final class SecurityScopedFolderStore: @unchecked Sendable {
 
 @MainActor
 class LibraryManager: ObservableObject {
+    internal struct BookmarkUpdate: Sendable {
+        let folderId: Int64
+        let path: String
+        let data: Data
+    }
+
+    internal struct FolderResolutionOutcome: Sendable {
+        let folder: Folder
+        var bookmarkUpdate: BookmarkUpdate?
+        var relocatedName: String?
+        var failedRelocationName: String?
+        let accessible: Bool
+    }
+
+    internal struct FolderResolutionContext: Sendable {
+        let databaseManager: DatabaseManager
+        let securityScopedFolderStore: SecurityScopedFolderStore
+        let expectedGeneration: UInt64
+    }
+
     @Published var tracks: [Track] = []
     /// Bumped on every reassignment of `tracks`. Screens subscribe to this
     /// instead of comparing the whole track array (thousands of id
@@ -118,6 +138,10 @@ class LibraryManager: ObservableObject {
     nonisolated internal let securityScopedFolderStore = SecurityScopedFolderStore()
     internal var folderAccessResolutionTask: Task<Void, Never>?
     internal var folderAccessResolutionID: UInt64 = 0
+    internal var isFolderAccessResolutionPending: Bool { folderAccessResolutionTask != nil }
+    internal var hasPendingRelocationInvalidation = false
+    internal var pendingRelocatedFolderNames: [String] = []
+    internal var onDidResolveFoldersForTesting: (@MainActor () async -> Void)?
     internal var lastReconciliationCompletedAt: ContinuousClock.Instant?
     internal var pendingLibraryReload: DispatchWorkItem?
     /// Serializes launch/foreground reconciliation. Scene-phase transitions can
@@ -235,6 +259,8 @@ class LibraryManager: ObservableObject {
     func resetAllData() async throws {
         folderAccessResolutionTask?.cancel()
         folderAccessResolutionTask = nil
+        hasPendingRelocationInvalidation = false
+        pendingRelocatedFolderNames.removeAll()
         securityScopedFolderStore.advanceLoadGeneration()
         releaseSecurityScopedAccess { _ in true }
         try databaseManager.resetDatabase()

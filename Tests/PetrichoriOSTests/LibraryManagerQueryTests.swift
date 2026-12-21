@@ -140,6 +140,7 @@ struct LibraryManagerQueryTests {
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: new.path)
 
         let library = LibraryManager(databaseManager: database, deferLaunchWork: true)
+        await library.awaitFolderAccessResolution()
 
         #expect(library.folders.map(\.name) == ["Old"])
         #expect(database.getAllFolders().map(\.name) == ["Old"])
