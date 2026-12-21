@@ -27,6 +27,7 @@ struct PlayerProgressBar: View {
         HStack(spacing: 6) {
             if isExpanded, duration > 0 {
                 timeLabel(HelperUtils.formattedDuration(displayedTime))
+                    .accessibilityIdentifier("FloatingPlayerElapsedTime")
             }
 
             GeometryReader { geometry in
@@ -46,6 +47,7 @@ struct PlayerProgressBar: View {
                     seek(to: location.x, width: geometry.size.width)
                 }
             }
+            .accessibilityIdentifier("FloatingPlayerProgressBar")
 
             if isExpanded, duration > 0 {
                 timeLabel("-" + HelperUtils.formattedDuration(max(duration - displayedTime, 0)))

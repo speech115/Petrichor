@@ -19,6 +19,7 @@ import os
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -144,6 +145,44 @@ def element_bounds(el: dict) -> tuple[float, float, float, float] | None:
     )
 
 
+def screenshot_scale_factors(state: dict, window_w: float, window_h: float) -> tuple[float, float]:
+    ss_size = state.get("screenshot_size")
+    if isinstance(ss_size, dict) and window_w > 0.0 and window_h > 0.0:
+        ss_w = float(ss_size.get("width") or 0.0)
+        ss_h = float(ss_size.get("height") or 0.0)
+        if ss_w > 0.0 and ss_h > 0.0:
+            return (ss_w / window_w, ss_h / window_h)
+    return (1.0, 1.0)
+
+
+def element_screenshot_bounds(
+    el: dict,
+    state: dict,
+    window_x: float,
+    window_y: float,
+    window_w: float,
+    window_h: float,
+) -> tuple[float, float, float, float] | None:
+    sf = el.get("screenshot_frame")
+    if isinstance(sf, dict):
+        return (
+            float(sf.get("x", 0.0)),
+            float(sf.get("y", 0.0)),
+            float(sf.get("width", 0.0)),
+            float(sf.get("height", 0.0)),
+        )
+    bb = element_bounds(el)
+    if bb is None:
+        return None
+    scale_x, scale_y = screenshot_scale_factors(state, window_w, window_h)
+    return (
+        (bb[0] - window_x) * scale_x,
+        (bb[1] - window_y) * scale_y,
+        bb[2] * scale_x,
+        bb[3] * scale_y,
+    )
+
+
 def collect_table_bounds(state: dict) -> list[tuple[float, float, float, float]]:
     """Collect bounding boxes of all AXTable/AXRow containers so child texts are excluded."""
     container_roles = {"axtable", "axrow", "table", "row"}
@@ -182,6 +221,7 @@ def find_element(
     max_y: float | None = None,
     exclude_token: str | None = None,
     require_token: bool = True,
+    require_enabled: bool = False,
     exclude_rects: list[tuple[float, float, float, float]] | None = None,
 ) -> dict | None:
     elements = state.get("elements") or []
@@ -192,6 +232,8 @@ def find_element(
             if require_token and not token:
                 continue
             if exclude_token and token and str(token) == exclude_token:
+                continue
+            if require_enabled and el.get("enabled") is False:
                 continue
             role = (el.get("role") or "").lower()
             if roles and role not in roles:
@@ -303,38 +345,221 @@ def sanitize_plist_for_e2e(plist_path: Path, color_mode: str) -> None:
         plistlib.dump(data, f)
 
 
-def prepare_isolated_home(home_dir: Path, seed_home: Path | None, bundle_id: str, color_mode: str) -> Path:
-    app_support = home_dir / "Library/Application Support" / bundle_id
-    prefs_dir = home_dir / "Library/Preferences"
-    app_support.mkdir(parents=True, exist_ok=True)
-    prefs_dir.mkdir(parents=True, exist_ok=True)
+def paths_overlap(a: Path, b: Path) -> bool:
+    ra, rb = a.resolve(), b.resolve()
+    anc_a = [ra, *ra.parents]
+    anc_b = [rb, *rb.parents]
+    norm_a = {os.path.normcase(str(p)).casefold() for p in anc_a}
+    norm_b = {os.path.normcase(str(p)).casefold() for p in anc_b}
+    if os.path.normcase(str(ra)).casefold() in norm_b or os.path.normcase(str(rb)).casefold() in norm_a:
+        return True
+    if rb.exists():
+        for p in anc_a:
+            if p.exists() and os.path.samefile(p, rb):
+                return True
+    if ra.exists():
+        for p in anc_b:
+            if p.exists() and os.path.samefile(ra, p):
+                return True
+    return False
 
-    target_db_name = "petrichor-debug.db" if bundle_id.endswith(".debug") else "petrichor.db"
+
+def iter_seed_entries(root: Path, *, ancestors: set[tuple[int, int]] | None = None) -> list[Path]:
+    """Walk `root` via os.scandir following symlinks with ancestor-stack cycle detection."""
+    if ancestors is None:
+        ancestors = set()
+    st = root.stat()
+    key = (st.st_dev, st.st_ino)
+    if key in ancestors:
+        return []
+    ancestors.add(key)
+    entries: list[Path] = []
+    try:
+        with os.scandir(root) as it:
+            for entry in it:
+                p = Path(entry.path)
+                entries.append(p)
+                if entry.is_dir(follow_symlinks=True):
+                    entries.extend(iter_seed_entries(p, ancestors=ancestors))
+                else:
+                    entry_st = entry.stat(follow_symlinks=True)
+                    if not stat.S_ISREG(entry_st.st_mode):
+                        raise shutil.SpecialFileError(f"seed_home entry ({p}) is not a regular file")
+    finally:
+        ancestors.remove(key)
+    return entries
+
+
+def copy_tree_no_cycles(src: Path, dst: Path, *, ancestors: set[tuple[int, int]] | None = None) -> None:
+    """Copy `src` to `dst` following symlinks using ancestor-stack cycle detection."""
+    if ancestors is None:
+        ancestors = set()
+    st = src.stat()
+    key = (st.st_dev, st.st_ino)
+    if key in ancestors:
+        return
+    ancestors.add(key)
+    try:
+        dst.mkdir(parents=True, exist_ok=True)
+        with os.scandir(src) as it:
+            for entry in it:
+                entry_path = Path(entry.path)
+                if entry.is_dir(follow_symlinks=True):
+                    copy_tree_no_cycles(entry_path, dst / entry.name, ancestors=ancestors)
+                else:
+                    shutil.copy2(entry_path, dst / entry.name)
+        shutil.copystat(src, dst)
+    finally:
+        ancestors.remove(key)
+
+
+def prepare_isolated_home(home_dir: Path, seed_home: Path | None, bundle_id: str, color_mode: str) -> Path:
+    lib_dir = home_dir / "Library"
+    app_support_root = lib_dir / "Application Support"
+    app_support = app_support_root / bundle_id
+    prefs_dir = lib_dir / "Preferences"
+    plist_path = prefs_dir / f"{bundle_id}.plist"
+    if (
+        home_dir.is_symlink()
+        or lib_dir.is_symlink()
+        or app_support_root.is_symlink()
+        or prefs_dir.is_symlink()
+        or plist_path.is_symlink()
+    ):
+        raise ValueError(f"isolated_home ({home_dir}) must not be or contain symlinks")
+    if app_support_root.exists() and any(p.is_symlink() for p in app_support_root.rglob("*")):
+        raise ValueError(f"isolated_home ({home_dir}) must not contain symlinks inside Application Support")
+
+    source_support_candidates: list[Path] = []
+    source_plist_candidates: list[Path] = []
     if seed_home is not None:
+        raw_seed_home = seed_home
+        seed_home = seed_home.resolve(strict=True)
+        if not seed_home.is_dir():
+            raise NotADirectoryError(f"seed_home ({seed_home}) is not a directory")
+        seed_lib = seed_home / "Library"
+        seed_app_support = seed_home / "Library/Application Support"
+        seed_prefs = seed_home / "Library/Preferences"
+        overlap_pairs: list[tuple[Path, Path]] = [
+            (raw_seed_home, home_dir),
+            (seed_home, home_dir),
+            (seed_home, app_support_root),
+            (seed_home, prefs_dir),
+        ]
+        for parent_dir in (seed_lib, seed_app_support, seed_prefs):
+            if parent_dir.is_symlink() or parent_dir.exists():
+                resolved_parent = parent_dir.resolve(strict=True)
+                if not resolved_parent.is_dir():
+                    raise NotADirectoryError(f"seed_home parent ({parent_dir}) is not a directory")
+                overlap_pairs.extend([
+                    (parent_dir, app_support_root),
+                    (parent_dir, prefs_dir),
+                    (resolved_parent, app_support_root),
+                    (resolved_parent, prefs_dir),
+                ])
         source_support_candidates = [
             seed_home / "Library/Application Support" / bundle_id,
             seed_home / "Library/Application Support/org.Petrichor",
             seed_home / "Library/Application Support/org.Petrichor.debug",
         ]
+        source_plist_candidates = [
+            seed_home / "Library/Preferences" / plist_name
+            for plist_name in (f"{bundle_id}.plist", "org.Petrichor.plist", "org.Petrichor.debug.plist")
+        ]
         for src in source_support_candidates:
-            if src.exists():
-                shutil.copytree(src, app_support, dirs_exist_ok=True)
-                for alt_db in ("petrichor.db", "petrichor-debug.db"):
-                    if alt_db != target_db_name and (app_support / alt_db).exists() and not (app_support / target_db_name).exists():
-                        for suffix in ("", "-wal", "-shm"):
-                            src_file = app_support / f"{alt_db}{suffix}"
-                            if src_file.exists():
-                                shutil.copy2(src_file, app_support / f"{target_db_name}{suffix}")
-                break
+            if src.exists() or src.is_symlink():
+                src_real = src.resolve(strict=True)
+                if not src_real.is_dir():
+                    raise NotADirectoryError(f"seed_home support path ({src}) is not a directory")
+                overlap_pairs.extend([
+                    (src, app_support_root),
+                    (src, prefs_dir),
+                    (src_real, app_support_root),
+                    (src_real, prefs_dir),
+                ])
+                for entry in iter_seed_entries(src):
+                    entry_real = entry.resolve(strict=True)
+                    overlap_pairs.extend([
+                        (entry_real, app_support_root),
+                        (entry_real, prefs_dir),
+                    ])
+        selected_src_plist: Path | None = None
+        for src_plist in source_plist_candidates:
+            if src_plist.exists() or src_plist.is_symlink():
+                plist_real = src_plist.resolve(strict=True)
+                if plist_real.is_dir():
+                    raise IsADirectoryError(f"seed_home plist ({src_plist}) is a directory")
+                if not stat.S_ISREG(plist_real.stat().st_mode):
+                    raise shutil.SpecialFileError(f"seed_home plist ({src_plist}) is not a regular file")
+                if selected_src_plist is None:
+                    with plist_real.open("rb") as fh:
+                        plistlib.load(fh)
+                    selected_src_plist = plist_real
+                overlap_pairs.extend([
+                    (src_plist, app_support_root),
+                    (src_plist, prefs_dir),
+                    (plist_real, app_support_root),
+                    (plist_real, prefs_dir),
+                ])
+        for a, b in overlap_pairs:
+            if paths_overlap(a, b):
+                raise ValueError(f"seed_home ({seed_home}) and isolated_home ({home_dir}) must not overlap")
 
-        for plist_name in (f"{bundle_id}.plist", "org.Petrichor.plist", "org.Petrichor.debug.plist"):
-            src_plist = seed_home / "Library/Preferences" / plist_name
-            if src_plist.exists():
-                shutil.copy2(src_plist, prefs_dir / f"{bundle_id}.plist")
-                break
+    lib_dir.mkdir(parents=True, exist_ok=True)
+    staging_root = Path(tempfile.mkdtemp(dir=lib_dir, prefix=".app_support_staging_"))
+    staging_app = staging_root / bundle_id
+    staging_app.mkdir(parents=True, exist_ok=True)
+    staging_plist = staging_root / f"{bundle_id}.plist"
+    target_db_name = "petrichor-debug.db" if bundle_id.endswith(".debug") else "petrichor.db"
 
-    plist_path = prefs_dir / f"{bundle_id}.plist"
-    sanitize_plist_for_e2e(plist_path, color_mode)
+    swapped_ok = False
+    app_support_existed = app_support_root.exists()
+    backup_app = staging_root / ".backup_app_support"
+    backup_plist = staging_root / ".backup_plist"
+    try:
+        if seed_home is not None:
+            for src in source_support_candidates:
+                if src.exists():
+                    copy_tree_no_cycles(src, staging_app)
+                    for alt_db in ("petrichor.db", "petrichor-debug.db"):
+                        if alt_db != target_db_name and (staging_app / alt_db).exists() and not (staging_app / target_db_name).exists():
+                            for suffix in ("", "-wal", "-shm"):
+                                src_file = staging_app / f"{alt_db}{suffix}"
+                                if src_file.exists():
+                                    shutil.copy2(src_file, staging_app / f"{target_db_name}{suffix}")
+                    break
+
+            for src_plist in source_plist_candidates:
+                if src_plist.exists():
+                    shutil.copy2(src_plist, staging_plist)
+                    break
+
+        sanitize_plist_for_e2e(staging_plist, color_mode)
+
+        prefs_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            if app_support_existed:
+                app_support_root.replace(backup_app)
+            if plist_path.exists():
+                plist_path.replace(backup_plist)
+            app_support_root.mkdir(parents=True, exist_ok=True)
+            staging_app.replace(app_support)
+            staging_plist.replace(plist_path)
+            swapped_ok = True
+        except BaseException:
+            if backup_app.exists():
+                if app_support_root.exists():
+                    shutil.rmtree(app_support_root, ignore_errors=True)
+                backup_app.replace(app_support_root)
+            elif not app_support_existed and app_support_root.exists():
+                shutil.rmtree(app_support_root, ignore_errors=True)
+            if backup_plist.exists():
+                plist_path.unlink(missing_ok=True)
+                backup_plist.replace(plist_path)
+            raise
+    finally:
+        if swapped_ok or (not backup_app.exists() and not backup_plist.exists()):
+            shutil.rmtree(staging_root, ignore_errors=True)
     return plist_path
 
 
@@ -404,7 +629,8 @@ def capture_window_scroll_video(
     return str(out_mp4)
 
 
-def player_bar_y_band(state: dict, window_y: float, window_height: float) -> tuple[float, float]:
+def player_bar_geometry(state: dict, window_y: float, window_height: float) -> tuple[float, float, float | None]:
+    """Return floating player bar (min_y, max_y, play_x). Note PlayerView puts transport left and PlayerLCD right of play_x."""
     pause_or_play = find_element(
         state,
         ["Pause Playback", "Play", "Пауза", "Воспроизвести"],
@@ -416,39 +642,79 @@ def player_bar_y_band(state: dict, window_y: float, window_height: float) -> tup
     if pause_or_play is not None:
         bounds = element_bounds(pause_or_play)
         if bounds is not None:
-            play_y = bounds[1]
-            return (max(window_y, play_y - 36.0), play_y + 44.0)
-    return (window_y + window_height * 0.72, window_y + window_height)
+            play_x, play_y = bounds[0], bounds[1]
+            return (max(window_y, play_y - 36.0), play_y + 44.0, play_x)
+    return (window_y + window_height * 0.72, window_y + window_height, None)
+
+
+def player_bar_y_band(state: dict, window_y: float, window_height: float) -> tuple[float, float]:
+    bar_min_y, bar_max_y, _ = player_bar_geometry(state, window_y, window_height)
+    return (bar_min_y, bar_max_y)
+
+
+def find_player_bar_element_by_id(
+    state: dict,
+    ident: str,
+    min_y: float,
+    max_y: float,
+    min_x: float,
+) -> dict | None:
+    for el in state.get("elements") or []:
+        el_id = str(
+            el.get("automation_id") or el.get("identifier") or el.get("accessibility_identifier") or ""
+        ).strip()
+        if el_id != ident:
+            continue
+        bounds = element_bounds(el)
+        if bounds is None or bounds[1] < min_y or bounds[1] > max_y or bounds[0] <= min_x:
+            continue
+        return el
+    return None
 
 
 def extract_player_bar_elapsed_seconds(
     state: dict,
     min_y: float,
     *,
-    max_y: float | None = None,
-    exclude_rects: list[tuple[float, float, float, float]] | None = None,
+    max_y: float,
+    min_x: float,
 ) -> float | None:
-    matches: list[tuple[float, float, float]] = []
-    for el in state.get("elements") or []:
-        role = (el.get("role") or "").lower()
-        if role in TABLE_ROLES:
-            continue
-        bounds = element_bounds(el)
-        if bounds is None or bounds[1] < min_y:
-            continue
-        if max_y is not None and bounds[1] > max_y:
-            continue
-        if exclude_rects and bounds_inside_any(bounds, exclude_rects):
-            continue
-        for key in ("label", "value"):
-            raw = str(el.get(key) or "").strip()
-            if m := TIME_LABEL_RE.match(raw):
-                matches.append((bounds[0], bounds[1], float(int(m.group(1)) * 60 + int(m.group(2)))))
-                break
-    if not matches:
+    el = find_player_bar_element_by_id(state, "FloatingPlayerElapsedTime", min_y, max_y, min_x)
+    if el is None:
         return None
-    matches.sort(key=lambda item: (item[0], item[1]))
-    return matches[0][2]
+    for key in ("label", "value"):
+        raw = str(el.get(key) or "").strip()
+        if m := TIME_LABEL_RE.match(raw):
+            return float(int(m.group(1)) * 60 + int(m.group(2)))
+    return None
+
+
+def find_floating_player_track_title(
+    state: dict,
+    min_y: float,
+    max_y: float,
+    min_x: float,
+) -> dict | None:
+    return find_player_bar_element_by_id(state, "FloatingPlayerTrackTitle", min_y, max_y, min_x)
+
+
+def player_bar_hover_coords(
+    state: dict,
+    window_x: float,
+    window_y: float,
+    window_w: float,
+    window_h: float,
+) -> tuple[float, float]:
+    bar_min_y, bar_max_y, play_x = player_bar_geometry(state, window_y, window_h)
+    min_x = play_x if play_x is not None else window_x
+    scale_x, scale_y = screenshot_scale_factors(state, window_w, window_h)
+    bar_el = find_player_bar_element_by_id(state, "FloatingPlayerProgressBar", bar_min_y, bar_max_y, min_x)
+    if bar_el is not None and (sf := element_screenshot_bounds(bar_el, state, window_x, window_y, window_w, window_h)) is not None:
+        return (sf[0] + sf[2] * 0.5, sf[1] + sf[3] * 0.5)
+    title_el = find_floating_player_track_title(state, bar_min_y, bar_max_y, min_x)
+    if title_el is not None and (sf := element_screenshot_bounds(title_el, state, window_x, window_y, window_w, window_h)) is not None:
+        return (sf[0] + sf[2] * 0.5, sf[1] + sf[3] + 14.0 * scale_y)
+    return (window_w * 0.5 * scale_x, (window_h - 32.0) * scale_y)
 
 
 def start_track_and_verify_playback(
@@ -461,15 +727,29 @@ def start_track_and_verify_playback(
     window_height: float,
 ) -> str:
     state = snapshot_window(pid, wid, session)
-    row_el = find_element(state, [""], roles={"axrow", "axcell", "row", "cell"}, exact=False, min_x=content_min_x)
-    track_label = ""
+    bar_min_y, _ = player_bar_y_band(state, window_y, window_height)
+    row_el = find_element(
+        state,
+        [""],
+        roles={"axrow", "axcell", "row", "cell"},
+        exact=False,
+        min_x=content_min_x,
+        max_y=bar_min_y,
+    )
     if row_el is not None:
-        track_label = str(row_el.get("label") or row_el.get("value") or "").strip()
         run_cua("double_click", {"element_token": str(row_el["element_token"]), "session": session})
     else:
-        play_el = find_element(state, ["Play"], roles={"axbutton", "button"}, exact=True, min_x=content_min_x)
+        play_el = find_element(
+            state,
+            ["Play"],
+            roles={"axbutton", "button"},
+            exact=True,
+            min_x=content_min_x,
+            max_y=bar_min_y,
+            require_enabled=True,
+        )
         if play_el is None:
-            raise RuntimeError("Stage 'playback_start' failed: neither track row nor Play button found in content pane")
+            raise RuntimeError("Stage 'playback_start' failed: neither track row nor enabled Play button found in content pane")
         run_cua("click", {"element_token": str(play_el["element_token"]), "session": session})
 
     time.sleep(1.2)
@@ -482,7 +762,15 @@ def start_track_and_verify_playback(
     )
     if pause_el is None:
         raise RuntimeError("Stage 'playback_start' failed: Pause Playback control did not appear")
-    _ = player_bar_y_band(after, window_y, window_height)
+    after_min_y, after_max_y, play_x = player_bar_geometry(after, window_y, window_height)
+    if play_x is None:
+        raise RuntimeError("Stage 'playback_start' failed: Play/Pause button missing for player bar geometry")
+    title_el = find_floating_player_track_title(after, after_min_y, after_max_y, play_x)
+    if title_el is None:
+        raise RuntimeError("Stage 'playback_start' failed: FloatingPlayerTrackTitle missing in player bar")
+    track_label = str(title_el.get("label") or title_el.get("value") or "").strip()
+    if not track_label:
+        raise RuntimeError("Stage 'playback_start' failed: FloatingPlayerTrackTitle label is empty")
     return track_label
 
 
@@ -607,32 +895,35 @@ def verify_relaunch_restore(
             f"Stage 'relaunch_restore' failed: trackPath mismatch ({restored_after.get('currentTrackPath')} != {saved_path})"
         )
 
-    table_rects = collect_table_bounds(restored_state)
-    bar_min_y, bar_max_y = player_bar_y_band(restored_state, window_y, window_height)
+    bar_min_y, bar_max_y, play_x = player_bar_geometry(restored_state, window_y, window_height)
+    if play_x is None:
+        raise RuntimeError("Stage 'relaunch_restore' failed: Play/Pause button missing for player bar geometry")
     ui_state_after = read_saved_playback_ui_state(plist_path)
     ui_title = str((ui_state_after or {}).get("trackTitle") or "").strip()
     expected_stem = Path(str(saved_path)).stem if saved_path else ""
-    ui_needle = ui_title or started_label or expected_stem
-    if ui_needle and find_element(
-        restored_state,
-        [ui_needle],
-        exclude_roles=TABLE_ROLES,
-        exact=False,
-        min_y=bar_min_y,
-        max_y=bar_max_y,
-        require_token=False,
-        exclude_rects=table_rects,
-    ) is None:
+    if started_label and ui_title and started_label.strip().casefold() != ui_title.strip().casefold():
         raise RuntimeError(
-            f"Stage 'relaunch_restore' failed: floating player bar (y in [{bar_min_y:.0f}, {bar_max_y:.0f}]) "
-            f"missing restored track '{ui_needle}'"
+            f"Stage 'relaunch_restore' failed: SavedPlaybackUIState.trackTitle '{ui_title}' != started '{started_label}'"
+        )
+    expected_title = (started_label or expected_stem or ui_title).strip()
+    title_el = find_floating_player_track_title(restored_state, bar_min_y, bar_max_y, play_x)
+    if title_el is None:
+        raise RuntimeError(
+            f"Stage 'relaunch_restore' failed: FloatingPlayerTrackTitle missing in player bar "
+            f"(y in [{bar_min_y:.0f}, {bar_max_y:.0f}], x>{play_x:.0f})"
+        )
+    actual_title = str(title_el.get("label") or title_el.get("value") or "").strip()
+    if expected_title and actual_title.casefold() != expected_title.casefold():
+        raise RuntimeError(
+            f"Stage 'relaunch_restore' failed: FloatingPlayerTrackTitle "
+            f"'{actual_title}' != expected '{expected_title}'"
         )
 
     if not hover_ok:
         raise RuntimeError("Stage 'relaunch_restore' failed: progress bar cursor hover failed")
 
     ui_elapsed = extract_player_bar_elapsed_seconds(
-        restored_state, bar_min_y, max_y=bar_max_y, exclude_rects=table_rects
+        restored_state, bar_min_y, max_y=bar_max_y, min_x=play_x
     )
     if ui_elapsed is None:
         raise RuntimeError(
@@ -649,6 +940,78 @@ def verify_relaunch_restore(
     restored_pos = float(restored_after.get("playbackPosition") or 0.0)
     if abs(restored_pos - saved_pos) > 3.0:
         raise RuntimeError(f"Stage 'relaunch_restore' failed: saved position drifted ({restored_pos:.2f}s vs {saved_pos:.2f}s)")
+
+
+def navigate_to_scroll_or_playback_view(
+    pid: int,
+    wid: int,
+    session: str,
+    *,
+    window_x: float,
+    window_y: float,
+    window_height: float,
+    require_playback: bool,
+) -> float:
+    """Navigate to built-in Discover (with Albums/Favorites fallback if empty)."""
+    state, content_min_x = click_required(
+        pid,
+        wid,
+        session,
+        "return_to_discover",
+        ["Discover", "Открытия"],
+        expected_content=["Discover", "Открытия"],
+        window_x=window_x,
+        wait_s=1.0,
+    )
+    empty_discover = find_element(
+        state,
+        ["No undiscovered tracks", "Нет неизученных треков"],
+        exact=False,
+        min_x=content_min_x,
+        require_token=False,
+    )
+    if require_playback:
+        bar_min_y, _ = player_bar_y_band(state, window_y, window_height)
+        has_row = find_element(
+            state,
+            [""],
+            roles={"axrow", "axcell", "row", "cell"},
+            exact=False,
+            min_x=content_min_x,
+            max_y=bar_min_y,
+        )
+        has_play = find_element(
+            state,
+            ["Play"],
+            roles={"axbutton", "button"},
+            exact=True,
+            min_x=content_min_x,
+            max_y=bar_min_y,
+            require_enabled=True,
+        )
+        if empty_discover is not None or (has_row is None and has_play is None):
+            _, content_min_x = click_required(
+                pid,
+                wid,
+                session,
+                "fallback_favorites_playback",
+                ["Favorite Songs", "Любимые песни", "Favorites"],
+                expected_content=["Favorite Songs", "Любимые песни"],
+                window_x=window_x,
+                wait_s=1.0,
+            )
+    elif empty_discover is not None or find_content_scroll_target(state, min_x=content_min_x) is None:
+        _, content_min_x = click_required(
+            pid,
+            wid,
+            session,
+            "fallback_albums_scroll",
+            ["Albums", "Альбомы"],
+            expected_content=["Albums", "Альбомы"],
+            window_x=window_x,
+            wait_s=1.0,
+        )
+    return content_min_x
 
 
 def run_mode_journey(
@@ -698,8 +1061,7 @@ def run_mode_journey(
                 ("02_discover", ["Discover", "Открытия"], ["Discover", "Открытия"]),
                 ("03_artists", ["Artists", "Артисты"], ["Artists", "Артисты"]),
                 ("04_albums", ["Albums", "Альбомы"], ["Albums", "Альбомы"]),
-                ("05_all_tracks", ["Songs", "Песни"], ["Songs", "Песни"]),
-                ("06_favorites", ["Favorites", "Favorite Songs", "Любимые песни"], ["Favorite Songs", "Любимые песни"]),
+                ("05_favorites", ["Favorite Songs", "Любимые песни", "Favorites"], ["Favorite Songs", "Любимые песни"]),
             ]
             content_min_x = compute_content_min_x(win_x, None)
             for label, candidates, expected in nav_stages:
@@ -711,12 +1073,14 @@ def run_mode_journey(
             started_label = ""
             playback_started_at: float | None = None
             if require_playback or record_video:
-                _, content_min_x = click_required(
-                    proc.pid, wid, session, "return_to_songs",
-                    ["Songs", "Песни"],
-                    expected_content=["Songs", "Песни"],
+                content_min_x = navigate_to_scroll_or_playback_view(
+                    proc.pid,
+                    wid,
+                    session,
                     window_x=win_x,
-                    wait_s=1.0,
+                    window_y=win_y,
+                    window_height=win_height,
+                    require_playback=require_playback,
                 )
             if require_playback:
                 started_label = start_track_and_verify_playback(
@@ -745,19 +1109,23 @@ def run_mode_journey(
             proc = launch_isolated(app_path, meta, isolated_home, color_mode)
             wid, relaunched_info = wait_for_window(proc.pid, session)
             rel_bounds = relaunched_info.get("bounds") or {}
-            rel_y = float(rel_bounds.get("y") or win_y)
+            rel_x = float(rel_bounds["x"]) if rel_bounds.get("x") is not None else win_x
+            rel_y = float(rel_bounds["y"]) if rel_bounds.get("y") is not None else win_y
             rel_w = float(rel_bounds.get("width") or 1000.0)
             rel_h = float(rel_bounds.get("height") or win_height)
             time.sleep(1.5)
+            pre_hover_state = snapshot_window(proc.pid, wid, session)
+            hover_x, hover_y = player_bar_hover_coords(pre_hover_state, rel_x, rel_y, rel_w, rel_h)
             hover_resp = run_cua(
                 "move_cursor",
                 {
                     "target": {"kind": "window", "pid": proc.pid, "window_id": wid},
-                    "x": rel_w * 0.5,
-                    "y": rel_h - 32.0,
+                    "x": hover_x,
+                    "y": hover_y,
                     "session": session,
                 },
             )
+            time.sleep(0.3)
             hover_ok = not bool(hover_resp.get("isError"))
             restored_state = snap("09_relaunch_restore")
             if require_playback:
