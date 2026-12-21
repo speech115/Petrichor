@@ -77,7 +77,7 @@ extension AppCoordinator {
         let libraryManager = self.libraryManager
         Task {
             defer { isRestoringPlayback = false }
-            await libraryManager.folderAccessResolutionTask?.value
+            await libraryManager.awaitFolderAccessResolution()
             let outcome = await Task.detached(priority: .userInitiated) {
                 Self.loadRestoration(from: data, database: database)
             }.value

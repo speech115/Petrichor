@@ -37,7 +37,7 @@ extension LibraryManager {
     }
 
     internal func prepareFolderForScanning(_ folder: Folder) async throws -> Folder {
-        await folderAccessResolutionTask?.value
+        await awaitFolderAccessResolution()
         var effectiveFolder = folder
         if folder.bookmarkData != nil, let updated = folders.first(where: { $0.id == folder.id }) {
             effectiveFolder = updated
@@ -210,6 +210,10 @@ extension LibraryManager {
     ) -> FolderResolutionOutcome {
         let storedPath = folder.url.standardizedFileURL.path
         let resolvedPath = resolvedURL.standardizedFileURL.path
+        guard !Task.isCancelled,
+              context.securityScopedFolderStore.currentLoadGeneration() == context.expectedGeneration else {
+            return FolderResolutionOutcome(folder: folder, accessible: false)
+        }
         do {
             try validateFolderForScanning(resolvedURL, name: folder.name)
             let refreshedBookmark = (try? resolvedURL.bookmarkData(
@@ -217,11 +221,11 @@ extension LibraryManager {
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil
             )) ?? bookmarkData
-            let relocated = try context.databaseManager.relocateFolder(
-                folder,
-                to: resolvedURL,
-                bookmarkData: refreshedBookmark
-            )
+            guard !Task.isCancelled,
+                  context.securityScopedFolderStore.currentLoadGeneration() == context.expectedGeneration else {
+                return FolderResolutionOutcome(folder: folder, accessible: false)
+            }
+            let relocated = try context.databaseManager.relocateFolder(folder, to: resolvedURL, bookmarkData: refreshedBookmark)
             Logger.info("Relocated watched folder from \(storedPath) to \(resolvedPath)")
             Logger.info("Successfully resolved bookmark for \(relocated.name)")
             return FolderResolutionOutcome(folder: relocated, relocatedName: relocated.name, accessible: true)
@@ -232,11 +236,7 @@ extension LibraryManager {
         }
     }
 
-    nonisolated private static func refreshStaleBookmark(
-        for folder: Folder,
-        resolvedURL: URL,
-        folderId: Int64
-    ) -> BookmarkUpdate? {
+    nonisolated private static func refreshStaleBookmark(for folder: Folder, resolvedURL: URL, folderId: Int64) -> BookmarkUpdate? {
         do {
             let refreshed = try resolvedURL.bookmarkData(
                 options: LibraryPathStore.bookmarkCreationOptions,

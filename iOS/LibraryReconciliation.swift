@@ -52,26 +52,27 @@ extension LibraryManager {
     /// A trigger that arrives while a reconciliation runs is not dropped: it
     /// waits for one follow-up pass (I-5.2, D-4), since the running one may
     /// have checked `Documents` before the change it is about.
-    static let foregroundReconciliationCooldown: TimeInterval = 30
+    static let foregroundReconciliationCooldown: Duration = .seconds(30)
 
     func shouldReconcileAfterForeground(
-        cooldown: TimeInterval = foregroundReconciliationCooldown,
-        now: Date = Date()
+        cooldown: Duration = foregroundReconciliationCooldown,
+        now: ContinuousClock.Instant = .now
     ) -> Bool {
         guard let lastCompleted = lastReconciliationCompletedAt else { return true }
-        return now.timeIntervalSince(lastCompleted) >= cooldown
+        return lastCompleted.duration(to: now) >= cooldown
     }
 
     @discardableResult
     func reconcileAfterForegroundIfNeeded(
-        cooldown: TimeInterval = foregroundReconciliationCooldown,
-        now: @escaping @Sendable () -> Date = Date.init,
+        cooldown: Duration = foregroundReconciliationCooldown,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         reconcile: (@MainActor @Sendable () async throws -> Void)? = nil
     ) async throws -> Bool {
-        // Only apply the cooldown when idle; an active reconciliation/scan may
-        // have already enumerated Documents, so let CoalescingRunner coalesce
-        // a foreground return into one follow-up pass (I-5.2).
-        if !reconciliationRunner.isRunning, !shouldReconcileAfterForeground(cooldown: cooldown, now: now()) {
+        // Only apply the cooldown when idle; an active reconciliation or manual
+        // root scan/import may have already enumerated Documents, so let
+        // CoalescingRunner coalesce a foreground return into one follow-up pass (I-5.2).
+        let isBusy = reconciliationRunner.isRunning || rootScanRunner.isRunning
+        if !isBusy, !shouldReconcileAfterForeground(cooldown: cooldown, now: now()) {
             Logger.info("Skipping foreground reconciliation within cooldown")
             return false
         }
@@ -87,16 +88,16 @@ extension LibraryManager {
     }
 
     func reconcileLibrary() async throws {
-        try await reconcileLibrary(now: Date.init)
+        try await reconcileLibrary { .now }
     }
 
-    private func reconcileLibrary(now: @escaping @Sendable () -> Date) async throws {
+    private func reconcileLibrary(now: @escaping @Sendable () -> ContinuousClock.Instant) async throws {
         try await reconciliationRunner.run { [weak self] in
             try await self?.performReconciliation(now: now)
         }
     }
 
-    private func performReconciliation(now: @escaping @Sendable () -> Date) async throws {
+    private func performReconciliation(now: @escaping @Sendable () -> ContinuousClock.Instant) async throws {
         do {
             if databaseManager.getAllFolders().isEmpty {
                 try await scanLibraryRoot()
@@ -158,7 +159,7 @@ extension LibraryManager {
         let folders = try await databaseManager.addFoldersAsync([root], bookmarkDataMap: [:])
         guard !folders.isEmpty else { return }
         await MainActor.run {
-            self.lastReconciliationCompletedAt = Date()
+            self.lastReconciliationCompletedAt = .now
             self.scheduleLibraryReload()
         }
         // The single Spotlight scheduling call site: both `reconcileLibrary()`

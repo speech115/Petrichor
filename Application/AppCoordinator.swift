@@ -54,7 +54,10 @@ class AppCoordinator: ObservableObject {
 
         observePlaybackForPersistence()
         if !deferLaunchWork {
-            Task { await libraryManager.applyPeerJournal() }
+            Task {
+                await libraryManager.awaitFolderAccessResolution()
+                await libraryManager.applyPeerJournal()
+            }
         }
         startInitialRestoration()
     }

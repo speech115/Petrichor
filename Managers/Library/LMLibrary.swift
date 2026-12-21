@@ -45,9 +45,15 @@ extension LibraryManager {
         Logger.info("Loading music library from database...")
         let dbFolders = databaseManager.getAllFolders()
 
-        folderAccessResolutionTask?.cancel()
+        let previousTask = folderAccessResolutionTask
+        previousTask?.cancel()
+        let expectedGeneration = securityScopedFolderStore.advanceLoadGeneration()
         applyLoadedFolders(dbFolders)
-        scheduleFolderAccessResolution(for: dbFolders)
+        scheduleFolderAccessResolution(
+            previousTask: previousTask,
+            expectedGeneration: expectedGeneration,
+            initialFolders: dbFolders
+        )
 
         if let coordinator = AppCoordinator.shared {
             coordinator.playlistManager.updateSmartPlaylists()
@@ -56,33 +62,45 @@ extension LibraryManager {
         refreshEntities()
     }
 
-    /// Awaits pending bookmark/relocation resolution before starting macOS reconciliation
-    /// so `reconcileMacLibraryInBackground()` never races with `relocateFolder`.
-    func reconcileMacLibraryAfterFolderResolution() {
-        guard let resolutionTask = folderAccessResolutionTask else {
-            reconcileMacLibraryInBackground()
-            return
-        }
-        Task(priority: .utility) { @MainActor [weak self] in
-            await resolutionTask.value
-            self?.reconcileMacLibraryInBackground()
+    /// Awaits the latest folder-access resolution pass, looping if a re-entrant
+    /// `loadMusicLibrary()` replaces `folderAccessResolutionTask` mid-await.
+    func awaitFolderAccessResolution() async {
+        while let task = folderAccessResolutionTask {
+            let currentID = folderAccessResolutionID
+            await task.value
+            if folderAccessResolutionID == currentID {
+                return
+            }
         }
     }
 
-    private func scheduleFolderAccessResolution(for dbFolders: [Folder]) {
-        guard !dbFolders.isEmpty else {
+    private func scheduleFolderAccessResolution(
+        previousTask: Task<Void, Never>?,
+        expectedGeneration: UInt64,
+        initialFolders: [Folder]
+    ) {
+        folderAccessResolutionID &+= 1
+        let currentID = folderAccessResolutionID
+        if initialFolders.isEmpty && previousTask == nil {
             folderAccessResolutionTask = nil
             return
         }
 
-        let context = FolderResolutionContext(
-            databaseManager: databaseManager,
-            securityScopedFolderStore: securityScopedFolderStore,
-            expectedGeneration: securityScopedFolderStore.currentGeneration()
-        )
+        let db = databaseManager
+        let store = securityScopedFolderStore
         folderAccessResolutionTask = Task(priority: .userInitiated) { @MainActor [weak self] in
-            let outcomes = await Self.resolveAllLibraryFolders(dbFolders, context: context)
-            guard !Task.isCancelled, let self else { return }
+            // Serialize behind any previous pass so two concurrent loads cannot race `relocateFolder`.
+            await previousTask?.value
+            guard !Task.isCancelled, let self, self.folderAccessResolutionID == currentID else { return }
+            let freshFolders = previousTask == nil ? initialFolders : db.getAllFolders()
+            guard !freshFolders.isEmpty else { return }
+            let context = FolderResolutionContext(
+                databaseManager: db,
+                securityScopedFolderStore: store,
+                expectedGeneration: expectedGeneration
+            )
+            let outcomes = await Self.resolveAllLibraryFolders(freshFolders, context: context)
+            guard !Task.isCancelled, self.folderAccessResolutionID == currentID else { return }
             self.applyFolderResolutionOutcomes(outcomes)
         }
     }
@@ -121,9 +139,20 @@ extension LibraryManager {
         guard !relocatedFolderNames.isEmpty else { return }
         tracks = []
         libraryRevision += 1
+        discoverLoadTask?.cancel()
+        discoverLoadTask = nil
+        if !discoverTracks.isEmpty {
+            discoverTracks = []
+            Task { await loadDiscoverTracks() }
+        }
         refreshLibraryCategories()
         updateSearchResults()
         refreshEntities()
+        if let playlistManager = AppCoordinator.shared?.playlistManager {
+            playlistManager.loadPlaylists()
+            playlistManager.updateSmartPlaylists()
+            playlistManager.reconcileRelocatedTracks()
+        }
         NotificationCenter.default.post(name: .libraryDataDidChange, object: nil)
     }
 
