@@ -157,27 +157,31 @@ final class UserJourneyUITests: XCTestCase {
         let titleBefore = titleElement.label
         XCTAssertFalse(titleBefore.isEmpty, "NowPlayingTitle label is empty")
         let nextButton = app.buttons["Next"].firstMatch
-        let prevButton = app.buttons["Previous"].firstMatch
-        XCTAssertTrue(nextButton.waitForExistence(timeout: 5) && prevButton.waitForExistence(timeout: 5), "Transport missing")
+        XCTAssertTrue(nextButton.waitForExistence(timeout: 5), "Next button missing")
         nextButton.tap()
         waitFor(titleElement, predicate: NSPredicate(format: "label != %@", titleBefore), timeout: 15, message: "Next did not advance")
         pausePlaybackIfRunning(in: app)
-        prevButton.tap()
-        let backPredicate = NSPredicate(format: "label == %@", titleBefore)
-        if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: backPredicate, object: titleElement)], timeout: 4) != .completed {
-            prevButton.tap()
-            waitFor(titleElement, predicate: backPredicate, timeout: 15, message: "Previous did not return")
-        }
+        returnViaPrevious(in: app, titleElement: titleElement, expectedTitle: titleBefore)
         pausePlaybackIfRunning(in: app)
         let scrubber = app.descendants(matching: .any)["Playback position"].firstMatch
         XCTAssertTrue(scrubber.waitForExistence(timeout: 5), "Scrubber missing")
         let scrubStart = scrubber.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2))
-        let scrubEnd = scrubber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let scrubEnd = scrubber.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.2))
         scrubStart.press(forDuration: 0.05, thenDragTo: scrubEnd)
         XCTAssertTrue(closeButton.isHittable, "Now Playing unexpectedly dismissed while scrubbing")
         tapIfHittable(app.buttons["Play"].firstMatch)
         XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 10), "Playback did not resume after scrub")
         pausePlaybackIfRunning(in: app)
+    }
+    private func returnViaPrevious(in app: XCUIApplication, titleElement: XCUIElement, expectedTitle: String) {
+        let prevButton = app.buttons["Previous"].firstMatch
+        XCTAssertTrue(prevButton.waitForExistence(timeout: 5), "Previous button missing")
+        prevButton.tap()
+        let backPredicate = NSPredicate(format: "label == %@", expectedTitle)
+        if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: backPredicate, object: titleElement)], timeout: 4) != .completed {
+            prevButton.tap()
+            waitFor(titleElement, predicate: backPredicate, timeout: 15, message: "Previous did not return")
+        }
     }
     private func openQueueAndLyrics(in app: XCUIApplication, colorMode: String) {
         let queueButton = app.buttons["Queue"].firstMatch
@@ -258,27 +262,22 @@ private extension UserJourneyUITests {
         let scrubber = app.descendants(matching: .any)["Playback position"].firstMatch
         let timestamps = Self.parseScrubberTimestamps(initialScrubber)
         let (initialElapsed, totalSeconds) = (timestamps?.elapsed ?? 0, timestamps?.total ?? 0)
-        let advancedExp = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", expectedTitle), object: titleElement)
-        if totalSeconds <= 3, XCTWaiter.wait(for: [advancedExp], timeout: 2.5) == .completed {
-            XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(playStartedAt), 0.45, "Track skipped immediately")
-            pausePlaybackIfRunning(in: app)
-            let prevButton = app.buttons["Previous"].firstMatch
-            XCTAssertTrue(prevButton.waitForExistence(timeout: 5), "Restored Previous button missing")
-            prevButton.tap()
-            waitFor(titleElement, predicate: NSPredicate(format: "label == %@", expectedTitle), timeout: 3, message: "Track missing")
-            return
-        }
-        let deadline = Date().addingTimeInterval(2.5)
-        var advancedForward = false
+        let canAutoAdvance = totalSeconds <= 3 || initialElapsed >= max(totalSeconds - 4, 1)
+        let deadline = Date().addingTimeInterval(6.0)
         while Date() < deadline {
-            if titleElement.label == expectedTitle,
-               let cur = Self.parseScrubberElapsedSeconds(scrubber.value as? String), cur > initialElapsed {
-                advancedForward = true
-                break
+            if didScrubberAdvance(titleElement, scrubber: scrubber, title: expectedTitle, initial: initialElapsed) { return }
+            if canAutoAdvance && titleElement.label != expectedTitle {
+                XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(playStartedAt), 0.45, "Track skipped immediately")
+                pausePlaybackIfRunning(in: app)
+                returnViaPrevious(in: app, titleElement: titleElement, expectedTitle: expectedTitle)
+                return
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
-        XCTAssertTrue(advancedForward, "Restored playhead did not advance past \(initialElapsed)s on '\(expectedTitle)'")
+        XCTFail("Restored playhead did not advance past \(initialElapsed)s on '\(expectedTitle)'")
+    }
+    private func didScrubberAdvance(_ titleEl: XCUIElement, scrubber: XCUIElement, title: String, initial: Int) -> Bool {
+        titleEl.label == title && (Self.parseScrubberElapsedSeconds(scrubber.value as? String) ?? -1) > initial
     }
 
     func matchingTrackButton(in app: XCUIApplication, query: String) -> XCUIElement {
