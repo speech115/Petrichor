@@ -23,11 +23,20 @@ enum DatabaseFactory {
     static func makePool(at url: URL) throws -> DatabasePool {
         // Configure database before creating the queue
         var config = Configuration()
+        let isFileBacked = url.isFileURL && url.path != ":memory:"
         config.prepareDatabase { db in
             // DatabasePool manages WAL itself; NORMAL sync and a busy timeout
             // are the recommended per-connection settings under WAL.
             try db.execute(sql: "PRAGMA synchronous = NORMAL")
             try db.execute(sql: "PRAGMA busy_timeout = 5000")
+            try db.execute(sql: "PRAGMA cache_size = -16384")
+            try db.execute(sql: "PRAGMA temp_store = MEMORY")
+            if isFileBacked {
+                try db.execute(sql: "PRAGMA mmap_size = 33554432")
+            }
+            if !db.configuration.readonly {
+                try db.execute(sql: "PRAGMA optimize = 0x10002")
+            }
         }
 
         return try DatabasePool(path: url.path, configuration: config)

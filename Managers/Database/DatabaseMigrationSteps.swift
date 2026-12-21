@@ -75,6 +75,7 @@ extension DatabaseMigrator {
             Logger.info("v19_renormalize_artist_names: \(folded) duplicate artists folded")
         }
         migrator.registerMigration("v20_discover_exposure", migrate: migrateV20)
+        migrator.registerMigration("v21_index_cleanup_and_analyze", migrate: migrateV21)
     }
 
     @Sendable
@@ -211,5 +212,33 @@ extension DatabaseMigrator {
         try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_tracks_last_played_date ON tracks(last_played_date)")
         try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track_id ON playlist_tracks(track_id)")
         Logger.info("v18_listing_indexes: covering indexes for library lists, recency and play count")
+    }
+
+    @Sendable
+    private static func migrateV21(_ db: Database) throws {
+        let indexesToDrop = [
+            "idx_tracks_rating",
+            "idx_tracks_compilation",
+            "idx_tracks_media_type",
+            "idx_tracks_album_id",
+            "idx_tracks_album",
+            "idx_playlist_tracks_playlist_id",
+            "idx_track_artists_track_id",
+            "idx_album_artists_album_id",
+            "idx_albums_normalized_title",
+        ]
+        for index in indexesToDrop {
+            try db.execute(sql: "DROP INDEX IF EXISTS \(index)")
+        }
+        let indexesToEnsure: [(String, String, [String])] = [
+            ("idx_tracks_primary_track_id", "tracks", ["primary_track_id"]),
+            ("idx_tracks_duplicate_group_id", "tracks", ["duplicate_group_id"]),
+            ("idx_playlist_tracks_playlist_position", "playlist_tracks", ["playlist_id", "position", "track_id"]),
+        ]
+        for (name, table, columns) in indexesToEnsure {
+            try db.createIndexIfNotExists(name: name, table: table, columns: columns)
+        }
+        try db.execute(sql: "ANALYZE")
+        Logger.info("v21_index_cleanup_and_analyze: dropped 9 indexes, added playlist_tracks covering index, ran ANALYZE")
     }
 }
