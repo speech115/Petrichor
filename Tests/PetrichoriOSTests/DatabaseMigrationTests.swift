@@ -13,7 +13,6 @@ struct DatabaseMigrationTests {
         "idx_tracks_rating",
         "idx_tracks_compilation",
         "idx_tracks_media_type",
-        "idx_tracks_primary_track_id",
         "idx_tracks_duplicate_group_id",
         "idx_tracks_album_id",
         "idx_tracks_album",
@@ -162,6 +161,11 @@ struct DatabaseMigrationTests {
 
             let analyzedTables = try String.fetchSet(db, sql: "SELECT DISTINCT tbl FROM sqlite_stat1")
             #expect(analyzedTables.isSuperset(of: ["tracks", "albums", "artists", "playlist_tracks"]))
+            #expect(allIndexes.contains("idx_tracks_primary_track_id"))
+            let deletePlan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN DELETE FROM tracks WHERE id = 1")
+                .compactMap { $0["detail"] as? String }
+            #expect(deletePlan.contains { $0.contains("idx_tracks_primary_track_id") })
+            #expect(!deletePlan.contains { $0 == "SCAN tracks" })
         }
     }
 
@@ -226,6 +230,7 @@ struct DatabaseMigrationTests {
                 .flatMap { try db.indexes(on: $0).map(\.name) }
         )
         #expect(allIndexes.isDisjoint(with: Self.v21DroppedIndexes))
+        #expect(allIndexes.contains("idx_tracks_primary_track_id"))
         #expect(allIndexes.contains("idx_playlist_tracks_playlist_position"))
         let analyzedTables = try String.fetchSet(db, sql: "SELECT DISTINCT tbl FROM sqlite_stat1")
         #expect(analyzedTables.isSuperset(of: ["tracks", "albums", "artists", "playlist_tracks"]))

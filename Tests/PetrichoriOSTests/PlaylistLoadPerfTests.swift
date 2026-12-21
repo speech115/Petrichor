@@ -19,7 +19,8 @@ import Testing
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 
-    let dbManager = try DatabaseManager(pool: makeTestDatabasePool(in: root))
+    let recorder = SQLTraceRecorder()
+    let dbManager = try DatabaseManager(pool: makeTracedDatabasePool(in: root, recorder: recorder))
     let playlistID = try seedPerfDatabase(dbManager)
 
     let expectedOrder: [Int64] = try dbManager.dbQueue.read { db in
@@ -36,24 +37,20 @@ import Testing
         #expect(tracks.allSatisfy { $0.albumArtworkThumbnail != nil })
     }
 
-    try assertPlaylistOrderQueryPlan(dbManager, playlistID: playlistID)
+    try assertPlaylistOrderQueryPlan(dbManager, playlistID: playlistID, recorder: recorder)
 }
 
-private func assertPlaylistOrderQueryPlan(_ dbManager: DatabaseManager, playlistID: UUID) throws {
+private func assertPlaylistOrderQueryPlan(
+    _ dbManager: DatabaseManager,
+    playlistID: UUID,
+    recorder: SQLTraceRecorder
+) throws {
+    let executedSQL = try #require(
+        recorder.first { $0.contains("FROM playlist_tracks") && $0.contains("ORDER BY playlist_tracks.position") }
+    )
     let plan = try dbManager.dbQueue.read { db in
-        try Row.fetchAll(
-            db,
-            sql: """
-                EXPLAIN QUERY PLAN
-                SELECT tracks.id, playlist_tracks.date_added AS playlist_date_added
-                FROM playlist_tracks
-                JOIN tracks ON tracks.id = playlist_tracks.track_id
-                WHERE playlist_tracks.playlist_id = ?
-                ORDER BY playlist_tracks.position
-                """,
-            arguments: [playlistID.uuidString]
-        )
-        .compactMap { $0["detail"] as? String }
+        try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN \(executedSQL)", arguments: [playlistID.uuidString])
+            .compactMap { $0["detail"] as? String }
     }
     #expect(plan.contains { $0.contains("idx_playlist_tracks_playlist_position") })
     #expect(!plan.contains { $0.contains("TEMP B-TREE FOR ORDER BY") })
@@ -81,6 +78,17 @@ struct QueryPlanAndSearchArtworkDefaultsTests {
         #expect(hiddenDupItems.map(\.name) == ["Indexed Album", "Unknown Album"])
         #expect(hiddenDupItems.map(\.count) == [1, 1])
 
+        try assertAlbumFilterQueryPlan(in: dbManager)
+    }
+
+    @Test func albumFilterQueryPlanRemainsIndexedUnderStaleStats() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("petrichor-stale-stats-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let dbManager = try DatabaseManager(pool: DatabaseFactory.makePool(at: root.appendingPathComponent("test.db")))
+        try seedStaleStatsLibrary(in: dbManager)
         try assertAlbumFilterQueryPlan(in: dbManager)
     }
 
@@ -137,40 +145,56 @@ struct QueryPlanAndSearchArtworkDefaultsTests {
         }
     }
 
+    private func seedStaleStatsLibrary(in dbManager: DatabaseManager) throws {
+        let folderId = try dbManager.dbQueue.write { db -> Int64 in
+            let folderId = try insertLibraryRootFolder(db)
+            let album = Album(title: "Initial Album")
+            album.totalTracks = 1
+            try album.insert(db)
+            var track = FullTrack(url: LibraryPathStore.libraryRoot.appendingPathComponent("init.mp3"))
+            track.folderId = folderId
+            track.title = "Init"
+            track.artist = "Init"
+            track.album = "Initial Album"
+            track.albumId = album.id
+            try track.insert(db)
+            try db.execute(sql: "ANALYZE")
+            return folderId
+        }
+        try insertBulkAlbumsAndTracksWithoutAnalyze(folderId: folderId, in: dbManager)
+    }
+
+    private func insertBulkAlbumsAndTracksWithoutAnalyze(folderId: Int64, in dbManager: DatabaseManager) throws {
+        try dbManager.dbQueue.write { db in
+            var albumIDs: [Int64] = []
+            for idx in 0..<1000 {
+                let album = Album(title: "Bulk Album \(idx)")
+                album.totalTracks = 3
+                try album.insert(db)
+                albumIDs.append(try #require(album.id))
+            }
+            for idx in 0..<3000 {
+                let albumIndex = idx % 1000
+                var track = FullTrack(url: LibraryPathStore.libraryRoot.appendingPathComponent("bulk_\(idx).mp3"))
+                track.folderId = folderId
+                track.title = "Bulk \(idx)"
+                track.artist = "Bulk Artist"
+                track.album = "Bulk Album \(albumIndex)"
+                track.albumId = albumIDs[albumIndex]
+                try track.insert(db)
+            }
+        }
+    }
+
     private func assertAlbumFilterQueryPlan(in dbManager: DatabaseManager) throws {
+        let sql = DatabaseManager.albumFilterItemsSQL(hideDuplicates: true)
         let plan = try dbManager.dbQueue.read { db in
-            try Row.fetchAll(
-                db,
-                sql: """
-                    EXPLAIN QUERY PLAN
-                    SELECT
-                        a.title as name,
-                        a.sort_title,
-                        counts.track_count,
-                        a.id as id
-                    FROM albums a INDEXED BY idx_albums_listing
-                    JOIN (
-                        SELECT album_id, COUNT(*) as track_count
-                        FROM tracks
-                        WHERE album_id IS NOT NULL AND +is_duplicate = 0
-                        GROUP BY album_id
-                    ) counts ON counts.album_id = a.id
-                    UNION ALL
-                    SELECT
-                        'Unknown Album' as name,
-                        'Unknown Album' as sort_title,
-                        COUNT(*) as track_count,
-                        NULL as id
-                    FROM tracks t
-                    WHERE t.album = 'Unknown Album' AND t.is_duplicate = 0
-                    GROUP BY t.album
-                    ORDER BY sort_title COLLATE NOCASE
-                    """
-            )
-            .compactMap { $0["detail"] as? String }
+            try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN \(sql)")
+                .compactMap { $0["detail"] as? String }
         }
         #expect(plan.contains { $0.contains("idx_tracks_album_id_duplicate") })
         #expect(plan.contains { $0.contains("idx_albums_listing") })
+        #expect(!plan.contains { $0.contains("SCAN counts") || $0.contains("SCAN t") })
         #expect(!plan.contains { $0.contains("SCAN a\n") || $0 == "SCAN a" })
         #expect(!plan.contains { $0.contains("TEMP B-TREE FOR count(DISTINCT)") })
     }
@@ -254,6 +278,38 @@ private func insertPerfPlaylist(trackLimit: Int, in db: Database) throws -> UUID
     }
     try PlaylistTrack.insertMany(rows, db: db)
     return playlist.id
+}
+
+private final class SQLTraceRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var statements: [String] = []
+
+    func record(_ sql: String) {
+        lock.lock()
+        statements.append(sql)
+        lock.unlock()
+    }
+
+    func first(matching predicate: (String) -> Bool) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return statements.first(where: predicate)
+    }
+}
+
+private func makeTracedDatabasePool(in directory: URL, recorder: SQLTraceRecorder) throws -> DatabasePool {
+    var config = Configuration()
+    config.prepareDatabase { db in
+        db.trace { event in
+            if case .statement(let statement) = event {
+                recorder.record(statement.sql)
+            }
+        }
+    }
+    return try DatabasePool(
+        path: directory.appendingPathComponent("test-\(UUID().uuidString).db").path,
+        configuration: config
+    )
 }
 
 private enum TestSeedError: Error {

@@ -79,7 +79,7 @@ extension DatabaseManager {
         do {
             return try dbQueue.read { db in
                 let hideDuplicates = UserDefaults.standard.bool(forKey: "hideDuplicateTracks")
-                let sql = albumFilterItemsSQL(hideDuplicates: hideDuplicates)
+                let sql = Self.albumFilterItemsSQL(hideDuplicates: hideDuplicates)
                 let rows = try Row.fetchAll(db, sql: sql)
                 return rows.map { row in rowToFilterItem(row, filterType: .albums) }
             }
@@ -89,7 +89,7 @@ extension DatabaseManager {
         }
     }
 
-    private func albumFilterItemsSQL(hideDuplicates: Bool) -> String {
+    static func albumFilterItemsSQL(hideDuplicates: Bool) -> String {
         let albumsQuery = albumsFilterSelectSQL(hideDuplicates: hideDuplicates)
         let duplicateClause = hideDuplicates ? "AND t.is_duplicate = 0" : ""
         let unknownAlbumQuery = """
@@ -111,22 +111,20 @@ extension DatabaseManager {
         """
     }
 
-    private func albumsFilterSelectSQL(hideDuplicates: Bool) -> String {
+    private static func albumsFilterSelectSQL(hideDuplicates: Bool) -> String {
         if hideDuplicates {
-            // `+` keeps the planner on idx_tracks_album_id_duplicate; idx_albums_listing covers title/sort_title.
+            // CROSS JOIN locks outer -> idx_albums_listing and inner -> idx_tracks_album_id_duplicate,
+            // preventing SQLite from inverting into nested scans under stale sqlite_stat1.
             return """
                 SELECT
                     a.title as name,
                     a.sort_title,
-                    counts.track_count,
+                    COUNT(*) as track_count,
                     a.id as id
                 FROM albums a INDEXED BY idx_albums_listing
-                JOIN (
-                    SELECT album_id, COUNT(*) as track_count
-                    FROM tracks
-                    WHERE album_id IS NOT NULL AND +is_duplicate = 0
-                    GROUP BY album_id
-                ) counts ON counts.album_id = a.id
+                CROSS JOIN tracks t INDEXED BY idx_tracks_album_id_duplicate
+                    ON t.album_id = a.id AND t.is_duplicate = 0
+                GROUP BY a.id, a.title, a.sort_title
                 """
         }
         return """

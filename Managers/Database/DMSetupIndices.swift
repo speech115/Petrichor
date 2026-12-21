@@ -25,6 +25,7 @@ extension DatabaseManager {
             ("idx_tracks_year", ["year"]),
             ("idx_tracks_album_artist", ["album_artist"]),
             ("idx_tracks_is_favorite", ["is_favorite"]),
+            ("idx_tracks_primary_track_id", ["primary_track_id"]),
             ("idx_tracks_is_duplicate", ["is_duplicate"]),
             ("idx_tracks_last_played_date", ["last_played_date"]),
         ]

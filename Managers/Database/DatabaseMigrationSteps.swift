@@ -220,7 +220,6 @@ extension DatabaseMigrator {
             "idx_tracks_rating",
             "idx_tracks_compilation",
             "idx_tracks_media_type",
-            "idx_tracks_primary_track_id",
             "idx_tracks_duplicate_group_id",
             "idx_tracks_album_id",
             "idx_tracks_album",
@@ -233,11 +232,16 @@ extension DatabaseMigrator {
             try db.execute(sql: "DROP INDEX IF EXISTS \(index)")
         }
         try db.createIndexIfNotExists(
+            name: "idx_tracks_primary_track_id",
+            table: "tracks",
+            columns: ["primary_track_id"]
+        )
+        try db.createIndexIfNotExists(
             name: "idx_playlist_tracks_playlist_position",
             table: "playlist_tracks",
             columns: ["playlist_id", "position", "track_id"]
         )
         try db.execute(sql: "ANALYZE")
-        Logger.info("v21_index_cleanup_and_analyze: dropped 11 indexes, added playlist_tracks covering index, ran ANALYZE")
+        Logger.info("v21_index_cleanup_and_analyze: dropped 10 indexes, added playlist_tracks covering index, ran ANALYZE")
     }
 }
