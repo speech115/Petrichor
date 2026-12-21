@@ -54,6 +54,7 @@ private func assertPlaylistOrderQueryPlan(
     }
     #expect(plan.contains { $0.contains("idx_playlist_tracks_playlist_position") })
     #expect(!plan.contains { $0.contains("TEMP B-TREE FOR ORDER BY") })
+    #expect(!plan.contains { $0 == "SCAN tracks" })
 }
 
 @Suite(.serialized)
@@ -90,6 +91,25 @@ struct QueryPlanAndSearchArtworkDefaultsTests {
         let dbManager = try DatabaseManager(pool: DatabaseFactory.makePool(at: root.appendingPathComponent("test.db")))
         try seedStaleStatsLibrary(in: dbManager)
         try assertAlbumFilterQueryPlan(in: dbManager)
+    }
+
+    @Test func playlistLoadPlanStaysIndexedAfterLibraryGrowthAndReopen() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("petrichor-reopen-opt-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let dbURL = root.appendingPathComponent("reopen.db")
+        let playlistID = try seedOneTrackAndGrowWithoutAnalyze(at: dbURL)
+
+        let reopened = try DatabaseManager(pool: DatabaseFactory.makePool(at: dbURL))
+        let loaded = reopened.loadTracksForPlaylist(playlistID, populateArtwork: false)
+        #expect(loaded.count == 1500)
+
+        let recorder = SQLTraceRecorder()
+        let traced = try DatabaseManager(pool: makeTracedDatabasePool(at: dbURL, recorder: recorder))
+        _ = traced.loadTracksForPlaylist(playlistID, populateArtwork: false)
+        try assertPlaylistOrderQueryPlan(reopened, playlistID: playlistID, recorder: recorder)
     }
 
     @Test func ftsSearchDefaultsToNoArtworkUnlessExplicitlyRequested() throws {
@@ -143,6 +163,31 @@ struct QueryPlanAndSearchArtworkDefaultsTests {
             try unknown.insert(db)
             try db.execute(sql: "ANALYZE")
         }
+    }
+
+    private func seedOneTrackAndGrowWithoutAnalyze(at dbURL: URL) throws -> UUID {
+        let playlist = Playlist(name: "Growth Playlist")
+        do {
+            let initial = try DatabaseManager(pool: DatabaseFactory.makePool(at: dbURL))
+            try initial.dbQueue.write { db in
+                let folderId = try insertLibraryRootFolder(db)
+                try playlist.insert(db)
+                let track = try insertTestTrack(db, file: "seed.mp3", title: "Seed", artist: "Artist")
+                let trackId = try #require(track.trackId)
+                try PlaylistTrack(playlistId: playlist.id.uuidString, trackId: trackId, position: 0, dateAdded: Date()).insert(db)
+                try db.execute(sql: "ANALYZE")
+                for idx in 1..<2000 {
+                    var extra = FullTrack(url: LibraryPathStore.libraryRoot.appendingPathComponent("grow_\(idx).mp3"))
+                    extra.folderId = folderId
+                    extra.title = "Grow \(idx)"
+                    try extra.insert(db)
+                    if idx < 1500 {
+                        try PlaylistTrack(playlistId: playlist.id.uuidString, trackId: db.lastInsertedRowID, position: idx, dateAdded: Date()).insert(db)
+                    }
+                }
+            }
+        }
+        return playlist.id
     }
 
     private func seedStaleStatsLibrary(in dbManager: DatabaseManager) throws {
@@ -297,7 +342,7 @@ private final class SQLTraceRecorder: @unchecked Sendable {
     }
 }
 
-private func makeTracedDatabasePool(in directory: URL, recorder: SQLTraceRecorder) throws -> DatabasePool {
+private func makeTracedDatabasePool(at url: URL? = nil, in directory: URL? = nil, recorder: SQLTraceRecorder) throws -> DatabasePool {
     var config = Configuration()
     config.prepareDatabase { db in
         db.trace { event in
@@ -306,10 +351,9 @@ private func makeTracedDatabasePool(in directory: URL, recorder: SQLTraceRecorde
             }
         }
     }
-    return try DatabasePool(
-        path: directory.appendingPathComponent("test-\(UUID().uuidString).db").path,
-        configuration: config
-    )
+    let path = url?.path ?? (directory ?? FileManager.default.temporaryDirectory)
+        .appendingPathComponent("test-\(UUID().uuidString).db").path
+    return try DatabasePool(path: path, configuration: config)
 }
 
 private enum TestSeedError: Error {

@@ -35,7 +35,7 @@ enum DatabaseFactory {
                 try db.execute(sql: "PRAGMA mmap_size = 33554432")
             }
             if !db.configuration.readonly {
-                try db.execute(sql: "PRAGMA optimize")
+                try db.execute(sql: "PRAGMA optimize = 0x10002")
             }
         }
 

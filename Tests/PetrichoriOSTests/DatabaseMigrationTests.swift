@@ -13,7 +13,6 @@ struct DatabaseMigrationTests {
         "idx_tracks_rating",
         "idx_tracks_compilation",
         "idx_tracks_media_type",
-        "idx_tracks_duplicate_group_id",
         "idx_tracks_album_id",
         "idx_tracks_album",
         "idx_playlist_tracks_playlist_id",
@@ -162,11 +161,22 @@ struct DatabaseMigrationTests {
             let analyzedTables = try String.fetchSet(db, sql: "SELECT DISTINCT tbl FROM sqlite_stat1")
             #expect(analyzedTables.isSuperset(of: ["tracks", "albums", "artists", "playlist_tracks"]))
             #expect(allIndexes.contains("idx_tracks_primary_track_id"))
-            let deletePlan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN DELETE FROM tracks WHERE id = 1")
-                .compactMap { $0["detail"] as? String }
-            #expect(deletePlan.contains { $0.contains("idx_tracks_primary_track_id") })
-            #expect(!deletePlan.contains { $0 == "SCAN tracks" })
+            #expect(allIndexes.contains("idx_tracks_duplicate_group_id"))
+            try assertV21QueryPlans(in: db)
         }
+    }
+
+    private func assertV21QueryPlans(in db: Database) throws {
+        let deletePlan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN DELETE FROM tracks WHERE id = 1")
+            .compactMap { $0["detail"] as? String }
+        #expect(deletePlan.contains { $0.contains("idx_tracks_primary_track_id") })
+        #expect(!deletePlan.contains { $0 == "SCAN tracks" })
+        let dupSQL = "EXPLAIN QUERY PLAN SELECT COUNT(DISTINCT duplicate_group_id) "
+            + "FROM tracks WHERE duplicate_group_id IS NOT NULL"
+        let dupPlan = try Row.fetchAll(db, sql: dupSQL)
+            .compactMap { $0["detail"] as? String }
+        #expect(dupPlan.contains { $0.contains("idx_tracks_duplicate_group_id") })
+        #expect(!dupPlan.contains { $0 == "SCAN tracks" })
     }
 
     @Test func databaseFactoryConfiguresPerformancePragmasAndAllowsReaders() throws {
@@ -231,6 +241,7 @@ struct DatabaseMigrationTests {
         )
         #expect(allIndexes.isDisjoint(with: Self.v21DroppedIndexes))
         #expect(allIndexes.contains("idx_tracks_primary_track_id"))
+        #expect(allIndexes.contains("idx_tracks_duplicate_group_id"))
         #expect(allIndexes.contains("idx_playlist_tracks_playlist_position"))
         let analyzedTables = try String.fetchSet(db, sql: "SELECT DISTINCT tbl FROM sqlite_stat1")
         #expect(analyzedTables.isSuperset(of: ["tracks", "albums", "artists", "playlist_tracks"]))
