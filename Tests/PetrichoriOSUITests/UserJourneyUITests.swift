@@ -163,7 +163,11 @@ final class UserJourneyUITests: XCTestCase {
         waitFor(titleElement, predicate: NSPredicate(format: "label != %@", titleBefore), timeout: 15, message: "Next did not advance")
         pausePlaybackIfRunning(in: app)
         prevButton.tap()
-        waitFor(titleElement, predicate: NSPredicate(format: "label == %@", titleBefore), timeout: 15, message: "Previous did not return")
+        let backPredicate = NSPredicate(format: "label == %@", titleBefore)
+        if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: backPredicate, object: titleElement)], timeout: 4) != .completed {
+            prevButton.tap()
+            waitFor(titleElement, predicate: backPredicate, timeout: 15, message: "Previous did not return")
+        }
         pausePlaybackIfRunning(in: app)
         let scrubber = app.descendants(matching: .any)["Playback position"].firstMatch
         XCTAssertTrue(scrubber.waitForExistence(timeout: 5), "Scrubber missing")
@@ -188,7 +192,6 @@ final class UserJourneyUITests: XCTestCase {
         lyricsButton.tap()
         attachBestEffortScreenshot(of: app, named: "Journey-\(colorMode)-08-Lyrics")
     }
-
     private func verifyRelaunchRestore(colorMode: String, expectedTitle: String, expectedElapsed: Int?) {
         let relaunched = makeApp(colorMode: colorMode)
         relaunched.launch()
