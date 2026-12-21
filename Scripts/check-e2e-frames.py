@@ -319,9 +319,10 @@ def generate_before_after_sheets(before_dir: Path, after_dir: Path, out_dir: Pat
     return generated
 
 
-def expand_inputs(raw_paths: list[str]) -> tuple[list[Path], list[str]]:
+def expand_inputs(raw_paths: list[str]) -> tuple[list[Path], list[str], list[str]]:
     collected: list[Path] = []
     missing: list[str] = []
+    empty_dirs: list[str] = []
     seen: set[Path] = set()
     for raw in raw_paths:
         p = Path(raw)
@@ -329,21 +330,26 @@ def expand_inputs(raw_paths: list[str]) -> tuple[list[Path], list[str]]:
             missing.append(raw)
             continue
         if p.is_dir():
+            dir_hits = 0
             for child in sorted(p.rglob("*")):
                 if not child.is_file():
                     continue
-                # Skip intermediate window-scroll raw frame dumps and generated sheets if inside root
                 if "frames" in child.parts and child.parent.name == "frames":
                     continue
                 if child.name.endswith("_contact.png") or child.name.endswith("_before_after.png"):
                     continue
+                if child.suffix.lower() not in IMAGE_EXTS and child.suffix.lower() not in VIDEO_EXTS:
+                    continue
+                dir_hits += 1
                 if child not in seen:
                     seen.add(child)
                     collected.append(child)
+            if dir_hits == 0:
+                empty_dirs.append(raw)
         elif p.is_file() and p not in seen:
             seen.add(p)
             collected.append(p)
-    return collected, missing
+    return collected, missing, empty_dirs
 
 
 def run_self_test() -> int:
@@ -431,10 +437,11 @@ def run_self_test() -> int:
         flat_res = analyze_image_frame(flat_f[0], flat_w, flat_h, detect_placeholders=True)
         vid_res = analyze_video(stalled_mp4, contact_dir=contacts)
         flash_res = analyze_video(flash60_mp4)
-        nested_files, missing = expand_inputs([str(root), str(root / "does_not_exist")])
+        nested_files, missing, empty_dirs = expand_inputs([str(root), str(root / "does_not_exist")])
 
         assert good_png in nested_files, "recursive expand_inputs missed nested screenshot"
         assert len(missing) == 1, "missing input path not tracked"
+        assert not empty_dirs, f"unexpected empty dirs: {empty_dirs}"
         assert not good_res["is_blank_or_flat"], f"good.png flagged blank: {good_res}"
         assert white_res["is_blank_or_flat"], f"white.png missed: {white_res}"
         assert black_res["is_blank_or_flat"], f"black.png missed: {black_res}"
@@ -473,18 +480,28 @@ def main() -> int:
     contact_dir = args.contact_dir
     screenshots: list[dict] = []
     videos: list[dict] = []
-    expanded, missing_inputs = expand_inputs(args.paths)
+    unreadable_images: list[str] = []
+    expanded, missing_inputs, empty_dirs = expand_inputs(args.paths)
 
     for p in expanded:
         ext = p.suffix.lower()
         if ext in IMAGE_EXTS:
-            w, h, frames = decode_rgb_frames(p, scale_w=180)
+            try:
+                w, h, frames = decode_rgb_frames(p, scale_w=180)
+            except subprocess.CalledProcessError:
+                frames = []
+                w = h = 0
             if frames:
                 res = analyze_image_frame(frames[0], w, h, detect_placeholders=args.check_placeholders)
                 res["file"] = str(p)
                 screenshots.append(res)
+            else:
+                unreadable_images.append(str(p))
         elif ext in VIDEO_EXTS:
-            videos.append(analyze_video(p, contact_dir=contact_dir))
+            try:
+                videos.append(analyze_video(p, contact_dir=contact_dir))
+            except subprocess.CalledProcessError:
+                videos.append({"file": str(p), "native_frames_checked": 0, "frames_analyzed": 0, "blank_frames": 0, "mid_motion_stalls": []})
 
     comparisons: list[str] = []
     if args.compare:
@@ -500,6 +517,8 @@ def main() -> int:
     report = {
         "summary": {
             "missing_inputs": missing_inputs,
+            "empty_directories": empty_dirs,
+            "unreadable_images": unreadable_images,
             "screenshots_checked": len(screenshots),
             "videos_checked": len(videos),
             "blank_or_flat_screenshots": blank_shots,
@@ -520,7 +539,15 @@ def main() -> int:
     print(json.dumps(report, indent=2))
 
     if args.strict:
-        failed = bool(missing_inputs or (len(screenshots) + len(videos) == 0) or blank_shots or blank_videos or zero_frame_videos)
+        failed = bool(
+            missing_inputs
+            or empty_dirs
+            or unreadable_images
+            or (len(screenshots) + len(videos) == 0)
+            or blank_shots
+            or blank_videos
+            or zero_frame_videos
+        )
         if args.check_placeholders and placeholder_shots:
             failed = True
         if args.fail_on_stalls and stalled_videos:

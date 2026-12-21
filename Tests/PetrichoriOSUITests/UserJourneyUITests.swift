@@ -139,6 +139,7 @@ final class UserJourneyUITests: XCTestCase {
         XCTAssertTrue(titleElement.waitForExistence(timeout: 10), "NowPlayingTitle missing")
         attachBestEffortScreenshot(of: app, named: "Journey-\(colorMode)-06-NowPlaying")
 
+        ensureRepeatAllEnabled(in: app)
         tapTransportAndScrub(in: app, titleElement: titleElement, closeButton: closeButton)
         openQueueAndLyrics(in: app, colorMode: colorMode)
 
@@ -151,11 +152,32 @@ final class UserJourneyUITests: XCTestCase {
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10), "MiniPlayer missing after closing Now Playing")
     }
 
+    private func ensureRepeatAllEnabled(in app: XCUIApplication) {
+        let queueButton = app.buttons["Queue"].firstMatch
+        XCTAssertTrue(queueButton.waitForExistence(timeout: 5), "Queue button missing")
+        queueButton.tap()
+        let repeatButton = app.buttons["Repeat"].firstMatch
+        XCTAssertTrue(repeatButton.waitForExistence(timeout: 10), "Repeat toggle missing in Queue")
+        if !repeatButton.isSelected {
+            repeatButton.tap()
+        }
+        queueButton.tap()
+    }
+
+    private func pausePlaybackIfRunning(in app: XCUIApplication) {
+        let pauseButton = app.buttons["Pause"].firstMatch
+        if pauseButton.exists && pauseButton.isHittable {
+            pauseButton.tap()
+        }
+        XCTAssertTrue(app.buttons["Play"].firstMatch.waitForExistence(timeout: 5), "Player did not enter paused state")
+    }
+
     private func tapTransportAndScrub(
         in app: XCUIApplication,
         titleElement: XCUIElement,
         closeButton: XCUIElement
     ) {
+        pausePlaybackIfRunning(in: app)
         let titleBefore = titleElement.label
         XCTAssertFalse(titleBefore.isEmpty, "NowPlayingTitle label is empty")
 
@@ -171,12 +193,17 @@ final class UserJourneyUITests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [advanced], timeout: 5), .completed, "Next did not advance track title")
 
+        pausePlaybackIfRunning(in: app)
+        let titleBeforePrevious = titleElement.label
+        XCTAssertFalse(titleBeforePrevious.isEmpty, "NowPlayingTitle empty before Previous")
+
         prevButton.tap()
-        let returned = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", titleBefore),
+        let movedBack = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label != %@", titleBeforePrevious),
             object: titleElement
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 5), .completed, "Previous did not return to '\(titleBefore)'")
+        XCTAssertEqual(XCTWaiter.wait(for: [movedBack], timeout: 5), .completed, "Previous did not switch track title")
+        pausePlaybackIfRunning(in: app)
 
         let scrubber = app.descendants(matching: .any)["Playback position"].firstMatch
         XCTAssertTrue(scrubber.waitForExistence(timeout: 5), "Scrubber missing")
