@@ -27,22 +27,15 @@ struct PlaylistDetailScreen: View {
     @State var missingPaths: Set<String> = []
     @State private var headerTint: Color?
     @State var heroScroll = FavoritesHeroScroll()
-    @State private var headerScrolledAway = false
     /// Apple Music's Edit: handles for reordering and delete circles. Drag
     /// reorder and swipe delete also work outside it.
     @State private var editMode = EditMode.inactive
     /// Music's search in a playlist, pulled down from under the bar.
     @State var findText = ""
 
-    private static let headerScrollAway: CGFloat = 380
     /// Well past the point where the stretched hero star (`offset(y: push * 0.4)`)
     /// has cleared the top of the screen, so clamping never causes a speed jump.
     private static let heroScrollClamp: CGFloat = 1_000
-
-    private struct ScrollState: Equatable {
-        let headerScrolledAway: Bool
-        let heroOffset: CGFloat
-    }
 
     init(
         playlistID: UUID,
@@ -116,20 +109,14 @@ struct PlaylistDetailScreen: View {
                     tint: headerTint,
                     scroll: heroScroll
                 ))
-                .onScrollGeometryChange(for: ScrollState.self) { geometry in
-                    let offset = geometry.contentOffset.y + geometry.contentInsets.top
-                    return ScrollState(
-                        headerScrolledAway: offset > Self.headerScrollAway,
-                        heroOffset: favorites ? min(offset, Self.heroScrollClamp) : 0
-                    )
-                } action: { _, state in
-                    if favorites, heroScroll.offset != state.heroOffset {
-                        heroScroll.offset = state.heroOffset
-                    }
-                    if state.headerScrolledAway != headerScrolledAway {
-                        withAnimation(.snappy) { headerScrolledAway = state.headerScrolledAway }
-                    }
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    guard favorites else { return 0 }
+                    return min(geometry.contentOffset.y + geometry.contentInsets.top, Self.heroScrollClamp)
+                } action: { _, offset in
+                    heroScroll.offset = offset
                 }
+                // Rows blur softly away under the status bar, without a bar.
+                .scrollEdgeEffectStyle(.soft, for: .top)
                 .searchable(
                     text: $findText,
                     placement: .navigationBarDrawer(displayMode: .automatic),
@@ -146,20 +133,6 @@ struct PlaylistDetailScreen: View {
         .navigationTitle(playlist == nil ? String(localized: "Playlist Not Found") : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if headerScrolledAway, let playlist, !editMode.isEditing {
-                ToolbarItem(placement: .principal) {
-                    Button { playAll(playlist, tracks: playlist.tracks) } label: {
-                        Label(PlaylistDisplay.name(for: playlist), systemImage: Icons.playFill)
-                            .labelStyle(.titleAndIcon)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 6)
-                    }
-                    .buttonStyle(.glass)
-                    .disabled(playlist.tracks.isEmpty)
-                }
-            }
             if editMode.isEditing {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "Done")) {

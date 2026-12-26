@@ -28,7 +28,7 @@ struct TrackMenuContent: View {
         // over its name.
         ControlGroup {
             Button {
-                ToastCenter.shared.toggleFavorite(track, playlistManager: playlistManager)
+                playlistManager.toggleFavorite(for: track)
             } label: {
                 Label(
                     track.isFavorite ? String(localized: "Undo Favorite") : String(localized: "Favorite"),

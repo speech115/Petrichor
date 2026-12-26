@@ -62,7 +62,7 @@ struct NowPlayingTitleRow: View {
         HStack(spacing: 0) {
             Button {
                 favoriteTaps += 1
-                ToastCenter.shared.toggleFavorite(track, playlistManager: playlistManager)
+                playlistManager.toggleFavorite(for: track)
             } label: {
                 chipLabel(icon: track.isFavorite ? Icons.starFill : Icons.star)
                     .symbolEffect(.bounce, value: favoriteTaps)
@@ -71,6 +71,7 @@ struct NowPlayingTitleRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Favorite"))
+            .accessibilityAddTraits(track.isFavorite ? .isSelected : [])
             .sensoryFeedback(.selection, trigger: favoriteTaps)
 
             Menu {

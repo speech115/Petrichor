@@ -14,10 +14,13 @@
 // checked one.
 //
 
+import Combine
 import Foundation
 import MediaPlayer
 
 class RemoteCommandManager {
+    private var favoriteObservation: AnyCancellable?
+
     init() {
         setupRemoteCommandCenter()
     }
@@ -32,7 +35,8 @@ class RemoteCommandManager {
             center.togglePlayPauseCommand,
             center.nextTrackCommand,
             center.previousTrackCommand,
-            center.changePlaybackPositionCommand
+            center.changePlaybackPositionCommand,
+            center.likeCommand
         ]
     }
 
@@ -44,6 +48,7 @@ class RemoteCommandManager {
         }
     }
 
+    @MainActor
     func connectRemoteCommandCenter(audioPlayer: PlaybackManager, playlistManager: PlaylistManager) {
         let commandCenter = MPRemoteCommandCenter.shared()
         let routes: [(MPRemoteCommand, (MPRemoteCommandEvent) -> RemoteTransportCommand?)] = [
@@ -66,6 +71,35 @@ class RemoteCommandManager {
                 }
             }
         }
+        connectFavoriteCommand(audioPlayer: audioPlayer, playlistManager: playlistManager)
+    }
+
+    /// The star on the lock screen. The system draws it from the command's own
+    /// state, so that follows the current track wherever it was starred.
+    @MainActor
+    private func connectFavoriteCommand(audioPlayer: PlaybackManager, playlistManager: PlaylistManager) {
+        let command = MPRemoteCommandCenter.shared().likeCommand
+        command.localizedTitle = String(localized: "Favorite")
+        command.addTarget { [weak audioPlayer, weak playlistManager] _ in
+            guard let audioPlayer, let playlistManager else { return .commandFailed }
+            return MainActor.assumeIsolated {
+                Self.toggleFavorite(playback: audioPlayer, playlists: playlistManager)
+            }
+        }
+        favoriteObservation = audioPlayer.$currentTrack
+            .map { $0?.isFavorite }
+            .removeDuplicates()
+            .sink { isFavorite in
+                command.isEnabled = isFavorite != nil
+                command.isActive = isFavorite ?? false
+            }
+    }
+
+    @MainActor
+    static func toggleFavorite(playback: PlaybackManager, playlists: PlaylistManager) -> MPRemoteCommandHandlerStatus {
+        guard let track = playback.currentTrack else { return .noActionableNowPlayingItem }
+        playlists.toggleFavorite(for: track)
+        return .success
     }
 
     /// Runs one system transport command. Separate from the registration so a

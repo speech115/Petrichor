@@ -15,6 +15,12 @@ struct FavoritesHeader: View {
     let onPlay: () -> Void
     let onShuffle: () -> Void
 
+    @Environment(\.colorScheme)
+    private var colorScheme
+    /// In dark mode the title block sits on the mid-grey of the page wash,
+    /// where the shared secondary grey is unreadable.
+    private var detailColor: Color { colorScheme == .dark ? .white.opacity(0.9) : .secondaryText }
+
     var body: some View {
         VStack(spacing: 0) {
             // Same frame as in DetailHeader, whose 16 pt side padding the
@@ -29,13 +35,13 @@ struct FavoritesHeader: View {
                         .font(.title2.weight(.bold))
                     Image(systemName: "star.fill")
                         .font(.footnote)
-                        .foregroundStyle(Color.secondaryText)
+                        .foregroundStyle(detailColor)
                         .accessibilityHidden(true)
                 }
                 .multilineTextAlignment(.center)
                 Text(subtitle)
                     .font(.subheadline)
-                    .foregroundStyle(Color.secondaryText)
+                    .foregroundStyle(detailColor)
             }
             .padding(.top, 12)
             .padding(.horizontal, 16)

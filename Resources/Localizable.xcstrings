@@ -398,17 +398,6 @@
         }
       }
     },
-    "Undo" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Отменить"
-          }
-        }
-      }
-    },
     "Added to Queue" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -438,28 +427,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Будет играть далее"
-          }
-        }
-      }
-    },
-    "Added to Favorites" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Добавлено в избранное"
-          }
-        }
-      }
-    },
-    "Removed from Favorites" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Убрано из избранного"
           }
         }
       }
