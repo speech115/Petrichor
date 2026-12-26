@@ -25,6 +25,7 @@ extension PlaybackManager {
     }
 
     func stop() {
+        cancelDeferredQueueStart()
         haltPlayback()
         restoredPosition = 0
         Logger.info("Playback stopped")
@@ -34,6 +35,7 @@ extension PlaybackManager {
     /// queues a .userAction finish that zeroes currentTime, so a later save may persist
     /// position 0. Track state is left intact so a stray later save can't wipe it entirely.
     func stopGracefully() {
+        cancelDeferredQueueStart()
         audioPlayer.stop()
         isPlaying = false
         pendingStart = .none

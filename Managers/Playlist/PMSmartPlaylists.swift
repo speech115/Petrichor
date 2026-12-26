@@ -123,24 +123,47 @@ extension PlaylistManager {
     /// off the main actor.
     nonisolated func loadSmartPlaylistTracks(_ playlist: Playlist) async {
         guard playlist.type == .smart else { return }
-        let task = await MainActor.run { () -> Task<Void, Never>? in
-            if let pending = smartPlaylistLoads[playlist.id] { return pending }
-            guard let database = libraryManager?.databaseManager else { return nil }
-            let task = Task { @MainActor in
-                let tracks = await Task.detached(priority: .userInitiated) {
-                    await Self.fetchSmartPlaylistTracks(playlist, using: database)
-                }.value
-                if let tracks, let index = playlists.firstIndex(where: { $0.id == playlist.id }),
-                   playlists[index].dateModified == playlist.dateModified {
-                    playlists[index].tracks = tracks
-                    playlists[index].trackCount = tracks.count
-                }
-                smartPlaylistLoads[playlist.id] = nil
+        while !Task.isCancelled {
+            let state = await MainActor.run {
+                nextSmartPlaylistLoad(playlist)
             }
-            smartPlaylistLoads[playlist.id] = task
-            return task
+            guard let task = state.task else { return }
+            await task.value
+            let shouldRetry = await MainActor.run {
+                relocationEpoch != state.epoch
+                    && (playlists.first { $0.id == playlist.id }?.tracks.isEmpty == true)
+            }
+            if !shouldRetry { return }
         }
-        await task?.value
+    }
+
+    private func nextSmartPlaylistLoad(_ playlist: Playlist) -> (task: Task<Void, Never>?, epoch: UInt64) {
+        if let pending = smartPlaylistLoads[playlist.id] {
+            return (pending, relocationEpoch)
+        }
+        guard let database = libraryManager?.databaseManager else {
+            return (nil, relocationEpoch)
+        }
+        let expectedEpoch = relocationEpoch
+        let task = Task { @MainActor in
+            let tracks = await Task.detached(priority: .userInitiated) {
+                await Self.fetchSmartPlaylistTracks(playlist, using: database)
+            }.value
+            guard !Task.isCancelled, relocationEpoch == expectedEpoch else {
+                if relocationEpoch == expectedEpoch {
+                    smartPlaylistLoads[playlist.id] = nil
+                }
+                return
+            }
+            if let tracks, let index = playlists.firstIndex(where: { $0.id == playlist.id }),
+               playlists[index].dateModified == playlist.dateModified {
+                playlists[index].tracks = tracks
+                playlists[index].trackCount = tracks.count
+            }
+            smartPlaylistLoads[playlist.id] = nil
+        }
+        smartPlaylistLoads[playlist.id] = task
+        return (task, expectedEpoch)
     }
 
     nonisolated private static func fetchSmartPlaylistTracks(
@@ -182,15 +205,22 @@ extension PlaylistManager {
         let hot = autoSmart.filter { !$0.tracks.isEmpty }
         Logger.info("Refreshing smart playlists after library change (\(cold.count) cold, \(hot.count) hot)")
 
-        Task {
-            await refreshColdSmartPlaylists(cold, using: dbManager)
-            await refreshHotSmartPlaylists(hot, using: dbManager)
+        smartPlaylistRefreshTask?.cancel()
+        let expectedEpoch = relocationEpoch
+        smartPlaylistRefreshTask = Task {
+            await refreshColdSmartPlaylists(cold, using: dbManager, expectedEpoch: expectedEpoch)
+            await refreshHotSmartPlaylists(hot, using: dbManager, expectedEpoch: expectedEpoch)
         }
     }
 
-    private func refreshColdSmartPlaylists(_ cold: [Playlist], using dbManager: DatabaseManager) async {
+    private func refreshColdSmartPlaylists(
+        _ cold: [Playlist],
+        using dbManager: DatabaseManager,
+        expectedEpoch: UInt64
+    ) async {
         guard !cold.isEmpty else { return }
         let counts = await dbManager.getSmartPlaylistTrackCounts(cold)
+        guard !Task.isCancelled, relocationEpoch == expectedEpoch else { return }
         for (id, count) in counts {
             if let index = playlists.firstIndex(where: { $0.id == id }) {
                 playlists[index].trackCount = count
@@ -198,13 +228,19 @@ extension PlaylistManager {
         }
     }
 
-    private func refreshHotSmartPlaylists(_ hot: [Playlist], using dbManager: DatabaseManager) async {
+    private func refreshHotSmartPlaylists(
+        _ hot: [Playlist],
+        using dbManager: DatabaseManager,
+        expectedEpoch: UInt64
+    ) async {
         // List rows never read the display-size BLOB: thumbnails only, mirroring loadSmartPlaylistTracks.
         for playlist in hot {
+            guard !Task.isCancelled, relocationEpoch == expectedEpoch else { return }
             var loaded = (try? await dbManager.getTracksForSmartPlaylist(
                 playlist,
                 populateArtwork: false
             )) ?? []
+            guard !Task.isCancelled, relocationEpoch == expectedEpoch else { return }
             dbManager.populateAlbumArtworkThumbnailsForTracks(&loaded, limit: 4)
             if let index = playlists.firstIndex(where: { $0.id == playlist.id }) {
                 playlists[index].tracks = loaded

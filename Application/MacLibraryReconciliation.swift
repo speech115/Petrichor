@@ -33,6 +33,15 @@ extension LibraryManager {
         }
     }
 
+    /// Awaits pending startup bookmark/relocation resolution before starting
+    /// macOS reconciliation so it never races with `relocateFolder`.
+    func reconcileMacLibraryAfterFolderResolution() {
+        Task(priority: .utility) { @MainActor [weak self] in
+            await self?.awaitFolderAccessResolution()
+            self?.reconcileMacLibraryInBackground()
+        }
+    }
+
     /// Serialized macOS reconciliation pass: incremental folder scan, M3U
     /// playlist sync from `<folder>/Petrichor-Sync`, and peer journal apply.
     func reconcileMacLibrary() async {

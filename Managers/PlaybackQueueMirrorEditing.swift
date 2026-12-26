@@ -15,6 +15,63 @@ extension PlaybackManager {
     /// field is also set by every seek, so picking it up here would resume a freshly
     /// chosen track at the position of the one before it.
     func startQueue(at index: Int, resumeAt: Double = 0) {
+        cancelDeferredQueueStart()
+
+        let tracks = playlistManager.currentQueue
+        guard tracks.indices.contains(index) else { return }
+
+        if libraryManager.isFolderAccessResolutionPending,
+           !FileManager.default.fileExists(atPath: tracks[index].url.path) {
+            deferStartQueueUntilFolderAccessResolved(
+                expectedSortedIDs: tracks.map(\.id).sorted(),
+                targetTrackID: tracks[index].id,
+                fallbackIndex: index,
+                resumeAt: resumeAt
+            )
+            return
+        }
+
+        startQueueAfterAccessResolution(at: index, resumeAt: resumeAt)
+    }
+
+    internal func cancelDeferredQueueStart() {
+        deferredStartEpoch &+= 1
+        deferredStartTask?.cancel()
+        deferredStartTask = nil
+    }
+
+    private func deferStartQueueUntilFolderAccessResolved(
+        expectedSortedIDs: [String],
+        targetTrackID: String,
+        fallbackIndex: Int,
+        resumeAt: Double
+    ) {
+        // Queue B replaces any active/mirrored queue (Queue A). Clear Queue A's mirror & engine
+        // session immediately so Pause, jump, or shuffle during deferral never act on Queue A.
+        audioPlayer.stop()
+        currentTrack = nil
+        currentFullTrack = nil
+        currentEntryId = nil
+        pendingStart = .none
+        isPlaying = false
+        rebuildQueueMirror(for: [])
+        audioPlayer.clearQueue()
+
+        let expectedEpoch = deferredStartEpoch
+        deferredStartTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await libraryManager.awaitFolderAccessResolution()
+            guard !Task.isCancelled, self.deferredStartEpoch == expectedEpoch else { return }
+            self.deferredStartTask = nil
+            self.playlistManager.reconcileRelocatedTracks()
+            let currentQueue = self.playlistManager.currentQueue
+            guard currentQueue.map(\.id).sorted() == expectedSortedIDs else { return }
+            let startIndex = currentQueue.firstIndex { $0.id == targetTrackID } ?? fallbackIndex
+            self.startQueueAfterAccessResolution(at: startIndex, resumeAt: resumeAt)
+        }
+    }
+
+    private func startQueueAfterAccessResolution(at index: Int, resumeAt: Double) {
         let tracks = playlistManager.currentQueue
         guard tracks.indices.contains(index) else { return }
 
@@ -76,6 +133,8 @@ extension PlaybackManager {
     /// Installs a one-entry queue for a track that isn't in `currentQueue` (a restored
     /// track before any queue exists).
     func startOffQueueTrack(_ track: Track, url: URL, resumeAt: Double) {
+        cancelDeferredQueueStart()
+
         let entryId = AudioEntryId.fresh()
         mirror = []
         unmirroredTracks = [entryId.id: track]
@@ -104,8 +163,10 @@ extension PlaybackManager {
 
     /// Jumps to a queue position, leaving the rest of the queue in place.
     func jumpToQueueEntry(at index: Int) {
-        guard let engineIndex = engineIndex(ofQueuePosition: index) else {
-            // Not mirrored (or the engine dropped it) - rebuild from the queue.
+        let hadPendingDeferredStart = deferredStartTask != nil
+        cancelDeferredQueueStart()
+        guard !hadPendingDeferredStart, let engineIndex = engineIndex(ofQueuePosition: index) else {
+            // Not mirrored (or deferred start hadn't rebuilt `mirror` yet) - rebuild from the queue.
             startQueue(at: index)
             return
         }

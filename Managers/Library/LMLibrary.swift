@@ -7,43 +7,192 @@
 
 import Foundation
 
-private struct BookmarkUpdate {
-    let folderId: Int64
-    let path: String
-    let data: Data
-}
-
-private struct FolderResolutionOutcome {
-    let folder: Folder
-    let bookmarkUpdate: BookmarkUpdate?
-    let relocatedName: String?
-    let accessible: Bool
-}
-
 extension LibraryManager {
+    nonisolated internal static func resolveAllLibraryFolders(
+        _ dbFolders: [Folder],
+        context: FolderResolutionContext
+    ) async -> [FolderResolutionOutcome] {
+        var outcomes: [FolderResolutionOutcome] = []
+        outcomes.reserveCapacity(dbFolders.count)
+        for folder in dbFolders {
+            guard !Task.isCancelled else { return outcomes }
+            outcomes.append(resolveLibraryFolder(folder, context: context))
+        }
+        return outcomes
+    }
+
     func loadMusicLibrary() {
         Logger.info("Loading music library from database...")
         let dbFolders = databaseManager.getAllFolders()
-        var resolvedFolders: [Folder] = []
-        var bookmarkUpdates: [BookmarkUpdate] = []
-        var relocatedFolderNames: [String] = []
 
-        for folder in dbFolders {
-            let outcome = resolveLibraryFolder(folder)
-            resolvedFolders.append(outcome.folder)
-            if let update = outcome.bookmarkUpdate { bookmarkUpdates.append(update) }
-            if let relocated = outcome.relocatedName { relocatedFolderNames.append(relocated) }
-        }
-
-        notifyRelocatedFolders(relocatedFolderNames)
-        applyLoadedFolders(resolvedFolders)
-        persistBookmarkUpdates(bookmarkUpdates)
+        let previousTask = folderAccessResolutionTask
+        previousTask?.cancel()
+        let expectedGeneration = securityScopedFolderStore.advanceLoadGeneration()
+        applyLoadedFolders(dbFolders)
+        scheduleFolderAccessResolution(
+            previousTask: previousTask,
+            expectedGeneration: expectedGeneration,
+            initialFolders: dbFolders
+        )
 
         if let coordinator = AppCoordinator.shared {
             coordinator.playlistManager.updateSmartPlaylists()
             coordinator.handleLibraryChanged()
         }
         refreshEntities()
+    }
+
+    /// Awaits the latest folder-access resolution pass, looping if a re-entrant
+    /// `loadMusicLibrary()` replaces `folderAccessResolutionTask` mid-await.
+    func awaitFolderAccessResolution() async {
+        while let task = folderAccessResolutionTask {
+            let currentID = folderAccessResolutionID
+            await task.value
+            if folderAccessResolutionID == currentID {
+                return
+            }
+        }
+    }
+
+    private func scheduleFolderAccessResolution(
+        previousTask: Task<Void, Never>?,
+        expectedGeneration: UInt64,
+        initialFolders: [Folder]
+    ) {
+        folderAccessResolutionID &+= 1
+        let currentID = folderAccessResolutionID
+        if initialFolders.isEmpty && previousTask == nil {
+            folderAccessResolutionTask = nil
+            return
+        }
+
+        let context = FolderResolutionContext(
+            databaseManager: databaseManager,
+            securityScopedFolderStore: securityScopedFolderStore,
+            expectedGeneration: expectedGeneration
+        )
+        folderAccessResolutionTask = Task(priority: .userInitiated) { @MainActor [weak self] in
+            await self?.runFolderAccessResolution(
+                currentID: currentID, previousTask: previousTask, context: context, initialFolders: initialFolders
+            )
+        }
+    }
+
+    private func runFolderAccessResolution(
+        currentID: UInt64,
+        previousTask: Task<Void, Never>?,
+        context: FolderResolutionContext,
+        initialFolders: [Folder]
+    ) async {
+        defer {
+            if folderAccessResolutionID == currentID {
+                folderAccessResolutionTask = nil
+            }
+        }
+        // Serialize behind any previous pass so two concurrent loads cannot race `relocateFolder`.
+        await previousTask?.value
+        guard !Task.isCancelled, folderAccessResolutionID == currentID else { return }
+        let freshFolders = previousTask == nil ? initialFolders : context.databaseManager.getAllFolders()
+        guard !freshFolders.isEmpty else { return }
+        let outcomes = await Self.resolveAllLibraryFolders(freshFolders, context: context)
+        await onDidResolveFoldersForTesting?()
+        guard !Task.isCancelled, folderAccessResolutionID == currentID else {
+            recordCancelledRelocationsIfNeeded(from: outcomes)
+            return
+        }
+        applyFolderResolutionOutcomes(outcomes)
+    }
+
+    private func recordCancelledRelocationsIfNeeded(from outcomes: [FolderResolutionOutcome]) {
+        let relocatedByCancelledTask = outcomes.compactMap(\.relocatedName)
+        guard !relocatedByCancelledTask.isEmpty else { return }
+        hasPendingRelocationInvalidation = true
+        pendingRelocatedFolderNames.append(contentsOf: relocatedByCancelledTask)
+    }
+
+    private func applyFolderResolutionOutcomes(_ outcomes: [FolderResolutionOutcome]) {
+        let activeIDs = Set(folders.compactMap(\.id))
+        let previousPathsByID = folderPathsByID(folders)
+        var resolvedFolders: [Folder] = []
+        var bookmarkUpdates: [BookmarkUpdate] = []
+        var relocatedFolderNames: [String] = []
+
+        for outcome in outcomes {
+            if let folderId = outcome.folder.id, !activeIDs.contains(folderId) {
+                releaseSecurityScopedAccess { $0 == folderId }
+                continue
+            }
+            resolvedFolders.append(outcome.folder)
+            if let update = outcome.bookmarkUpdate { bookmarkUpdates.append(update) }
+            if let relocated = outcome.relocatedName { relocatedFolderNames.append(relocated) }
+            if let failedName = outcome.failedRelocationName {
+                NotificationManager.shared.addMessage(
+                    .error,
+                    String(localized: "Could not update the location of '\(failedName)'")
+                )
+            }
+        }
+
+        let hasPathDelta = hasFolderPathDelta(previousPathsByID: previousPathsByID, resolved: resolvedFolders)
+        if activeIDs == Set(resolvedFolders.compactMap(\.id)) {
+            folders = resolvedFolders
+        }
+        finalizeFolderResolution(
+            relocatedFolderNames: relocatedFolderNames,
+            hasPathDelta: hasPathDelta,
+            bookmarkUpdates: bookmarkUpdates
+        )
+    }
+
+    private func folderPathsByID(_ list: [Folder]) -> [Int64: String] {
+        Dictionary(
+            uniqueKeysWithValues: list.compactMap { folder in
+                folder.id.map { ($0, folder.url.standardizedFileURL.path) }
+            }
+        )
+    }
+
+    private func hasFolderPathDelta(previousPathsByID: [Int64: String], resolved: [Folder]) -> Bool {
+        resolved.contains { folder in
+            guard let id = folder.id, let oldPath = previousPathsByID[id] else { return false }
+            return oldPath != folder.url.standardizedFileURL.path
+        }
+    }
+
+    private func finalizeFolderResolution(
+        relocatedFolderNames: [String],
+        hasPathDelta: Bool,
+        bookmarkUpdates: [BookmarkUpdate]
+    ) {
+        let allRelocatedNames = pendingRelocatedFolderNames + relocatedFolderNames
+        let needsInvalidation = !allRelocatedNames.isEmpty || hasPathDelta || hasPendingRelocationInvalidation
+        hasPendingRelocationInvalidation = false
+        pendingRelocatedFolderNames.removeAll()
+        notifyRelocatedFolders(allRelocatedNames)
+        if needsInvalidation {
+            invalidateCachesAfterRelocation()
+        }
+        persistBookmarkUpdates(bookmarkUpdates)
+    }
+
+    private func invalidateCachesAfterRelocation() {
+        tracks = []
+        libraryRevision += 1
+        let shouldReloadDiscover = !discoverTracks.isEmpty || discoverLoadTask != nil
+        discoverLoadTask?.cancel()
+        discoverLoadTask = nil
+        if shouldReloadDiscover {
+            discoverTracks = []
+            Task { await loadDiscoverTracks() }
+        }
+        refreshLibraryCategories()
+        updateSearchResults()
+        refreshEntities()
+        if let playlistManager = AppCoordinator.shared?.playlistManager {
+            playlistManager.reconcileRelocatedTracks(reloadingInterruptedLoads: true)
+            playlistManager.updateSmartPlaylists()
+        }
+        NotificationCenter.default.post(name: .libraryDataDidChange, object: nil)
     }
 
     private func applyLoadedFolders(_ resolvedFolders: [Folder]) {
@@ -60,143 +209,8 @@ extension LibraryManager {
         Logger.info("Loaded \(folders.count) folders from database")
     }
 
-    private func resolveLibraryFolder(_ folder: Folder) -> FolderResolutionOutcome {
-        if let bookmarkData = folder.bookmarkData {
-            if let outcome = resolveFolderWithBookmark(folder, bookmarkData: bookmarkData), outcome.accessible {
-                return outcome
-            }
-        } else {
-            // Expected on iOS, where the library folder needs no bookmark (`LibraryPathStore`).
-            Logger.info("No bookmark data for \(folder.name)")
-        }
-
-        if FileManager.default.fileExists(atPath: folder.url.path) {
-            return attemptFallbackBookmark(for: folder)
-        }
-        return FolderResolutionOutcome(folder: folder, bookmarkUpdate: nil, relocatedName: nil, accessible: false)
-    }
-
-    private func resolveFolderWithBookmark(_ folder: Folder, bookmarkData: Data) -> FolderResolutionOutcome? {
-        do {
-            let resolvedBookmark = try resolveBookmark(for: folder)
-            let resolvedURL = resolvedBookmark.url
-            guard retainSecurityScopedAccess(to: resolvedURL, for: folder) else {
-                Logger.error("Failed to start accessing security scoped resource for \(folder.name)")
-                return nil
-            }
-            return handleAccessibleBookmark(
-                folder,
-                bookmarkData: bookmarkData,
-                resolvedURL: resolvedURL,
-                isStale: resolvedBookmark.isStale
-            )
-        } catch {
-            Logger.error("Failed to resolve bookmark for \(folder.name): \(error)")
-            return nil
-        }
-    }
-
-    private func handleAccessibleBookmark(
-        _ folder: Folder,
-        bookmarkData: Data,
-        resolvedURL: URL,
-        isStale: Bool
-    ) -> FolderResolutionOutcome {
-        let storedPath = folder.url.standardizedFileURL.path
-        let resolvedPath = resolvedURL.standardizedFileURL.path
-
-        if storedPath != resolvedPath {
-            return relocateLoadedFolder(
-                folder,
-                bookmarkData: bookmarkData,
-                resolvedURL: resolvedURL,
-                storedPath: storedPath,
-                resolvedPath: resolvedPath
-            )
-        }
-
-        var effectiveFolder = folder
-        var pendingUpdate: BookmarkUpdate?
-        if isStale, let folderId = folder.id {
-            if let refreshed = refreshStaleBookmark(for: folder, resolvedURL: resolvedURL, folderId: folderId) {
-                effectiveFolder.bookmarkData = refreshed.data
-                pendingUpdate = refreshed
-            }
-        }
-        Logger.info("Successfully resolved bookmark for \(effectiveFolder.name)")
-        return FolderResolutionOutcome(folder: effectiveFolder, bookmarkUpdate: pendingUpdate, relocatedName: nil, accessible: true)
-    }
-
-    private func relocateLoadedFolder(
-        _ folder: Folder,
-        bookmarkData: Data,
-        resolvedURL: URL,
-        storedPath: String,
-        resolvedPath: String
-    ) -> FolderResolutionOutcome {
-        do {
-            try validateFolderForScanning(resolvedURL, name: folder.name)
-            let refreshedBookmark = (try? resolvedURL.bookmarkData(
-                options: LibraryPathStore.bookmarkCreationOptions,
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )) ?? bookmarkData
-            let relocated = try databaseManager.relocateFolder(folder, to: resolvedURL, bookmarkData: refreshedBookmark)
-            Logger.info("Relocated watched folder from \(storedPath) to \(resolvedPath)")
-            Logger.info("Successfully resolved bookmark for \(relocated.name)")
-            return FolderResolutionOutcome(folder: relocated, bookmarkUpdate: nil, relocatedName: relocated.name, accessible: true)
-        } catch {
-            releaseSecurityScopedAccess { $0 == folder.id }
-            Logger.error("Failed to relocate watched folder from \(storedPath) to \(resolvedPath): \(error)")
-            NotificationManager.shared.addMessage(
-                .error,
-                String(localized: "Could not update the location of '\(folder.name)'")
-            )
-            return FolderResolutionOutcome(folder: folder, bookmarkUpdate: nil, relocatedName: nil, accessible: true)
-        }
-    }
-
-    private func refreshStaleBookmark(for folder: Folder, resolvedURL: URL, folderId: Int64) -> BookmarkUpdate? {
-        do {
-            let refreshed = try resolvedURL.bookmarkData(
-                options: LibraryPathStore.bookmarkCreationOptions,
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
-            return BookmarkUpdate(folderId: folderId, path: folder.url.path, data: refreshed)
-        } catch {
-            Logger.warning("Failed to refresh stale bookmark for \(folder.name): \(error)")
-            return nil
-        }
-    }
-
-    private func attemptFallbackBookmark(for folder: Folder) -> FolderResolutionOutcome {
-        Logger.info("Attempting to create new bookmark for accessible folder \(folder.name)")
-        requestICloudDownloadIfNeeded(for: folder)
-
-        guard retainSecurityScopedAccess(to: folder.url, for: folder) else {
-            return FolderResolutionOutcome(folder: folder, bookmarkUpdate: nil, relocatedName: nil, accessible: false)
-        }
-        do {
-            let newBookmarkData = try folder.url.bookmarkData(
-                options: LibraryPathStore.bookmarkCreationOptions,
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
-            var updatedFolder = folder
-            updatedFolder.bookmarkData = newBookmarkData
-            let update = updatedFolder.id.map { BookmarkUpdate(folderId: $0, path: updatedFolder.url.path, data: newBookmarkData) }
-            Logger.info("Created new bookmark for \(folder.name)")
-            return FolderResolutionOutcome(folder: updatedFolder, bookmarkUpdate: update, relocatedName: nil, accessible: true)
-        } catch {
-            Logger.error("Failed to create new bookmark for \(folder.name): \(error)")
-            return FolderResolutionOutcome(folder: folder, bookmarkUpdate: nil, relocatedName: nil, accessible: false)
-        }
-    }
-
     private func notifyRelocatedFolders(_ relocatedFolderNames: [String]) {
         guard !relocatedFolderNames.isEmpty else { return }
-        AppCoordinator.shared?.playlistManager.reconcileRelocatedTracks()
         let message = relocatedFolderNames.count == 1
             ? String(localized: "Updated the location of '\(relocatedFolderNames[0])'")
             : String(localized: "Updated the locations of \(relocatedFolderNames.count) music folders")
@@ -217,17 +231,6 @@ extension LibraryManager {
                     Logger.error("Failed to persist refreshed bookmark for folder ID \(update.folderId): \(error)")
                 }
             }
-        }
-    }
-
-    /// iCloud Drive folders may be cloud-only; ask the system to materialize them.
-    private func requestICloudDownloadIfNeeded(for folder: Folder) {
-        guard FileManager.default.isUbiquitousItem(at: folder.url) else { return }
-        do {
-            try FileManager.default.startDownloadingUbiquitousItem(at: folder.url)
-            Logger.info("Requested iCloud download for \(folder.name)")
-        } catch {
-            Logger.error("Failed to request iCloud download for \(folder.name): \(error)")
         }
     }
 

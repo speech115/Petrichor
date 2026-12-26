@@ -54,13 +54,52 @@ extension LibraryManager {
     /// A trigger that arrives while a reconciliation runs is not dropped: it
     /// waits for one follow-up pass (I-5.2, D-4), since the running one may
     /// have checked `Documents` before the change it is about.
+    static let foregroundReconciliationCooldown: Duration = .seconds(30)
+
+    func shouldReconcileAfterForeground(
+        cooldown: Duration = foregroundReconciliationCooldown,
+        now: ContinuousClock.Instant = .now
+    ) -> Bool {
+        guard let lastCompleted = lastReconciliationCompletedAt else { return true }
+        return lastCompleted.duration(to: now) >= cooldown
+    }
+
+    @discardableResult
+    func reconcileAfterForegroundIfNeeded(
+        cooldown: Duration = foregroundReconciliationCooldown,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        reconcile: (@MainActor @Sendable () async throws -> Void)? = nil
+    ) async throws -> Bool {
+        // Only apply the cooldown when idle; an active reconciliation or manual
+        // root scan/import may have already enumerated Documents, so let
+        // CoalescingRunner coalesce a foreground return into one follow-up pass (I-5.2).
+        let isBusy = reconciliationRunner.isRunning || rootScanRunner.isRunning
+        if !isBusy, !shouldReconcileAfterForeground(cooldown: cooldown, now: now()) {
+            Logger.info("Skipping foreground reconciliation within cooldown")
+            return false
+        }
+        if let reconcile {
+            try await reconciliationRunner.run { [weak self] in
+                try await reconcile()
+                self?.lastReconciliationCompletedAt = now()
+            }
+        } else {
+            try await reconcileLibrary(now: now)
+        }
+        return true
+    }
+
     func reconcileLibrary() async throws {
+        try await reconcileLibrary { .now }
+    }
+
+    private func reconcileLibrary(now: @escaping @Sendable () -> ContinuousClock.Instant) async throws {
         try await reconciliationRunner.run { [weak self] in
-            try await self?.performReconciliation()
+            try await self?.performReconciliation(now: now)
         }
     }
 
-    private func performReconciliation() async throws {
+    private func performReconciliation(now: @escaping @Sendable () -> ContinuousClock.Instant) async throws {
         do {
             try await runRootScan()
         } catch {
@@ -73,6 +112,8 @@ extension LibraryManager {
         // played them together, and an event that finds no track is
         // skipped behind the cursor for good (I-7.3, D-8).
         await applyPeerJournal()
+        // Stamp cooldown at actual completion (after scan, playlists, and peer journal).
+        lastReconciliationCompletedAt = now()
         // The system search index is kept in step from `scanLibraryRoot()`
         // (the root scan's scheduling call sites): a launch whose contents did
         // not change never scans, and never needs a resync.
@@ -143,6 +184,7 @@ extension LibraryManager {
         let folders = try await databaseManager.addFoldersAsync([root], bookmarkDataMap: [:])
         guard !folders.isEmpty else { return }
         await MainActor.run {
+            self.lastReconciliationCompletedAt = .now
             self.scheduleLibraryReload()
         }
         // Both `reconcileLibrary()`

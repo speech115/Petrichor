@@ -323,4 +323,94 @@ struct TransportStateTests {
         #expect(playback.audioPlayer.state == .playing)
     }
 }
+
+@MainActor
+struct CompactPersistenceAndRestoreTests {
+    @Test func compactV2PlaybackPayloadFor2193TracksIsUnder20KBAndDropsInlineArtwork() throws {
+        let tracks: [Track] = (0..<2_193).map { index in
+            var track = Track(url: URL(fileURLWithPath: "/Users/example/Music/Artist/Album/Track \(index) - Long.flac"))
+            track.trackId = Int64(index + 1)
+            track.albumId = Int64((index / 12) + 1)
+            track.title = "Track \(index)"
+            return track
+        }
+        var current = tracks[0]
+        current.albumArtworkData = Data(repeating: 0xAA, count: 64_506)
+        let state = PlaybackState(
+            currentTrack: current, playbackPosition: 42.5, queue: tracks, currentQueueIndex: 0,
+            queueSource: .library, volume: 0.8, isMuted: false, shuffleEnabled: false, repeatMode: .off
+        )
+        let uiState = try #require(state.createUIState(from: current))
+        let total = try JSONEncoder().encode(state).count + JSONEncoder().encode(uiState).count
+            + JSONEncoder().encode(AppCoordinator.PlaybackPositionMark(trackId: 1, position: 42.5)).count
+        #expect(state.version == 2 && state.queueTrackPaths.isEmpty && state.queueTrackIds.count == 2_193)
+        #expect(uiState.artworkData == nil && uiState.trackId == 1 && uiState.albumId == 1 && total < 20_480)
+    }
+
+    @Test func legacyV1PlaybackStateAndUIStateDecodeCleanly() throws {
+        let v1Dict: [String: Any] = [
+            "version": 1, "currentTrackPath": "folder/track1.mp3", "currentTrackId": 10, "playbackPosition": 12.5,
+            "trackDuration": 240.0, "queueTrackPaths": ["folder/track1.mp3", "folder/track2.mp3"],
+            "queueTrackIds": [10, 11], "currentQueueIndex": 0, "queueSource": "library", "volume": 0.7,
+            "isMuted": false, "shuffleEnabled": false, "repeatMode": "all",
+            "savedDate": Date().timeIntervalSinceReferenceDate, "appVersion": "1.7.2"
+        ]
+        let state = try JSONDecoder().decode(PlaybackState.self, from: JSONSerialization.data(withJSONObject: v1Dict))
+        #expect(state.version == 1 && state.queueTrackPaths == ["folder/track1.mp3", "folder/track2.mp3"])
+        #expect(state.queueTrackIds == [10, 11] && state.currentTrackPath == "folder/track1.mp3")
+        let uiDict: [String: Any] = [
+            "trackTitle": "Legacy", "trackArtist": "Artist", "trackAlbum": "Album",
+            "artworkData": Data([1, 2, 3]).base64EncodedString(),
+            "playbackPosition": 12.5, "trackDuration": 240.0, "volume": 0.7
+        ]
+        let uiState = try JSONDecoder().decode(PlaybackUIState.self, from: JSONSerialization.data(withJSONObject: uiDict))
+        #expect(uiState.trackTitle == "Legacy" && uiState.trackId == nil && uiState.artworkData == Data([1, 2, 3]))
+    }
+    @Test func emptyQueueRestorationDiscardsInsteadOfDividingByZero() async throws {
+        let fixture = try await TrackFixture(count: 2)
+        defer { fixture.cleanUp() }
+        let old = try TrackFixture.saveSession(current: fixture.tracks[0], queue: [], index: 0, position: 1)
+        defer { TrackFixture.restoreDefaults(old) }
+        let coordinator = AppCoordinator()
+        defer { coordinator.playbackManager.stop() }
+        #expect(coordinator.hadFoldersAtStartup)
+        try await waitUntil(.seconds(5)) { UserDefaults.standard.data(forKey: "SavedPlaybackState") == nil && !coordinator.isRestoringPlayback }
+        #expect(UserDefaults.standard.data(forKey: "SavedPlaybackState") == nil && coordinator.playlistManager.currentQueue.isEmpty)
+    }
+    @Test func restorationAwaitsFolderAccessResolutionTaskBeforeCheckingReadability() async throws {
+        let fixture = try await TrackFixture(count: 2)
+        defer { fixture.cleanUp() }
+        let old = try TrackFixture.saveSession(current: fixture.tracks[0], queue: fixture.tracks, index: 0, position: 3)
+        defer { TrackFixture.restoreDefaults(old) }
+        let coordinator = AppCoordinator()
+        defer { coordinator.playbackManager.stop() }
+        try await waitUntil(.seconds(8)) { coordinator.playbackManager.currentFullTrack != nil && !coordinator.isRestoringPlayback }
+        #expect(coordinator.playlistManager.currentQueue.count == 2 && coordinator.playbackManager.restoredPosition == 3)
+        #expect(coordinator.playbackManager.currentTrack?.trackId == fixture.tracks[0].trackId)
+    }
+    @Test func restoreUIStateEnrichesArtworkAsyncWithoutInlineData() async throws {
+        let (database, directory) = try makeTestDatabaseManager()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cover = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+        let track = try await database.dbQueue.write { db -> Track in
+            try Folder(url: directory).insert(db)
+            var full = FullTrack(url: directory.appendingPathComponent("cover.mp3"))
+            full.folderId = db.lastInsertedRowID
+            full.title = "Covered"
+            full.trackArtworkData = cover
+            try full.insert(db)
+            return try #require(try Track.filter(Track.Columns.trackId == db.lastInsertedRowID).fetchOne(db))
+        }
+        let library = LibraryManager(databaseManager: database, deferLaunchWork: true)
+        let playback = PlaybackManager(libraryManager: library, playlistManager: PlaylistManager())
+        let state = PlaybackState(
+            currentTrack: track, playbackPosition: 7, queue: [track], currentQueueIndex: 0,
+            queueSource: .library, volume: 0.5, isMuted: false, shuffleEnabled: false, repeatMode: .off
+        )
+        playback.restoreUIState(try #require(state.createUIState(from: track)))
+        #expect(playback.currentTrack?.trackId == nil)
+        try await waitUntil(.seconds(5)) { playback.currentTrack?.albumArtworkData == cover }
+        #expect(playback.currentTrack?.albumArtworkData == cover)
+    }
+}
 }

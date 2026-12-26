@@ -54,7 +54,10 @@ class AppCoordinator: ObservableObject {
 
         observePlaybackForPersistence()
         if !deferLaunchWork {
-            Task { await libraryManager.applyPeerJournal() }
+            Task {
+                await libraryManager.awaitFolderAccessResolution()
+                await libraryManager.applyPeerJournal()
+            }
         }
         startInitialRestoration()
     }
@@ -71,9 +74,7 @@ class AppCoordinator: ObservableObject {
             return
         }
         restoreUIStateImmediately()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            self?.restorePlaybackState()
-        }
+        restorePlaybackState()
     }
 
     // MARK: - Playback State Persistence

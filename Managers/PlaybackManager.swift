@@ -110,7 +110,8 @@ class PlaybackManager: NSObject, ObservableObject {
     var injectedNext: InjectedNext?
     var queueObservers: Set<AnyCancellable> = []
     var artworkEnrichmentTask: Task<Void, Never>?
-
+    var deferredStartTask: Task<Void, Never>?
+    var deferredStartEpoch: UInt64 = 0
     struct MirroredEntry {
         let entryId: AudioEntryId
         let track: Track
@@ -124,7 +125,6 @@ class PlaybackManager: NSObject, ObservableObject {
     }
 
     // MARK: - Dependencies
-
     let libraryManager: LibraryManager
     let playlistManager: PlaylistManager
     // Transport commands only; the engine publishes the Now Playing info tile.
@@ -150,6 +150,7 @@ class PlaybackManager: NSObject, ObservableObject {
     }
 
     isolated deinit {
+        deferredStartTask?.cancel()
         artworkEnrichmentTask?.cancel()
         audioPlayer.stop()
         progressUpdateTimer?.cancel()
@@ -199,6 +200,7 @@ class PlaybackManager: NSObject, ObservableObject {
 
     /// Pauses playback, including a Play latched while a restored track loads.
     func pause() {
+        cancelDeferredQueueStart()
         pendingStart = .none
         audioPlayer.pause()
         syncTransportState()

@@ -3,24 +3,24 @@ import GRDB
 import Testing
 @testable import Petrichor
 
+/// One track of the Home fixture. `artists` are its canonical artist
+/// rows; the first also stands as the album artist.
+private struct HomeRow {
+    let title: String
+    let artists: [String]
+    var album = "Unknown Album"
+    var plays = 0
+    var playedDaysAgo: Double?
+    var addedDaysAgo: Double = 0
+    var favorite = false
+}
+
 /// What `LibraryManager` hands screens from the database: the folders a load
 /// publishes, the Home shelves, and the merge menu with its candidates.
 @MainActor
 @Suite(.serialized)
 struct LibraryManagerQueryTests {
     private nonisolated static let now = Date(timeIntervalSince1970: 1_800_000_000)
-
-    /// One track of the Home fixture. `artists` are its canonical artist
-    /// rows; the first also stands as the album artist.
-    private struct HomeRow {
-        let title: String
-        let artists: [String]
-        var album = "Unknown Album"
-        var plays = 0
-        var playedDaysAgo: Double?
-        var addedDaysAgo: Double = 0
-        var favorite = false
-    }
 
     private func makeLibrary() throws -> (library: LibraryManager, directory: URL) {
         let (database, directory) = try makeTestDatabaseManager()
@@ -71,6 +71,7 @@ struct LibraryManagerQueryTests {
 
         #expect(library.folders.map(\.name) == ["Missing", "Present"])
         #expect(library.folders.map(\.id) == database.getAllFolders().map(\.id))
+        await library.folderAccessResolutionTask?.value
         // A folder on disk that has no bookmark gets one; a missing folder is kept as it is.
         #expect(library.folders.map { $0.bookmarkData != nil } == [false, true])
         #expect(library.libraryRevision == 1)
@@ -117,10 +118,12 @@ struct LibraryManagerQueryTests {
         try FileManager.default.moveItem(at: old, to: directory.appendingPathComponent("New", isDirectory: true))
 
         let library = LibraryManager(databaseManager: database, deferLaunchWork: true)
+        await library.folderAccessResolutionTask?.value
 
         #expect(library.folders.map(\.name) == ["New"])
         #expect(library.folders.map(\.id) == [stored.id])
         #expect(database.getAllFolders().map(\.name) == ["New"])
+        #expect(library.libraryRevision >= 2)
     }
 
     @Test func loadKeepsTheOldRowWhenTheRenamedFolderCannotBeRead() async throws {
@@ -137,6 +140,7 @@ struct LibraryManagerQueryTests {
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: new.path)
 
         let library = LibraryManager(databaseManager: database, deferLaunchWork: true)
+        await library.awaitFolderAccessResolution()
 
         #expect(library.folders.map(\.name) == ["Old"])
         #expect(database.getAllFolders().map(\.name) == ["Old"])
@@ -357,12 +361,9 @@ struct LibraryManagerQueryTests {
             for: MergeRequest(kind: .album, name: "LP One", albumId: lpOne),
             winnerAlbumId: lpOne
         )
-        #expect(albums.map(\.id) == ["album:\(lpTwo)"])
-        #expect(albums.map(\.name) == ["LP Two"])
-        #expect(albums.map(\.trackCount) == [1])
-        #expect(albums.map(\.albumId) == [lpTwo])
-        #expect(albums.map(\.subtitle) == ["Beta"])
-        #expect(albums.map(\.artistName) == [nil])
+        #expect(albums.map(\.id) == ["album:\(lpTwo)"] && albums.map(\.name) == ["LP Two"])
+        #expect(albums.map(\.trackCount) == [1] && albums.map(\.albumId) == [lpTwo])
+        #expect(albums.map(\.subtitle) == ["Beta"] && albums.map(\.artistName) == [nil])
         #expect(library.albumWinnerId(for: MergeRequest(kind: .album, name: "LP One")) == lpOne)
     }
 }

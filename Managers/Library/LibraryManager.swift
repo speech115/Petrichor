@@ -9,8 +9,74 @@
 import Foundation
 import PetrichorCore
 
+internal final class SecurityScopedFolderStore: @unchecked Sendable {
+    private var urls: [Int64: URL] = [:]
+    private var loadGeneration: UInt64 = 0
+    private let lock = NSLock()
+
+    func currentLoadGeneration() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadGeneration
+    }
+
+    @discardableResult
+    func advanceLoadGeneration() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        loadGeneration &+= 1
+        return loadGeneration
+    }
+
+    func retain(
+        url: URL,
+        for folder: Folder,
+        restartExisting: Bool = false,
+        expectedGeneration: UInt64? = nil
+    ) -> Bool {
+        guard let folderId = folder.id else { return false }
+        let standardizedURL = url.standardizedFileURL
+        lock.lock()
+        defer { lock.unlock() }
+        if let expectedGeneration, loadGeneration != expectedGeneration { return false }
+        if !restartExisting, urls[folderId]?.path == standardizedURL.path { return true }
+        guard standardizedURL.startAccessingSecurityScopedResource() else { return false }
+        let previousURL = urls.updateValue(standardizedURL, forKey: folderId)
+        previousURL?.stopAccessingSecurityScopedResource()
+        return true
+    }
+
+    func release(where shouldRelease: (Int64) -> Bool) {
+        lock.lock()
+        let released = urls.filter { shouldRelease($0.key) }
+        urls = urls.filter { !shouldRelease($0.key) }
+        lock.unlock()
+        released.values.forEach { $0.stopAccessingSecurityScopedResource() }
+    }
+}
+
 @MainActor
 class LibraryManager: ObservableObject {
+    internal struct BookmarkUpdate: Sendable {
+        let folderId: Int64
+        let path: String
+        let data: Data
+    }
+
+    internal struct FolderResolutionOutcome: Sendable {
+        let folder: Folder
+        var bookmarkUpdate: BookmarkUpdate?
+        var relocatedName: String?
+        var failedRelocationName: String?
+        let accessible: Bool
+    }
+
+    internal struct FolderResolutionContext: Sendable {
+        let databaseManager: DatabaseManager
+        let securityScopedFolderStore: SecurityScopedFolderStore
+        let expectedGeneration: UInt64
+    }
+
     @Published var tracks: [Track] = []
     /// Bumped on every reassignment of `tracks`. Screens subscribe to this
     /// instead of comparing the whole track array (thousands of id
@@ -69,8 +135,14 @@ class LibraryManager: ObservableObject {
     internal var cachedLibraryCategories: [LibraryFilterType: [LibraryFilterItem]] = [:]
     internal var libraryCategoriesLoaded = false
     internal let userDefaults = UserDefaults.standard
-    internal var securityScopedFolderURLs: [Int64: URL] = [:]
-    internal let securityScopedFolderURLsLock = NSLock()
+    nonisolated internal let securityScopedFolderStore = SecurityScopedFolderStore()
+    internal var folderAccessResolutionTask: Task<Void, Never>?
+    internal var folderAccessResolutionID: UInt64 = 0
+    internal var isFolderAccessResolutionPending: Bool { folderAccessResolutionTask != nil }
+    internal var hasPendingRelocationInvalidation = false
+    internal var pendingRelocatedFolderNames: [String] = []
+    internal var onDidResolveFoldersForTesting: (@MainActor () async -> Void)?
+    internal var lastReconciliationCompletedAt: ContinuousClock.Instant?
     internal var pendingLibraryReload: DispatchWorkItem?
     /// Serializes launch/foreground reconciliation. Scene-phase transitions can
     /// arrive again while the filesystem walk is still running; the runner
@@ -113,6 +185,8 @@ class LibraryManager: ObservableObject {
     }
 
     isolated deinit {
+        folderAccessResolutionTask?.cancel()
+        securityScopedFolderStore.advanceLoadGeneration()
         releaseSecurityScopedAccess { _ in true }
     }
 
@@ -186,6 +260,11 @@ class LibraryManager: ObservableObject {
     // MARK: - Database Management
 
     func resetAllData() async throws {
+        folderAccessResolutionTask?.cancel()
+        folderAccessResolutionTask = nil
+        hasPendingRelocationInvalidation = false
+        pendingRelocatedFolderNames.removeAll()
+        securityScopedFolderStore.advanceLoadGeneration()
         releaseSecurityScopedAccess { _ in true }
         try databaseManager.resetDatabase()
         folders.removeAll()
