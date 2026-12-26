@@ -173,15 +173,22 @@ final class UserJourneyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 10), "Playback did not resume after scrub")
         pausePlaybackIfRunning(in: app)
     }
+    /// Past 3 s Previous restarts the track instead of stepping back, and a slow
+    /// runner can start playback after the last pause. Pausing before each tap
+    /// keeps a restarted track at zero, so the following tap steps back.
     private func returnViaPrevious(in app: XCUIApplication, titleElement: XCUIElement, expectedTitle: String) {
         let prevButton = app.buttons["Previous"].firstMatch
         XCTAssertTrue(prevButton.waitForExistence(timeout: 5), "Previous button missing")
-        prevButton.tap()
-        let backPredicate = NSPredicate(format: "label == %@", expectedTitle)
-        if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: backPredicate, object: titleElement)], timeout: 4) != .completed {
+        let returned = NSPredicate(format: "label == %@", expectedTitle)
+        for _ in 0..<4 {
+            pausePlaybackIfRunning(in: app)
+            // The previous tap may have landed late; another would overshoot.
+            if titleElement.label == expectedTitle { return }
             prevButton.tap()
-            waitFor(titleElement, predicate: backPredicate, timeout: 15, message: "Previous did not return")
+            let expectation = XCTNSPredicateExpectation(predicate: returned, object: titleElement)
+            if XCTWaiter.wait(for: [expectation], timeout: 8) == .completed { return }
         }
+        XCTFail("Previous did not return to '\(expectedTitle)', still on '\(titleElement.label)'")
     }
     private func openQueueAndLyrics(in app: XCUIApplication, colorMode: String) {
         let queueButton = app.buttons["Queue"].firstMatch
