@@ -183,6 +183,7 @@ struct PetrichorApp: App {
         SpotlightIndexer.observeLibraryChanges()
         library.startLaunchWork()
         library.reconcileInBackground()
+        library.observeExternalLibraryChanges()
     }
 
     private func handleScenePhaseChange(_ phase: ScenePhase, appCoordinator: AppCoordinator) {
