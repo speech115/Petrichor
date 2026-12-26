@@ -33,9 +33,9 @@ struct PetrichorApp: App {
     @Environment(\.scenePhase)
     private var scenePhase
 
-    // Home, the tab on screen at launch, has its first frame ready before the
-    // tab interface appears. Discover and playlist covers follow right after,
-    // then the library's own background work.
+    // Home, the tab on screen at launch, has every shelf ready before the tab
+    // interface appears, so nothing pops in or shifts under the reader.
+    // Playlist covers follow right after, then the library's background work.
     @State private var isInterfacePrepared = false
 
     // The first .active arrives right after launch, when AppCoordinator.init
@@ -147,7 +147,11 @@ struct PetrichorApp: App {
         let library = appCoordinator.libraryManager
         let cache = LibraryScreenCache.shared
         let homeInterval = Self.signposter.beginInterval("Prepare Home")
+        // Top Picks, above the recent albums, needs both Discover and the feed.
+        async let discover: Void = cache.prepareDiscover(library)
         _ = await cache.prepareRecentAlbums(library)
+        _ = await cache.prepareHomeFeed(library)
+        await discover
         Self.signposter.endInterval("Prepare Home", homeInterval)
         guard !Task.isCancelled else { return }
         let homeReady = ContinuousClock.now
@@ -155,15 +159,10 @@ struct PetrichorApp: App {
         transaction.disablesAnimations = true
         withTransaction(transaction) { isInterfacePrepared = true }
 
-        // The other tabs are prepared before one can realistically be
-        // tapped; ContentView's own tasks join these same runs.
-        async let discover: Void = cache.prepareDiscover(library)
-        async let previews: Void = cache.preparePlaylistPreviews(
-            appCoordinator.playlistManager.playlists,
-            library: library
-        )
+        // Playlists is prepared before it can realistically be tapped;
+        // ContentView's own task joins this same run.
         let tabsInterval = Self.signposter.beginInterval("Prepare other tabs")
-        _ = await (discover, previews)
+        await cache.preparePlaylistPreviews(appCoordinator.playlistManager.playlists, library: library)
         Self.signposter.endInterval("Prepare other tabs", tabsInterval)
         Logger.info(
             "Launch: Home ready \((homeReady - launchStart).formatted(.units(allowed: [.milliseconds]))) after app init, "

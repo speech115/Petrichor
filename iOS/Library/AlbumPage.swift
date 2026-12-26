@@ -40,6 +40,7 @@ struct AlbumPage: View {
             load: { [libraryManager, album] in libraryManager.getTracksForAlbum(album) },
             sectioner: { Self.discSections($0) },
             usesPlainStyle: true,
+            showsHeaderWhileLoading: true,
             onRowsChange: { tracks = $0 },
             footer: { tracks in AnyView(footer(tracks: tracks)) },
             header: { tracks in

@@ -37,7 +37,7 @@ struct PlayerBackground: View {
                 .animation(.easeInOut(duration: 0.9), value: palette.backdropMesh)
 
                 LinearGradient(
-                    colors: [.black.opacity(0.02), .black.opacity(0.10), .black.opacity(0.32)],
+                    colors: [.clear, .black.opacity(0.06), .black.opacity(0.42)],
                     startPoint: .top,
                     endPoint: .bottom
                 )

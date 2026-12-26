@@ -16,9 +16,9 @@ extension View {
     }
 
     /// Apple Music's Favorite Songs page surface: light-grey `#ECEEEF` full
-    /// page in Light Mode; in Dark Mode, `#ECEEEF` behind the hero star melting
-    /// smoothly into `#1C1C1E` behind the title, controls, and track list,
-    /// fading out as the star scrolls away.
+    /// page in Light Mode; in Dark Mode, `#ECEEEF` behind the whole hero star,
+    /// melting into `#2C2E2D` under the title and controls. The wash scrolls
+    /// away with the header.
     func favoritesPageSurface(scroll: FavoritesHeroScroll) -> some View {
         modifier(FavoritesPageSurfaceModifier(scroll: scroll))
     }
@@ -35,7 +35,7 @@ private struct FavoritesPageSurfaceModifier: ViewModifier {
             .background {
                 if colorScheme == .dark {
                     ZStack {
-                        Color(red: 0.11, green: 0.11, blue: 0.12)
+                        FavoritesDarkHeroWash.page
                         FavoritesDarkHeroWash(scroll: scroll)
                     }
                     .ignoresSafeArea()
@@ -50,23 +50,32 @@ private struct FavoritesPageSurfaceModifier: ViewModifier {
 /// Separate view so reading `scroll.offset` only updates the dark-mode hero
 /// wash and never invalidates the track list on every scroll frame.
 private struct FavoritesDarkHeroWash: View {
+    static let page = Color(red: 0.173, green: 0.180, blue: 0.176)
+
     let scroll: FavoritesHeroScroll
 
+    /// Measured on Apple Music's Favorite Songs page (iPhone 16 Pro Max),
+    /// as fractions of the screen height.
+    private static let stops: [Gradient.Stop] = [
+        .init(color: .appleFavoritesBackground, location: 0.33),
+        .init(color: Color(red: 0.890, green: 0.898, blue: 0.902), location: 0.36),
+        .init(color: Color(red: 0.788, green: 0.796, blue: 0.804), location: 0.40),
+        .init(color: Color(red: 0.631, green: 0.639, blue: 0.647), location: 0.44),
+        .init(color: Color(red: 0.471, green: 0.478, blue: 0.482), location: 0.48),
+        .init(color: Color(red: 0.325, green: 0.333, blue: 0.341), location: 0.52),
+        .init(color: Color(red: 0.235, green: 0.243, blue: 0.251), location: 0.56),
+        .init(color: Color(red: 0.184, green: 0.192, blue: 0.200), location: 0.60),
+        .init(color: page, location: 0.64)
+    ]
+
     var body: some View {
-        let fade = max(0, 1 - max(scroll.offset, 0) / 260)
-        LinearGradient(
-            stops: [
-                .init(color: .appleFavoritesBackground, location: 0.00),
-                .init(color: .appleFavoritesBackground, location: 0.24),
-                .init(color: Color(red: 0.56, green: 0.57, blue: 0.58), location: 0.30),
-                .init(color: Color(red: 0.27, green: 0.28, blue: 0.29), location: 0.36),
-                .init(color: Color(red: 0.14, green: 0.14, blue: 0.15), location: 0.45),
-                .init(color: .clear, location: 0.54)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .opacity(fade)
+        let offset = scroll.offset
+        LinearGradient(stops: Self.stops, startPoint: .top, endPoint: .bottom)
+            .offset(y: -offset)
+            // Pulled down, the wash leaves the top edge with the header.
+            .background(alignment: .top) {
+                Color.appleFavoritesBackground.frame(height: max(-offset, 0))
+            }
     }
 }
 

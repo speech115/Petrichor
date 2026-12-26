@@ -70,9 +70,10 @@ enum PlayerBackdrop {
         return "\(track.albumId ?? -1)|\(track.id)|\(data.count)" as NSString
     }
 
-    /// Average luminance the wash is exposed to. Keeps both bright white and
-    /// near-black covers in Apple Music's legible dark range.
-    private static let targetLuminance = 0.36
+    /// Average luminance the wash may have. Apple Music keeps a dark cover's
+    /// surface as dark as the cover: a near-black one is lifted only to 0.13,
+    /// a bright one is held at 0.36 so white text stays legible.
+    private static let luminanceRange = 0.13...0.36
 
     nonisolated static func render(from data: Data) -> BackdropMesh? {
         let options: [CFString: Any] = [
@@ -91,11 +92,12 @@ enum PlayerBackdrop {
 
         let blurred = input
             .clampedToExtent()
-            .applyingGaussianBlur(sigma: Double(extent.width) / 8)
+            .applyingGaussianBlur(sigma: Double(extent.width) / 4)
             .cropped(to: extent)
 
         let luminance = averageLuminance(of: blurred)
-        let exposure = log2(targetLuminance / max(luminance, 0.02))
+        let target = min(max(luminance, luminanceRange.lowerBound), luminanceRange.upperBound)
+        let exposure = log2(target / max(luminance, 0.02))
         let exposed = blurred.applyingFilter(
             "CIExposureAdjust",
             parameters: [kCIInputEVKey: min(max(exposure, -2.0), 1.4)]

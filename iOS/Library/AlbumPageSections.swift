@@ -68,14 +68,15 @@ extension AlbumPage {
                 HeroCircleLabel(systemImage: Icons.shuffleFill)
             }
             .buttonStyle(.plain)
-            .disabled(tracks.isEmpty)
             .accessibilityLabel(String(localized: "Shuffle"))
 
-            HeroPlayButton(isDisabled: tracks.isEmpty) { playAll(tracks) }
+            HeroPlayButton { playAll(tracks) }
 
             moreMenu(tracks: tracks)
         }
         .frame(maxWidth: 360)
+        // Inert, not dimmed, for the instant before the tracks arrive.
+        .allowsHitTesting(!tracks.isEmpty)
     }
 
     private func moreMenu(tracks: [Track]) -> some View {
@@ -108,7 +109,6 @@ extension AlbumPage {
         }
         // A Menu label takes the accent color; the glyph is primary here.
         .tint(.primary)
-        .disabled(tracks.isEmpty)
         .accessibilityLabel(String(localized: "More"))
     }
 

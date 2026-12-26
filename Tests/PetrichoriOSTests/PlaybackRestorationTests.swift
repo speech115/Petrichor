@@ -1,4 +1,5 @@
 import Foundation
+import MediaPlayer
 import GRDB
 import Testing
 @testable import Petrichor
@@ -276,6 +277,25 @@ struct TransportStateTests {
         #expect(playback.audioPlayer.state == .playing)
         #expect(playback.currentEntryId == entry, "Play over playing music rebuilt the queue")
         #expect(playback.isPlaying, "Play left the button on Play over playing music")
+    }
+
+    @Test func lockScreenStarTogglesTheCurrentTrackAndFollowsIt() async throws {
+        let fixture = try await TrackFixture(count: 2, seconds: 30)
+        defer { fixture.cleanUp() }
+        let (playlists, playback) = try await startPlaying(fixture)
+        defer { playback.stop() }
+        playback.connectRemoteCommandCenter()
+        let star = MPRemoteCommandCenter.shared().likeCommand
+        #expect(star.isEnabled)
+        #expect(!star.isActive)
+
+        #expect(RemoteCommandManager.toggleFavorite(playback: playback, playlists: playlists) == .success)
+        try await waitUntil { star.isActive }
+        #expect(playback.currentTrack?.isFavorite == true)
+
+        #expect(RemoteCommandManager.toggleFavorite(playback: playback, playlists: playlists) == .success)
+        try await waitUntil { !star.isActive }
+        #expect(playback.currentTrack?.isFavorite == false)
     }
 
     @Test func inAppPlayPauseOverAStaleStatePausesInsteadOfRestarting() async throws {

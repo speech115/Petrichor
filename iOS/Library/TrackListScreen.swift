@@ -30,6 +30,9 @@ struct TrackListScreen<Header: View, Row: View>: View {
     /// Whether the header section can appear; hosts with conditional headers
     /// (a folder with no subfolders) pass a computed flag.
     var showsHeader = true
+    /// Draws the header before the rows arrive, for hosts whose header does
+    /// not depend on them, so a pushed page never opens blank.
+    var showsHeaderWhileLoading = false
     /// Whether the empty state can appear; hosts with their own empty logic
     /// (a folder that still has subfolders) pass `false`.
     var showEmptyState = true
@@ -150,7 +153,7 @@ struct TrackListScreen<Header: View, Row: View>: View {
 
     private var listBody: some View {
         List {
-            if showsHeader, presentation != nil {
+            if showsHeader, showsHeaderWhileLoading || presentation != nil {
                 Section {
                     header(tracks)
                 } header: {

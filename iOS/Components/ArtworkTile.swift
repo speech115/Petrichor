@@ -153,7 +153,7 @@ struct ArtworkTile: View {
     }
 
     /// Single off-main hop: fetches raw bytes (when needed) and decodes via
-    /// ImageIO on one GCD utility worker, avoiding an intermediate `@State`
+    /// ImageIO on one GCD worker, avoiding an intermediate `@State`
     /// hop through raw `Data`.
     private func loadAndDecode(cacheKey: String?, taskKey: String?) async {
         guard !Task.isCancelled else { return }
@@ -164,7 +164,8 @@ struct ArtworkTile: View {
         // Blocking every cooperative executor thread here prevents that work
         // from running. GCD can provide the extra workers the codec needs.
         let image: UIImage? = await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
+            // The tile is on screen: utility work would queue behind scans.
+            DispatchQueue.global(qos: .userInitiated).async {
                 let raw = inputData ?? inputLoader?()
                 continuation.resume(returning: raw.flatMap { Self.downsample($0, maxPixelSize: maxPixelSize) })
             }
