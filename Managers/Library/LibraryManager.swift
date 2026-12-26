@@ -80,6 +80,9 @@ class LibraryManager: ObservableObject {
     /// it directly (not through `reconcileLibrary()`), and `isScanning` flips
     /// late inside `addFoldersAsync`; two scans never race the same root.
     internal let rootScanRunner = CoalescingRunner()
+    /// Set by `scanLibraryRoot()`: the next pass of `rootScanRunner` must walk
+    /// everything, even if a reconciliation that only wants the changes shares it.
+    internal var needsFullRootScan = false
 
     // Database manager. `nonisolated`: a pure `Sendable` `DatabasePool` wrapper
     // (see `DatabaseManager`'s own doc comment), so the handful of read-only

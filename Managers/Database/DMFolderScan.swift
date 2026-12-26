@@ -57,12 +57,8 @@ extension DatabaseManager {
     }
 
     private func finalizeAllFolderScans(showActivityInTray: Bool) async throws {
-        // Post-scan cleanup: stats count non-duplicate tracks, so run after duplicate marking.
         do {
-            try await normalizeCompilationAlbums()
-            await detectAndMarkDuplicates()
-            try await dbQueue.write { db in try self.updateEntityStats(in: db) }
-            try await cleanupOrphanedData()
+            try await consolidateScannedTracks()
         } catch {
             if showActivityInTray {
                 await MainActor.run { NotificationManager.shared.stopActivity() }
@@ -78,6 +74,14 @@ extension DatabaseManager {
             let completionMessage = String(localized: "Library scan complete: \(self.getTotalTrackCount()) tracks found")
             NotificationManager.shared.addMessage(.info, completionMessage)
         }
+    }
+
+    /// Post-scan cleanup: stats count non-duplicate tracks, so run after duplicate marking.
+    func consolidateScannedTracks() async throws {
+        try await normalizeCompilationAlbums()
+        await detectAndMarkDuplicates()
+        try await dbQueue.write { db in try self.updateEntityStats(in: db) }
+        try await cleanupOrphanedData()
     }
 
     func updateFolderTrackCount(_ folder: Folder) async throws {
@@ -162,7 +166,7 @@ extension DatabaseManager {
         }
     }
 
-    private func loadFolderScanContext(
+    func loadFolderScanContext(
         folderId: Int64,
         folderName: String
     ) async throws -> ([String: Track], Set<Int64>) {

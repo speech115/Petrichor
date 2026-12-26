@@ -183,41 +183,55 @@ extension DatabaseManager {
     }
 
     /// Recompute totalTracks and totalAlbums for every artist in a single SQL statement.
+    /// Only rows whose counts change are written: artwork BLOBs live in the row,
+    /// so a blanket UPDATE rewrote the whole table on every scan.
     func updateArtistStats(in db: Database) throws {
         // GRDB's query interface can't express correlated subqueries bound
         // to the UPDATE's outer row so we're using raw SQL here.
         try db.execute(sql: """
             UPDATE artists
-            SET total_tracks = (
-                    SELECT COUNT(DISTINCT ta.track_id)
-                    FROM track_artists ta
-                    JOIN tracks t ON t.id = ta.track_id
-                    WHERE ta.artist_id = artists.id
-                      AND ta.role = 'artist'
-                      AND t.is_duplicate = 0
-                ),
-                total_albums = (
-                    SELECT COUNT(DISTINCT album_id)
-                    FROM album_artists
-                    WHERE artist_id = artists.id
-                ),
-                updated_at = ?
+            SET total_tracks = stats.tracks, total_albums = stats.albums, updated_at = ?
+            FROM (
+                SELECT a.id,
+                    (
+                        SELECT COUNT(DISTINCT ta.track_id)
+                        FROM track_artists ta
+                        JOIN tracks t ON t.id = ta.track_id
+                        WHERE ta.artist_id = a.id
+                          AND ta.role = 'artist'
+                          AND t.is_duplicate = 0
+                    ) AS tracks,
+                    (
+                        SELECT COUNT(DISTINCT album_id)
+                        FROM album_artists
+                        WHERE artist_id = a.id
+                    ) AS albums
+                FROM artists a
+            ) AS stats
+            WHERE stats.id = artists.id
+              AND (artists.total_tracks IS NOT stats.tracks OR artists.total_albums IS NOT stats.albums)
             """, arguments: [Date()])
     }
 
-    /// Recompute totalTracks for every album in a single SQL statement.
+    /// Recompute totalTracks for every album in a single SQL statement, writing
+    /// only the rows whose count changes (see `updateArtistStats`).
     func updateAlbumStats(in db: Database) throws {
         // GRDB's query interface can't express correlated subqueries bound
         // to the UPDATE's outer row so we're using raw SQL here.
         try db.execute(sql: """
             UPDATE albums
-            SET total_tracks = (
-                    SELECT COUNT(*)
-                    FROM tracks
-                    WHERE tracks.album_id = albums.id
-                      AND tracks.is_duplicate = 0
-                ),
-                updated_at = ?
+            SET total_tracks = stats.tracks, updated_at = ?
+            FROM (
+                SELECT a.id,
+                    (
+                        SELECT COUNT(*)
+                        FROM tracks
+                        WHERE tracks.album_id = a.id
+                          AND tracks.is_duplicate = 0
+                    ) AS tracks
+                FROM albums a
+            ) AS stats
+            WHERE stats.id = albums.id AND albums.total_tracks IS NOT stats.tracks
             """, arguments: [Date()])
     }
 }

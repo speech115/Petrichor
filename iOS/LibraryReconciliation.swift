@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import notify
 
 extension LibraryManager {
     /// Fire-and-forget launch reconciliation for the iOS entry point. The
@@ -36,10 +37,11 @@ extension LibraryManager {
     ///
     /// A full scan with progress runs only when the library does not exist yet
     /// (first launch: `Documents` is not even registered as a folder), or when
-    /// the cheap change check (`libraryContentsDiffer`) finds new or modified
-    /// files. Otherwise nothing happens: no filesystem walk, no artwork
-    /// reads, no post-scan steps. Files gone from disk are not a change — the
-    /// database keeps their rows on purpose (ADR-0001).
+    /// the cheap change check (`changedLibraryFiles`) fails or finds more than
+    /// `incrementalScanLimit` files. Fewer changes are read on their own.
+    /// Without changes nothing happens: no artwork reads, no post-scan steps.
+    /// Files gone from disk are not a change — the database keeps their rows on
+    /// purpose (ADR-0001).
     ///
     /// The other device's journal is applied last, once the files it may
     /// name are in the database.
@@ -60,13 +62,7 @@ extension LibraryManager {
 
     private func performReconciliation() async throws {
         do {
-            if databaseManager.getAllFolders().isEmpty {
-                try await scanLibraryRoot()
-            } else if await databaseManager.libraryContentsDiffer(from: LibraryPathStore.libraryRoot) {
-                try await scanLibraryRoot()
-            } else {
-                Logger.info("Library contents unchanged, skipping reconciliation")
-            }
+            try await runRootScan()
         } catch {
             await applyPeerJournal()
             throw error
@@ -78,7 +74,7 @@ extension LibraryManager {
         // skipped behind the cursor for good (I-7.3, D-8).
         await applyPeerJournal()
         // The system search index is kept in step from `scanLibraryRoot()`
-        // (the single scheduling call site): a launch whose contents did
+        // (the root scan's scheduling call sites): a launch whose contents did
         // not change never scans, and never needs a resync.
     }
 
@@ -105,9 +101,38 @@ extension LibraryManager {
     /// running scan may have listed the folder before the new files landed
     /// (I-5.2, D-4).
     func scanLibraryRoot() async throws {
+        needsFullRootScan = true
+        try await runRootScan()
+    }
+
+    /// The single entry to the library root's scans: whichever caller's pass
+    /// runs, `needsFullRootScan` decides whether it walks everything.
+    private func runRootScan() async throws {
         try await rootScanRunner.run { [weak self] in
-            try await self?.performRootScan()
+            try await self?.scanRootAsNeeded()
         }
+    }
+
+    private static let incrementalScanLimit = 200
+
+    private func scanRootAsNeeded() async throws {
+        let isFullScanRequested = needsFullRootScan
+        needsFullRootScan = false
+        guard !isFullScanRequested,
+              let folder = databaseManager.getAllFolders().first,
+              let changed = await databaseManager.changedLibraryFiles(in: LibraryPathStore.libraryRoot),
+              changed.count <= Self.incrementalScanLimit
+        else {
+            try await performRootScan()
+            return
+        }
+        guard !changed.isEmpty else {
+            Logger.info("Library contents unchanged, skipping reconciliation")
+            return
+        }
+        try await databaseManager.scanChangedFiles(changed, in: folder)
+        scheduleLibraryReload()
+        SpotlightIndexer.scheduleSync(with: databaseManager)
     }
 
     /// Whether a scan of the library root is in flight.
@@ -120,11 +145,28 @@ extension LibraryManager {
         await MainActor.run {
             self.scheduleLibraryReload()
         }
-        // The single Spotlight scheduling call site: both `reconcileLibrary()`
+        // Both `reconcileLibrary()`
         // (which calls this method) and the Settings "Rescan Library" button
         // (which calls it directly) land here, so a resync always follows a
         // real scan and never a no-change launch.
         SpotlightIndexer.scheduleSync(with: databaseManager)
+    }
+
+    // MARK: - External Changes
+
+    /// Posted by the Mac's sync script (`devicectl device notification post`)
+    /// once it has copied new files in, so an open app shows them right away
+    /// instead of on its next return to foreground.
+    private static let externalChangeNotification = "org.Petrichor.libraryDidChangeExternally"
+
+    func observeExternalLibraryChanges() {
+        var token = NOTIFY_TOKEN_INVALID
+        notify_register_dispatch(Self.externalChangeNotification, &token, .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                Logger.info("Library changed externally, reconciling")
+                self?.reconcileInBackground()
+            }
+        }
     }
 
     // MARK: - M3U Playlist Auto-Import
@@ -180,7 +222,7 @@ extension LibraryManager {
             let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?
                 .contentModificationDate?.timeIntervalSince1970 ?? 0
             let lastImported = importedMtimes[file.lastPathComponent]
-            // Same tolerance as `libraryContentsDiffer` for filesystem clock jitter.
+            // Same tolerance as `changedLibraryFiles` for filesystem clock jitter.
             let isChanged = lastImported == nil
                 || abs((lastImported ?? 0) - mtime) > TimeConstants.filesystemMtimeTolerance
             return isChanged ? (file, mtime) : nil

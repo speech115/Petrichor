@@ -41,15 +41,17 @@ extension DatabaseManager {
     /// Cheap change detection for reconciliation: enumerates audio file names and
     /// modification dates under `root` and compares them against the database
     /// without reading file contents, decoding metadata, or touching artwork.
-    func libraryContentsDiffer(from root: URL) async -> Bool {
+    /// Returns the new or modified files, or nil when the check itself failed
+    /// and only a full scan can tell.
+    func changedLibraryFiles(in root: URL) async -> [URL]? {
         let checkStart = Date()
         defer {
             let elapsedMs = Date().timeIntervalSince(checkStart) * 1000
-            Logger.info(String(format: "libraryContentsDiffer took %.0f ms", elapsedMs))
+            Logger.info(String(format: "changedLibraryFiles took %.0f ms", elapsedMs))
         }
 
-        guard let stored = await loadStoredTrackMtimes() else { return true }
-        return filesystemDiffers(from: root, storedMtimes: stored)
+        guard let stored = await loadStoredTrackMtimes() else { return nil }
+        return changedFiles(from: root, storedMtimes: stored)
     }
 
     private func loadStoredTrackMtimes() async -> [String: TimeInterval]? {
@@ -71,7 +73,7 @@ extension DatabaseManager {
         }
     }
 
-    private func filesystemDiffers(from root: URL, storedMtimes stored: [String: TimeInterval]) -> Bool {
+    private func changedFiles(from root: URL, storedMtimes stored: [String: TimeInterval]) -> [URL]? {
         let supportedExtensions = Set(AudioFormat.supportedExtensions.map { $0.lowercased() })
         let rootPath = root.standardizedFileURL.path
         let prefixLength = rootPath.utf8.count + (rootPath.hasSuffix("/") ? 0 : 1)
@@ -82,9 +84,11 @@ extension DatabaseManager {
         }
         guard let stream else {
             Logger.error("Failed to enumerate library root: \(root.path)")
-            return true
+            return nil
         }
         defer { fts_close(stream) }
+
+        var changed: [URL] = []
 
         while let entry = fts_read(stream) {
             if ftsEntryIndicatesChange(
@@ -94,10 +98,21 @@ extension DatabaseManager {
                 supportedExtensions: supportedExtensions,
                 stored: stored
             ) {
-                return true
+                changed.append(URL(fileURLWithPath: String(cString: entry.pointee.fts_path)))
             }
         }
-        return false
+        return changed
+    }
+
+    /// Cover files (`cover.jpg` and the like) in the given directories.
+    func folderArtworkPaths(in directories: Set<URL>) -> [URL: URL] {
+        directories.reduce(into: [:]) { result, directory in
+            let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+            result[directory] = files.first {
+                AlbumArtFormat.knownFilenames.contains($0.deletingPathExtension().lastPathComponent)
+                    && AlbumArtFormat.isSupported($0.pathExtension.lowercased())
+            }
+        }
     }
 
     private func ftsEntryIndicatesChange(
