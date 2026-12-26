@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""parity-check <element>... [--active] [--all]
+
+Snapshots the Music window and the Petrichor Dev window (AX + 2x screenshot via
+cua-driver), finds each element in both by its AX role/label, and prints its
+frame relative to the window, the delta, and pixel facts of the crop. Writes
+Music | ours | diff to raw/check/<element>.png (raw/ stays out of git).
+
+--active brings each window forward for its snapshot, then gives focus back.
+Elements live in ELEMENTS below: add one line per element.
+"""
+import json, os, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, '..', 'raw', 'check')
+SESSION = 'parity-cli'
+TOOLBAR_BOTTOM = 33 + 60  # screen pt: window top 33 + toolbar
+
+# role, label test per app, pick rule. Labels: exact (=), substring (~) or AX identifier (#).
+ELEMENTS = {
+    'play':      dict(role='AXButton', music='=Воспроизвести', ours='=Воспроизвести', pick='widest'),
+    'shuffle':   dict(role='AXButton', music='=Перемешать', ours='=Перемешать', pick='content'),
+    'title':     dict(role='AXStaticText', music='~Любимые песни', ours='~Избранные песни', pick='largest_h'),
+    'artwork':   dict(role='AXImage', music='*', ours='*', pick='largest'),
+    'search':    dict(role='AXTextField|AXSearchField', music='~Найти в плейлисте', ours='~Найти в плейлисте', pick='topmost'),
+    'col-song':  dict(role='AXButton', music='=Песня', ours='=Песня', pick='topmost'),
+    'col-time':  dict(role='AXButton', music='=Время', ours='=Время', pick='topmost'),
+}
+
+
+def sh(*a):
+    return subprocess.run(a, capture_output=True, text=True).stdout
+
+
+def cua(tool, args):
+    args = dict(args, session=SESSION)
+    out = sh('cua-driver', 'call', tool, json.dumps(args))
+    try:
+        return json.loads(out)
+    except json.JSONDecodeError:
+        sys.exit(f'{tool}: {out[:300]}')
+
+
+def find_window(app):
+    for w in cua('list_windows', {'app': app})['windows']:
+        if w['layer'] == 0 and w['bounds']['height'] > 400:
+            return w['pid'], w['window_id'], w['bounds']
+    sys.exit(f'no window for {app}')
+
+
+def front_app():
+    # By pid: the Debug copy's process is also named "Petrichor".
+    return sh('osascript', '-e', 'tell application "System Events" to get unix id of first process whose frontmost is true').strip()
+
+
+def snap(app, path, active, query):
+    pid, wid, bounds = find_window(app)
+    if active:
+        cua('bring_to_front', {'pid': pid, 'window_id': wid})
+        time.sleep(0.6)
+    st = cua('get_window_state', {'pid': pid, 'window_id': wid, 'tree_format': 'elements', 'query': query,
+                                  'max_depth': 16, 'timeout_ms': 8000, 'max_image_dimension': 0, 'screenshot_out_file': path})
+    return st, bounds
+
+
+def match(el, spec, label_rule):
+    roles = spec['role'].split('|')
+    if el.get('role') not in roles:
+        return False
+    label = (el.get('label') or '') + ' ' + str(el.get('value') or '')
+    if label_rule == '*':
+        return True
+    kind, text = label_rule[0], label_rule[1:]
+    if kind == '=':
+        return (el.get('label') or '').strip() == text
+    if kind == '~':
+        return text in label
+    if kind == '#':
+        return el.get('identifier') == text
+    return False
+
+
+def pick(cands, rule):
+    if not cands:
+        return None
+    key = {
+        'widest': lambda e: -e['frame']['w'],
+        'topmost': lambda e: e['frame']['y'],
+        'largest': lambda e: -e['frame']['w'] * e['frame']['h'],
+        'largest_h': lambda e: -e['frame']['h'],
+        'content': lambda e: e['frame']['y'],
+    }[rule]
+    if rule == 'content':  # below the toolbar
+        cands = [e for e in cands if e['frame']['y'] > TOOLBAR_BOTTOM] or cands
+    return sorted(cands, key=key)[0]
+
+
+def pixel_facts(png, f, bounds):
+    x, y = int((f['x'] - bounds['x']) * 2), int((f['y'] - bounds['y']) * 2)
+    w, h = int(f['w'] * 2), int(f['h'] * 2)
+    crop = f'{w}x{h}+{x}+{y}'
+    fmt = '%[fx:int(255*mean)] %[fx:int(255*maxima)]'
+    mean_max = sh('magick', png, '-crop', crop, '+repage', '-colorspace', 'gray', '-format', fmt, 'info:').split()
+    mode = sh('magick', png, '-crop', crop, '+repage', '-depth', '8', '-format', '%c', 'histogram:info:-')
+    top = sorted((ln for ln in mode.splitlines() if ':' in ln), key=lambda ln: -int(ln.split(':')[0]))
+    dom = top[0].split('#')[1][:6] if top else '?'
+    return crop, mean_max, dom
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    active = '--active' in sys.argv
+    if '--all' in sys.argv or not args:
+        args = list(ELEMENTS)
+    os.makedirs(OUT, exist_ok=True)
+    back = front_app() if active else None
+    shots = {}
+    for app, key in (('Music', 'music'), ('Petrichor Dev', 'ours')):
+        terms = set()
+        for n in args:
+            rule = ELEMENTS[n][key]
+            terms.update(ELEMENTS[n]['role'].split('|') if rule == '*' else [rule[1:]])
+        png = os.path.join(OUT, f'_{key}.png')
+        st, bounds = snap(app, png, active, '|'.join(sorted(terms)))
+        els = [e for e in st.get('elements', []) + st.get('observations', []) if e.get('frame')]
+        shots[key] = (els, bounds, png)
+    if back:
+        sh('osascript', '-e', f'tell application "System Events" to set frontmost of (first process whose unix id is {back}) to true')
+    print(f'{"element":10s} {"app":5s} {"x":>7s} {"y":>7s} {"w":>6s} {"h":>6s}   mean max  dominant')
+    for name in args:
+        spec = ELEMENTS[name]
+        found = {}
+        for key in ('music', 'ours'):
+            els, bounds, png = shots[key]
+            e = pick([e for e in els if match(e, spec, spec[key])], spec['pick'])
+            if not e:
+                print(f'{name:10s} {key:5s} not found')
+                continue
+            f = e['frame']
+            crop, mm, dom = pixel_facts(png, f, bounds)
+            found[key] = (f, crop, png, bounds)
+            print(f'{name:10s} {key:5s} {f["x"]-bounds["x"]:7.1f} {f["y"]-bounds["y"]:7.1f} {f["w"]:6.1f} {f["h"]:6.1f}   {mm[0]:>4s} {mm[1]:>3s}  #{dom}')
+        if len(found) == 2:
+            fm, fo = found['music'][0], found['ours'][0]
+            print(f'{"":10s} {"Δ":5s} {fo["x"]-fm["x"]:7.1f} {fo["y"]-fm["y"]:7.1f} {fo["w"]-fm["w"]:6.1f} {fo["h"]-fm["h"]:6.1f}')
+            w = int(max(fm['w'], fo['w']) * 2) + 24
+            h = int(max(fm['h'], fo['h']) * 2) + 24
+            crops = []
+            for key in ('music', 'ours'):
+                f, _, png, b = found[key]
+                cx = int((f['x'] - b['x'] + f['w'] / 2) * 2 - w / 2)
+                cy = int((f['y'] - b['y'] + f['h'] / 2) * 2 - h / 2)
+                c = os.path.join(OUT, f'_{name}-{key}.png')
+                sh('magick', png, '-crop', f'{w}x{h}+{cx}+{cy}', '+repage', c)
+                crops.append(c)
+            diff = os.path.join(OUT, f'_{name}-diff.png')
+            ae = subprocess.run(['compare', '-metric', 'AE', '-fuzz', '6%', crops[0], crops[1], diff],
+                                capture_output=True, text=True).stderr.split()[0]
+            sh('magick', crops[0], crops[1], diff, '+append', os.path.join(OUT, f'{name}.png'))
+            print(f'{"":10s} AE {ae} px of {w * h} ({100 * float(ae) / (w * h):.2f}%)  -> raw/check/{name}.png')
+
+
+if __name__ == '__main__':
+    main()
