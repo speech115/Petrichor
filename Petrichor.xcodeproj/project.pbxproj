@@ -249,6 +249,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				AVAssetMetadataReaderTests.swift,
+				ChangedFilesScanTests.swift,
 				CrashResumeTests.swift,
 				FolderScanTests.swift,
 				LibraryPathStoreTests.swift,
