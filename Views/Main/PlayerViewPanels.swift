@@ -149,12 +149,18 @@ extension PlayerView {
     }
 
     func playLibrary() {
-        let tracks = libraryManager.getAllTracks().sorted {
-            $0.title.localizedStandardCompare($1.title) == .orderedAscending
+        let library = libraryManager
+        Task {
+            let tracks = await Task.detached(priority: .userInitiated) {
+                library.getAllTracks().sorted {
+                    $0.title.localizedStandardCompare($1.title) == .orderedAscending
+                }
+            }.value
+            // Another track may have started while the library was loading.
+            guard playbackManager.currentTrack == nil, let first = tracks.first else { return }
+            playlistManager.playTrack(first, fromTracks: tracks)
+            playlistManager.currentQueueSource = .library
         }
-        guard let first = tracks.first else { return }
-        playlistManager.playTrack(first, fromTracks: tracks)
-        playlistManager.currentQueueSource = .library
     }
 
     var hasCurrentTrack: Bool {

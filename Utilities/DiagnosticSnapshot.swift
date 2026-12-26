@@ -1,24 +1,57 @@
 import Foundation
 
 enum DiagnosticSnapshot {
-    /// Captures the `@MainActor`-isolated library/playlist counters. Must be
-    /// called from the main actor; the result is a plain `Sendable` snapshot
-    /// safe to hand to `payload`/`write` running off-main.
+    struct InMemoryLibraryFields: Sendable {
+        let folderCount: Int
+        let trackCount: Int
+        let artistCount: Int
+        let albumCount: Int
+        let playlistCount: Int
+        let folderPaths: [String]
+    }
+
+    /// Captures only the `@MainActor`-isolated in-memory library/playlist
+    /// counters without running any SQLite queries on the main actor.
     @MainActor
-    static func captureLibraryFields() -> LibraryFields? {
+    static func captureInMemoryLibraryFields() -> InMemoryLibraryFields? {
         guard let coordinator = AppCoordinator.shared else { return nil }
         let lm = coordinator.libraryManager
-        let db = lm.databaseManager
-        return LibraryFields(
+        return InMemoryLibraryFields(
             folderCount: lm.folders.count,
             trackCount: lm.totalTrackCount,
             artistCount: lm.artistCount,
             albumCount: lm.albumCount,
             playlistCount: coordinator.playlistManager.playlists.count,
-            totalDurationSec: db.getTotalDuration(),
-            totalSizeBytes: db.getTotalFileSize(),
-            formats: db.getTrackCountsByFormat(),
             folderPaths: lm.folders.map { ($0.url.path as NSString).abbreviatingWithTildeInPath }
+        )
+    }
+
+    /// Completes `InMemoryLibraryFields` with the database aggregates off `@MainActor`.
+    nonisolated static func completeLibraryFields(
+        _ inMemory: InMemoryLibraryFields?,
+        database: DatabaseManager?
+    ) -> LibraryFields? {
+        guard let inMemory, let database else { return nil }
+        return LibraryFields(
+            folderCount: inMemory.folderCount,
+            trackCount: inMemory.trackCount,
+            artistCount: inMemory.artistCount,
+            albumCount: inMemory.albumCount,
+            playlistCount: inMemory.playlistCount,
+            totalDurationSec: database.getTotalDuration(),
+            totalSizeBytes: database.getTotalFileSize(),
+            formats: database.getTrackCountsByFormat(),
+            folderPaths: inMemory.folderPaths
+        )
+    }
+
+    /// Captures the `@MainActor`-isolated library/playlist counters and database
+    /// aggregates synchronously (used by interactive report preview/submit).
+    @MainActor
+    static func captureLibraryFields() -> LibraryFields? {
+        completeLibraryFields(
+            captureInMemoryLibraryFields(),
+            database: AppCoordinator.shared?.libraryManager.databaseManager
         )
     }
 
@@ -30,6 +63,14 @@ enum DiagnosticSnapshot {
             header: "DIAGNOSTIC SNAPSHOT (\(phase))",
             body: serialize(payload(phase: phase, library: library))
         )
+    }
+
+    nonisolated static func write(
+        phase: String,
+        inMemoryLibrary: InMemoryLibraryFields?,
+        database: DatabaseManager?
+    ) {
+        write(phase: phase, library: completeLibraryFields(inMemoryLibrary, database: database))
     }
 
     static func render(
