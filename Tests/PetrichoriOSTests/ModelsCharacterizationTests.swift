@@ -518,7 +518,7 @@ func playbackStateStoresRepeatModeAndSourceAsStrings(mode: RepeatMode) throws {
         #expect(object["repeatMode"] as? String == mode.rawValue)
         #expect(object["queueSource"] as? String == raw)
         #expect(Set(object.keys) == [
-            "version", "playbackPosition", "trackDuration", "queueTrackPaths", "queueTrackIds", "currentQueueIndex",
+            "version", "playbackPosition", "trackDuration", "queueTrackIds", "currentQueueIndex",
             "queueSource", "volume", "isMuted", "shuffleEnabled", "repeatMode", "savedDate", "appVersion"
         ])
         let decoded = try JSONDecoder().decode(PlaybackState.self, from: data)
@@ -531,6 +531,7 @@ func playbackStateStoresRepeatModeAndSourceAsStrings(mode: RepeatMode) throws {
     var object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     object["repeatMode"] = "shuffle"
     object["queueSource"] = "folder"
+    object["queueTrackPaths"] = ["written/by/older/builds.mp3"]
     let lenient = try JSONDecoder().decode(PlaybackState.self, from: JSONSerialization.data(withJSONObject: object))
     #expect(lenient.repeatModeEnum == .off && lenient.queueSourceEnum == .library)
     object["version"] = PlaybackState.currentVersion + 1

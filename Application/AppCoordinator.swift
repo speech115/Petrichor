@@ -71,9 +71,7 @@ class AppCoordinator: ObservableObject {
             return
         }
         restoreUIStateImmediately()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            self?.restorePlaybackState()
-        }
+        restorePlaybackState()
     }
 
     // MARK: - Playback State Persistence

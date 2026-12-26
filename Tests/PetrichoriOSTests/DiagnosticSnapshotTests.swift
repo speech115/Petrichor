@@ -86,4 +86,32 @@ struct DiagnosticSnapshotTests {
         #expect(json.contains("\"totalDurationSec\" : 0"))
         #expect(!json.contains("\"available\""))
     }
+
+    @Test func completeLibraryFieldsPopulatesDatabaseAggregatesOffMainActor() async throws {
+        let (database, directory) = try makeTestDatabaseManager()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await database.dbQueue.write { db in
+            var track = try insertTestTrack(db, file: "song.mp3", title: "Song", artist: "Artist")
+            track.duration = 125.0
+            track.fileSize = 4_096
+            try track.update(db)
+        }
+
+        let inMemory = DiagnosticSnapshot.InMemoryLibraryFields(
+            folderCount: 1,
+            trackCount: 1,
+            artistCount: 1,
+            albumCount: 1,
+            playlistCount: 0,
+            folderPaths: ["~/Music"]
+        )
+        let completed = DiagnosticSnapshot.completeLibraryFields(inMemory, database: database)
+        #expect(completed?.folderCount == 1)
+        #expect(completed?.trackCount == 1)
+        #expect(completed?.totalDurationSec == 125.0)
+        #expect(completed?.totalSizeBytes == 4_096)
+        #expect(completed?.formats["mp3"] == 1)
+        #expect(DiagnosticSnapshot.completeLibraryFields(nil, database: database) == nil)
+        #expect(DiagnosticSnapshot.completeLibraryFields(inMemory, database: nil) == nil)
+    }
 }
