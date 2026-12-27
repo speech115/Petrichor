@@ -23,7 +23,6 @@ struct PlaybackState: Codable, Sendable {
     let trackDuration: Double
 
     // Queue state
-    let queueTrackPaths: [String]
     let queueTrackIds: [Int64]
     let currentQueueIndex: Int
     let queueSource: String // "library", "folder", "playlist"
@@ -60,7 +59,6 @@ struct PlaybackState: Codable, Sendable {
         self.playbackPosition = playbackPosition
         self.trackDuration = currentTrack?.duration ?? 0
 
-        self.queueTrackPaths = queue.map { LibraryPathStore.storedPath(for: $0.url) }
         self.queueTrackIds = queue.compactMap { $0.trackId }
         self.currentQueueIndex = currentQueueIndex
 
@@ -109,7 +107,6 @@ struct PlaybackState: Codable, Sendable {
         self.currentTrackId = try container.decodeIfPresent(Int64.self, forKey: .currentTrackId)
         self.playbackPosition = try container.decode(Double.self, forKey: .playbackPosition)
         self.trackDuration = try container.decode(Double.self, forKey: .trackDuration)
-        self.queueTrackPaths = try container.decode([String].self, forKey: .queueTrackPaths)
         self.queueTrackIds = try container.decode([Int64].self, forKey: .queueTrackIds)
         self.currentQueueIndex = try container.decode(Int.self, forKey: .currentQueueIndex)
         self.queueSource = try container.decode(String.self, forKey: .queueSource)

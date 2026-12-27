@@ -112,7 +112,7 @@ extension AppCoordinator {
         guard Date().timeIntervalSince(state.savedDate) <= 7 * 24 * 60 * 60 else { return .discard }
 
         let restoredQueue = resolveRestoredQueue(from: state, database: database)
-        let restorationRatio = Double(restoredQueue.count) / Double(state.queueTrackPaths.count)
+        let restorationRatio = Double(restoredQueue.count) / Double(state.queueTrackIds.count)
         guard restorationRatio >= 0.5, !restoredQueue.isEmpty else { return .discard }
 
         let (currentTrackId, queueIndex, position) = resolvePlayhead(state: state, restoredQueue: restoredQueue)
@@ -141,21 +141,7 @@ extension AppCoordinator {
         let trackIdMap = Dictionary(
             relevantTracks.compactMap { track in track.trackId.map { ($0, track) } }
         ) { first, _ in first }
-        let trackPathMap = Dictionary(
-            relevantTracks.map { (LibraryPathStore.storedPath(for: $0.url), $0) }
-        ) { first, _ in first }
-
-        var restoredQueue: [Track] = []
-        restoredQueue.reserveCapacity(state.queueTrackIds.count)
-        for (index, trackId) in state.queueTrackIds.enumerated() {
-            if let track = trackIdMap[trackId] {
-                restoredQueue.append(track)
-            } else if index < state.queueTrackPaths.count,
-                      let track = trackPathMap[state.queueTrackPaths[index]] {
-                restoredQueue.append(track)
-            }
-        }
-        return restoredQueue
+        return state.queueTrackIds.compactMap { trackIdMap[$0] }
     }
 
     nonisolated private static func resolvePlayhead(
