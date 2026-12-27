@@ -155,6 +155,7 @@ jobs:
       - name: Run invariant checks
         run: |
           python3 Scripts/check-invariants.py --self-test
+          python3 .github/scripts/rerun-infra-failures.py --self-test
           python3 Scripts/check-invariants.py
 
   # Single macOS job: compile once, analyze in the same pass, then run the
