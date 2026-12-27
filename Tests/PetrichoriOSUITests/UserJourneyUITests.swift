@@ -24,18 +24,12 @@ final class UserJourneyUITests: XCTestCase {
     }
 
     private func visitDiscover(in app: XCUIApplication, colorMode: String) {
-        let discoverTab = app.tabBars.buttons["Discover"].firstMatch
-        XCTAssertTrue(discoverTab.waitForExistence(timeout: 10), "Discover tab missing")
-        discoverTab.tap()
-        XCTAssertTrue(app.navigationBars["Discover"].waitForExistence(timeout: 15), "Discover screen did not appear")
+        openTab("Discover", in: app)
         XCTAssertTrue(app.buttons["Refresh Selection"].firstMatch.waitForExistence(timeout: 10), "Discover refresh missing")
         attachBestEffortScreenshot(of: app, named: "Journey-\(colorMode)-02-Discover")
     }
     private func visitPlaylists(in app: XCUIApplication, colorMode: String) {
-        let playlistsTab = app.tabBars.buttons["Playlists"].firstMatch
-        XCTAssertTrue(playlistsTab.waitForExistence(timeout: 10), "Playlists tab missing")
-        playlistsTab.tap()
-        XCTAssertTrue(app.navigationBars["Playlists"].waitForExistence(timeout: 15), "Playlists screen did not appear")
+        openTab("Playlists", in: app)
         attachBestEffortScreenshot(of: app, named: "Journey-\(colorMode)-03-Playlists")
     }
     private func visitFavorites(in app: XCUIApplication, colorMode: String) {
@@ -165,13 +159,28 @@ final class UserJourneyUITests: XCTestCase {
         pausePlaybackIfRunning(in: app)
         let scrubber = app.descendants(matching: .any)["Playback position"].firstMatch
         XCTAssertTrue(scrubber.waitForExistence(timeout: 5), "Scrubber missing")
-        let scrubStart = scrubber.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2))
-        let scrubEnd = scrubber.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.2))
-        scrubStart.press(forDuration: 0.05, thenDragTo: scrubEnd)
+        scrubForward(scrubber)
         XCTAssertTrue(closeButton.isHittable, "Now Playing unexpectedly dismissed while scrubbing")
         tapIfHittable(app.buttons["Play"].firstMatch)
         XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 10), "Playback did not resume after scrub")
         pausePlaybackIfRunning(in: app)
+    }
+    /// Playback is paused, so only the drag can move the playhead: one still
+    /// under 2 s means the slow runner dropped the gesture, and it is repeated once.
+    private func scrubForward(_ scrubber: XCUIElement) {
+        let start = scrubber.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2))
+        let end = scrubber.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.2))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        let landed = XCTNSPredicateExpectation(
+            predicate: NSPredicate { element, _ in
+                MainActor.assumeIsolated {
+                    (Self.parseScrubberElapsedSeconds((element as? XCUIElement)?.value as? String) ?? 0) >= 2
+                }
+            },
+            object: scrubber
+        )
+        guard XCTWaiter.wait(for: [landed], timeout: 3) != .completed else { return }
+        start.press(forDuration: 0.05, thenDragTo: end)
     }
     /// Past 3 s Previous restarts the track instead of stepping back, and a slow
     /// runner can start playback after the last pause. Pausing before each tap
@@ -295,6 +304,17 @@ private extension UserJourneyUITests {
         let seedArgs = Self.usesPerfLibrary ? ["--perf-seed-library"] : ["--uitest-seed-fixtures", "--uitest-seed-long-tracks"]
         app.launchArguments += seedArgs + ["-colorMode", colorMode, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         return app
+    }
+
+    /// A tap on a busy runner can be dropped; a tab that is still not selected
+    /// after 15 s gets one more. Tapping an already selected tab would pop it.
+    func openTab(_ name: String, in app: XCUIApplication) {
+        let tab = app.tabBars.buttons[name].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "\(name) tab missing")
+        tab.tap()
+        let screen = app.navigationBars[name]
+        if !screen.waitForExistence(timeout: 15), !tab.isSelected { tab.tap() }
+        XCTAssertTrue(screen.waitForExistence(timeout: 15), "\(name) screen did not appear")
     }
 
     func waitUntilHomeReady(in app: XCUIApplication) {
