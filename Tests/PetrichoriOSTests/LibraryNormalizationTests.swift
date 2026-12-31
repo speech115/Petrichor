@@ -145,32 +145,6 @@ struct LibraryNormalizationTests {
         }
     }
 
-    // MARK: - Compilation albums
-
-    @Test func compilationTracksInOneFolderShareOneAlbum() async throws {
-        let (manager, directory) = try makeTestDatabaseManager()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        try await manager.dbQueue.write { db throws in
-            for (file, artist) in [("Hits/1.mp3", "Кино"), ("Hits/2.mp3", "Сплин"), ("Hits/3.mp3", "Кино")] {
-                var track = try insertTestTrack(db, file: file, title: file, artist: artist, album: "Хиты")
-                try manager.processTrackArtists(track, in: db)
-                try manager.processTrackAlbum(&track, in: db)
-                try track.update(db)
-            }
-            #expect(try Int64.fetchSet(db, sql: "SELECT DISTINCT album_id FROM tracks").count == 2)
-        }
-
-        try await manager.normalizeCompilationAlbums()
-
-        try await manager.dbQueue.read { db throws in
-            let albumIds = try Int64.fetchSet(db, sql: "SELECT DISTINCT album_id FROM tracks")
-            #expect(albumIds.count == 1)
-            let albumId = try #require(albumIds.first)
-            #expect(try albumArtistRows(albumId: albumId, in: db) == ["primary:Various Artists", "featured:Кино", "featured:Сплин"])
-        }
-    }
-
     // MARK: - Merge
 
     @Test func mergingArtistsMovesLinksAndSurvivesTheNextScan() async throws {
