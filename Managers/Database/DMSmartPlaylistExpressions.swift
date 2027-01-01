@@ -1,57 +1,34 @@
 import Foundation
 import GRDB
 
+private extension SmartField {
+    var column: Column {
+        switch self {
+        case .title: Track.Columns.title
+        case .artist: Track.Columns.artist
+        case .album: Track.Columns.album
+        case .albumArtist: Track.Columns.albumArtist
+        case .genre: Track.Columns.genre
+        case .composer: Track.Columns.composer
+        case .filename: Track.Columns.path
+        case .year: Track.Columns.year
+        case .playCount: Track.Columns.playCount
+        case .trackNumber: Track.Columns.trackNumber
+        case .discNumber: Track.Columns.discNumber
+        case .duration: Track.Columns.duration
+        case .lastPlayedDate: Track.Columns.lastPlayedDate
+        case .dateAdded: Track.Columns.dateAdded
+        case .isFavorite: Track.Columns.isFavorite
+        }
+    }
+}
+
 extension DatabaseManager {
-    private static let stringSmartFields: [String: Column] = [
-        "title": Track.Columns.title,
-        "artist": Track.Columns.artist,
-        "album": Track.Columns.album,
-        "albumArtist": Track.Columns.albumArtist,
-        "genre": Track.Columns.genre,
-        "composer": Track.Columns.composer,
-        "filename": Track.Columns.path,
-    ]
-
-    private static let numericSmartFields: [String: Column] = [
-        "playCount": Track.Columns.playCount,
-        "duration": Track.Columns.duration,
-        "trackNumber": Track.Columns.trackNumber,
-        "discNumber": Track.Columns.discNumber,
-    ]
-
-    private static let dateSmartFields: [String: Column] = [
-        "lastPlayedDate": Track.Columns.lastPlayedDate,
-        "dateAdded": Track.Columns.dateAdded,
-    ]
-
-    private static let sortColumns: [String: Column] = [
-        "title": Track.Columns.title,
-        "artist": Track.Columns.artist,
-        "album": Track.Columns.album,
-        "playCount": Track.Columns.playCount,
-        "dateAdded": Track.Columns.dateAdded,
-        "duration": Track.Columns.duration,
-        "year": Track.Columns.year,
-        "genre": Track.Columns.genre,
-        "trackNumber": Track.Columns.trackNumber,
-        "discNumber": Track.Columns.discNumber,
-        "filename": Track.Columns.path,
-    ]
-
     /// Build WHERE clause from smart playlist criteria
     internal func buildWhereClause(for criteria: SmartPlaylistCriteria) -> SQLExpression? {
-        let expressions = criteria.rules.compactMap { rule in
-            buildExpression(for: rule)
-        }
-
-        guard let first = expressions.first else { return nil }
-
-        switch criteria.matchType {
-        case .all:
-            return expressions.dropFirst().reduce(first) { $0 && $1 }
-        case .any:
-            return expressions.dropFirst().reduce(first) { $0 || $1 }
-        }
+        let expressions = criteria.rules.compactMap(buildExpression)
+        guard !expressions.isEmpty else { return nil }
+        return expressions.joined(operator: criteria.matchType == .all ? .and : .or)
     }
 
     /// Build SQL expression for a single rule
@@ -59,16 +36,19 @@ extension DatabaseManager {
         if let affirmativeCondition = rule.condition.affirmativeTwin {
             return buildNegatedExpression(for: rule, affirmativeCondition: affirmativeCondition)
         }
-        if let column = Self.stringSmartFields[rule.field] {
-            return buildStringExpression(column: column, rule: rule)
+        guard let field = SmartField(rawValue: rule.field) else {
+            Logger.warning("Unsupported smart playlist field: \(rule.field)")
+            return nil
         }
-        if let column = Self.numericSmartFields[rule.field] {
-            return buildNumericExpression(column: column, rule: rule)
+        switch field.valueKind {
+        case .text: return buildStringExpression(column: field.column, rule: rule)
+        case .number, .duration:
+            return field == .year
+                ? buildYearExpression(column: field.column, rule: rule)
+                : buildNumericExpression(column: field.column, rule: rule)
+        case .date: return buildDateExpression(column: field.column, rule: rule)
+        case .boolean: return rule.condition == .equals ? field.column == (rule.value.lowercased() == "true") : nil
         }
-        if let column = Self.dateSmartFields[rule.field] {
-            return buildDateExpression(column: column, rule: rule)
-        }
-        return buildSpecialFieldExpression(for: rule)
     }
 
     private func buildNegatedExpression(
@@ -87,46 +67,18 @@ extension DatabaseManager {
         return SQL("(\(expression)) IS NOT 1").sqlExpression
     }
 
-    private func buildSpecialFieldExpression(for rule: SmartPlaylistCriteria.Rule) -> SQLExpression? {
-        switch rule.field {
-        case "isFavorite":
-            return buildBooleanExpression(column: Track.Columns.isFavorite, rule: rule)
-        case "year":
-            return buildYearExpression(column: Track.Columns.year, rule: rule)
-        default:
-            Logger.warning("Unsupported smart playlist field: \(rule.field)")
-            return nil
-        }
-    }
-
     // MARK: - Expression Builders
-
-    private func buildLikePattern(for value: String, condition: SmartPlaylistCriteria.Condition) -> String {
-        switch condition {
-        case .contains:
-            return "%\(value)%"
-        case .startsWith:
-            return "\(value)%"
-        case .endsWith:
-            return "%\(value)"
-        default:
-            return "%\(value)%"
-        }
-    }
-
-    private func buildBooleanExpression(column: Column, rule: SmartPlaylistCriteria.Rule) -> SQLExpression? {
-        let value = rule.value.lowercased() == "true"
-        guard rule.condition == .equals else { return nil }
-        return column == value
-    }
 
     private func buildStringExpression(column: Column, rule: SmartPlaylistCriteria.Rule) -> SQLExpression? {
         switch rule.condition {
         case .equals:
             return column.collating(.nocase) == rule.value
-        case .contains, .startsWith, .endsWith:
-            let pattern = buildLikePattern(for: rule.value, condition: rule.condition)
-            return column.collating(.nocase).like(pattern)
+        case .contains:
+            return column.collating(.nocase).like("%\(rule.value)%")
+        case .startsWith:
+            return column.collating(.nocase).like("\(rule.value)%")
+        case .endsWith:
+            return column.collating(.nocase).like("%\(rule.value)")
         case .regex:
             // SQLite calls regexp(pattern, value) for the `value REGEXP pattern` syntax.
             return SQL("\(column) REGEXP \(rule.value)").sqlExpression
@@ -226,8 +178,8 @@ extension DatabaseManager {
         case "dateFavorited":
             expression = Track.Columns.dateFavorited ?? Date.distantPast
         default:
-            guard let column = Self.sortColumns[sortBy] else { return query }
-            expression = column.sqlExpression
+            guard let field = SmartField(rawValue: sortBy) else { return query }
+            expression = field.column.sqlExpression
         }
         return query.order(criteria.sortAscending ? expression.asc : expression.desc)
     }

@@ -11,35 +11,6 @@ import GRDB
 extension DatabaseManager {
     // MARK: - Entity Queries (for Home tab)
 
-    /// Maps each track's database ID to its canonical artist names from the
-    /// normalized `track_artists` / `artists` tables (merges already resolved).
-    func getCanonicalArtistNamesByTrackID() -> [Int64: [String]] {
-        do {
-            return try dbQueue.read { db in
-                let rows = try Row.fetchCursor(
-                    db,
-                    sql: """
-                        SELECT ta.track_id, a.name
-                        FROM track_artists ta
-                        JOIN artists a INDEXED BY idx_artists_listing ON a.id = ta.artist_id
-                        WHERE ta.role = ? AND a.total_tracks >= 0
-                        """,
-                    arguments: [TrackArtist.Role.artist]
-                )
-                var result: [Int64: [String]] = [:]
-                while let row = try rows.next() {
-                    let trackId: Int64 = row[0]
-                    let name: String = row[1]
-                    result[trackId, default: []].append(name)
-                }
-                return result
-            }
-        } catch {
-            Logger.error("Failed to fetch canonical artist mappings: \(error)")
-            return [:]
-        }
-    }
-
     /// Get tracks for an artist entity
     func getTracksForArtistEntity(_ artistName: String, populateArtwork: Bool = true) -> [Track] {
         do {
@@ -93,20 +64,19 @@ extension DatabaseManager {
                     return try query
                         .order(Track.Columns.discNumber ?? 1, Track.Columns.trackNumber ?? 0)
                         .fetchAll(db)
-                } else {
-                    var query = Track.all()
-                        .filter(Track.Columns.album == albumEntity.name)
-                    
-                    if let artistName = albumEntity.artistName {
-                        query = query.filter(Track.Columns.albumArtist == artistName)
-                    }
-                    
-                    query = applyDuplicateFilter(query)
-                    
-                    return try query
-                        .order(Track.Columns.discNumber ?? 1, Track.Columns.trackNumber ?? 0)
-                        .fetchAll(db)
                 }
+                var query = Track.all()
+                    .filter(Track.Columns.album == albumEntity.name)
+                
+                if let artistName = albumEntity.artistName {
+                    query = query.filter(Track.Columns.albumArtist == artistName)
+                }
+                
+                query = applyDuplicateFilter(query)
+                
+                return try query
+                    .order(Track.Columns.discNumber ?? 1, Track.Columns.trackNumber ?? 0)
+                    .fetchAll(db)
             }
             
             // List contexts pass `false`; visible rows fetch thumbnails

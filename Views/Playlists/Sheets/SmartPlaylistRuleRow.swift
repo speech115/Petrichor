@@ -104,7 +104,7 @@ struct SmartRuleRow: View {
                 .textFieldStyle(.roundedBorder)
                 .frame(width: RuleLayout.valueWidth)
                 .onChange(of: rule.value) { _, newValue in
-                    let digits = newValue.filter { $0.isNumber }
+                    let digits = newValue.filter(\.isNumber)
                     if digits != newValue { rule.value = digits }
                 }
 

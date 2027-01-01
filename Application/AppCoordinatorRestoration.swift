@@ -136,7 +136,7 @@ extension AppCoordinator {
         from state: PlaybackState,
         database: DatabaseManager
     ) -> [Track] {
-        let trackIdsNeeded = Set(state.queueTrackIds + [state.currentTrackId].compactMap { $0 })
+        let trackIdsNeeded = Set(state.queueTrackIds + [state.currentTrackId].compactMap(\.self))
         let relevantTracks = database.getTracks(byIds: Array(trackIdsNeeded))
         let trackIdMap = Dictionary(
             relevantTracks.compactMap { track in track.trackId.map { ($0, track) } }

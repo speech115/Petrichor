@@ -270,7 +270,7 @@ extension PlaybackManager {
         )
 
         timer.setEventHandler { [weak self] in
-            guard let self = self else { return }
+            guard let self else { return }
             self.healTransportState()
             guard self.audioPlayer.state == .playing else {
                 self.syncProgressTimer()

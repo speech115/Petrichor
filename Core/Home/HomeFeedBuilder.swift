@@ -21,7 +21,6 @@ enum HomeFeedBuilder {
     private struct AlbumActivityBucket {
         var plays = 0
         var favorites = 0
-        var earliestPlay: Date?
         var latestPlay: Date?
     }
 

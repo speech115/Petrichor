@@ -49,21 +49,6 @@ final class HomePinStore {
         persist()
     }
 
-    func prune(
-        validPlaylistIDs: Set<UUID>,
-        validAlbumIDs: Set<Int64>,
-        validArtistNames: Set<String>
-    ) {
-        let pruned = pinList.pruning(
-            validPlaylistIDs: validPlaylistIDs,
-            validAlbumIDs: validAlbumIDs,
-            validArtistNames: validArtistNames
-        )
-        guard pruned != pinList else { return }
-        pinList = pruned
-        persist()
-    }
-
     private func persist() {
         if let encoded = try? JSONEncoder().encode(pinList) {
             defaults.set(encoded, forKey: Self.defaultsKey)

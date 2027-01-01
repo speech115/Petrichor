@@ -119,7 +119,7 @@ class PlaylistManager: ObservableObject {
     /// Toggle favorite status for a single track
     func toggleFavorite(for track: Track, currentState: Bool? = nil) {
         let finalState: Bool?
-        if let currentState = currentState {
+        if let currentState {
             finalState = !currentState
         } else {
             finalState = nil
@@ -132,7 +132,7 @@ class PlaylistManager: ObservableObject {
         Task {
             for track in tracks {
                 let isFavorite: Bool
-                if let finalState = finalState {
+                if let finalState {
                     isFavorite = finalState
                 } else {
                     isFavorite = !track.isFavorite

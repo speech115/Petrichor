@@ -79,7 +79,7 @@ extension PlaylistDetailScreen {
     /// on a page the color of its tile, instead of a framed cover.
     /// Direct O(1) check — never runs `PlaylistSource` regex/string matching.
     func isFavorites(_ playlist: Playlist) -> Bool {
-        playlist.type == .smart && playlist.name == DefaultPlaylists.favorites
+        playlist.builtIn == .favorites
     }
 
     /// "N songs" plus the total duration once tracks are loaded, mirroring the macOS header.

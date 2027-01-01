@@ -13,13 +13,14 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 
 # The six platform seams — the ONLY files outside Views/ and Tests/ allowed to
 # branch on `#if os(...)`.
 SEAM_IF_OS_ALLOWLIST = frozenset({
     "Core/Playback/PlaybackEngine.swift",
     "Core/Metadata/MetadataEngine.swift",
-    "Core/Playback/PlaybackJournal.swift",
+    "Core/Playback/PlaybackJournalFiles.swift",
     "Utilities/AppearanceApplier.swift",
     "Utilities/ImageUtils.swift",
     "Utilities/LibraryPathStore.swift",
@@ -81,10 +82,24 @@ REMOVE_EXISTING_RE = re.compile(r"--remove-existing-content\b")
 # String.contains("\r") and String.contains("\n") silently miss CRLF.
 CRLF_GRAPHEME_CONTAINS_RE = re.compile(r'(?<!unicodeScalars)\.contains\(\s*"(?:\\r|\\n)"\s*\)')
 
+DECLARATION_RE = re.compile(
+    r"^\s*((?:@\w+(?:\([^)]*\))?\s+)*(?:\w+(?:\(\w+\))?\s+)*?)"
+    r"(func|var|let|class|struct|enum|actor|protocol|typealias)\s+`?(\w+)"
+)
+PROTOCOL_RE = re.compile(r"^\s*(?:\w+\s+)*protocol\s+(\w+)")
+CONFORMANCE_RE = re.compile(r"\b(?:class|struct|enum|actor|extension)\s+[\w.]+(?:<[^{]*>)?\s*:\s*([^{]+)\{")
+# Named only by their declaration because a framework calls them.
+FRAMEWORK_ENTRY_RE = re.compile(
+    r"^(application|window|tableView|player|menu|gesture|control|(make|update|dismantle)(UI|NS))[A-Z]"
+    r"|(Intent|Shortcuts|Previews)$"
+    r"|^(animatableData|appDelegate|appShortcuts|callAsFunction|caseDisplayRepresentations"
+    r"|databaseSelection|dropEntered|dropExited|performDrop|handleUIGestureRecognizerAction|package|PetrichorWidgets)$"
+)
+
 
 def strip_comment(line: str) -> str:
-    idx = line.find("//")
-    return line if idx == -1 else line[:idx]
+    # `://` inside a URL literal is not a comment.
+    return re.split(r"(?<!:)//", line, maxsplit=1)[0]
 
 
 def iter_swift_files(root: pathlib.Path) -> list[pathlib.Path]:
@@ -97,8 +112,39 @@ def iter_swift_files(root: pathlib.Path) -> list[pathlib.Path]:
     return files
 
 
+def check_abstractions(root: pathlib.Path) -> list[str]:
+    """Code must earn its place: no unused declarations, no protocol with a single conformer."""
+    words: Counter[str] = Counter()
+    conformances: Counter[str] = Counter()
+    declarations: list[tuple[str, int, str]] = []
+    protocols: list[tuple[str, int, str]] = []
+    for path in iter_swift_files(root):
+        rel = path.relative_to(root).as_posix()
+        lines = [strip_comment(line) for line in path.read_text(encoding="utf-8", errors="ignore").splitlines()]
+        source = "\n".join(lines)
+        words.update(re.findall(r"\w+", source))
+        for m in CONFORMANCE_RE.finditer(source):
+            conformances.update(set(re.findall(r"\w+", m.group(1))))
+        if rel.startswith("Tests/") or "/Tests/" in rel:
+            continue
+        for lineno, line in enumerate(lines, 1):
+            if m := PROTOCOL_RE.match(line):
+                protocols.append((rel, lineno, m.group(1)))
+            m = DECLARATION_RE.match(line)
+            if m and "override" not in m.group(1) and not FRAMEWORK_ENTRY_RE.search(m.group(3)):
+                declarations.append((rel, lineno, m.group(3)))
+    return [
+        f"{rel}:{lineno}: `{name}` is never used. Delete it."
+        for rel, lineno, name in declarations if words[name] == 1
+    ] + [
+        f"{rel}:{lineno}: protocol `{name}` has {conformances[name]} conformer(s). "
+        f"Use the concrete type, or an enum when the cases are known."
+        for rel, lineno, name in protocols if conformances[name] < 2
+    ]
+
+
 def check_repo(root: pathlib.Path, *, check_git: bool = True) -> list[str]:
-    errors: list[str] = []
+    errors = check_abstractions(root)
 
     for path in iter_swift_files(root):
         rel = path.relative_to(root).as_posix()
@@ -346,6 +392,10 @@ def run_self_test() -> int:
             "Core/BadDisplay.swift": "let x = track.displayArtist\n",
             "iOS/AVQueuePlayerBackend.swift": "@objc private func handleEnd() {}\n",
             "Core/BadCRLF.swift": 'let bad = path.contains("\\n")\n',
+            "Core/BadProtocol.swift": "protocol Lonely {}\nstruct OnlyOne: Lonely {}\n",
+            "Core/GoodProtocol.swift": (
+                "protocol Shared {}\nstruct First: Shared {}\nstruct Second: Shared {}\nlet pair = (First(), Second())\n"
+            ),
             "Scripts/bad.sh": "xcrun devicectl device uninstall app --device X org.Petrichor.ios\n",
             "Tests/PetrichoriOSUITests/UnlistedUITests.swift": "final class UnlistedUITests: XCTestCase {}\n",
             ".github/workflows/ci.yml": "tests: PetrichoriOSUITests/AccessibilityAuditUITests\n",
@@ -385,6 +435,8 @@ def run_self_test() -> int:
             "Core/BadDisplay.swift:1:",
             "iOS/AVQueuePlayerBackend.swift:1:",
             "Core/BadCRLF.swift:1:",
+            "Core/BadProtocol.swift:1: protocol `Lonely`",
+            "Core/BadProtocol.swift:2: `OnlyOne` is never used",
             "Scripts/bad.sh:1:",
             ".gitignore:",
             ".claude/settings.json:",
@@ -393,7 +445,7 @@ def run_self_test() -> int:
             "Tests/PetrichoriOSUITests/UnlistedUITests.swift:",
         ]
         missing = [s for s in expected_substrings if not any(s in e for e in errs)]
-        false_positives = [e for e in errs if "GoodModel.swift" in e]
+        false_positives = [e for e in errs if "GoodModel.swift" in e or "protocol `Shared`" in e]
         if missing or false_positives:
             print(
                 "SELF-TEST FAILED",

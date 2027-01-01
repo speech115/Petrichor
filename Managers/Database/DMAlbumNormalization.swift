@@ -159,7 +159,7 @@ extension DatabaseManager {
     private func processAlbumArtists(_ albumId: Int64, artistString: String, in db: Database, cache: ScanLookupCache? = nil) throws {
         let artistNames = ArtistParser.parse(artistString, role: TrackArtist.Role.artist)
         let existingAlbumArtists = try AlbumArtist.filter(AlbumArtist.Columns.albumId == albumId).fetchAll(db)
-        var linkedArtistIds = Set(existingAlbumArtists.map { $0.artistId })
+        var linkedArtistIds = Set(existingAlbumArtists.map(\.artistId))
 
         for (index, artistName) in artistNames.enumerated() {
             let artist = try findOrCreateArtist(artistName, in: db, cache: cache)

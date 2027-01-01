@@ -96,7 +96,7 @@ extension PlaylistDetailView {
     // MARK: - Empty / Not Found Views
 
     @ViewBuilder var emptyPlaylistView: some View {
-        if let playlist = playlist {
+        if let playlist {
             VStack(spacing: 20) {
                 if let cover = PlaylistCover.of(playlist) {
                     PlaylistCoverView(cover: cover, cornerRadius: 12)
@@ -147,18 +147,16 @@ extension PlaylistDetailView {
     // MARK: - Helper Properties
 
     var playlistIcon: String {
-        guard let playlist = playlist else { return Icons.musicNoteList }
-        return Icons.defaultPlaylistIcon(for: playlist)
+        playlist?.defaultIcon ?? Icons.musicNoteList
     }
 
     private var emptyStateTitle: String {
-        guard let playlist = playlist else { return String(localized: "Empty Playlist") }
-        return DefaultPlaylists.noSongsText(for: playlist)
+        playlist?.builtIn?.emptyTitle ?? String(localized: "Empty Playlist")
     }
 
     private var emptyStateMessage: String {
-        guard let playlist = playlist else { return "" }
-        return DefaultPlaylists.emptyStateText(for: playlist)
+        guard let playlist else { return "" }
+        return playlist.builtIn?.emptyMessage ?? String(localized: "Add some tracks to this playlist to get started")
     }
 
     // MARK: - Action Methods
@@ -176,58 +174,26 @@ extension PlaylistDetailView {
         playlist?.artworkSignature ?? "nil"
     }
 
-    private static let smartSortFieldMap: [String: TrackSortField] = [
-        "dateAdded": .dateAdded,
-        "dateFavorited": .dateFavorited,
-        "title": .title,
-        "artist": .artist,
-        "album": .album,
-        "genre": .genre,
-        "year": .year,
-        "duration": .duration,
-        "playCount": .playCount,
-        "lastPlayedDate": .lastPlayedDate,
-        "trackNumber": .trackNumber,
-        "discNumber": .discNumber,
-        "filename": .filename,
-    ]
-
     func loadSortPreference() {
-        let sortManager = PlaylistSortManager.shared
-
         // Built-in smart playlists (Favorites) always open in their own order,
         // the one the iPhone shows; a header click re-sorts only until reopened.
-        let isBuiltIn = playlist?.type == .smart && playlist?.isUserEditable == false
-        if !isBuiltIn, sortManager.hasSortPreference(for: playlistID) {
-            let field = sortManager.getSortField(for: playlistID)
-            if field == .custom {
-                NotificationCenter.default.post(
-                    name: .trackTableSortChanged,
-                    object: nil,
-                    userInfo: ["isCustomSort": true]
-                )
-            } else {
-                let ascending = sortManager.getSortAscending(for: playlistID)
-                playlistSortOrder = [field.getComparator(ascending: ascending)]
-            }
-            return
-        }
+        let preference = playlist?.builtIn == nil ? PlaylistSortPreferences.preference(for: playlistID) : nil
+        let criteria = playlist?.smartCriteria
 
-        applySmartOrDefaultSort()
-    }
-
-    private func applySmartOrDefaultSort() {
-        guard let criteria = playlist?.smartCriteria,
-              let sortBy = criteria.sortBy else {
-            playlistSortOrder = [TrackSortField.dateAdded.getComparator(ascending: true)]
-            return
-        }
-
-        if let field = Self.smartSortFieldMap[sortBy] {
-            playlistSortOrder = [field.getComparator(ascending: criteria.sortAscending)]
+        let order: PlaylistSortPreferences.Preference?
+        if let preference {
+            order = preference.field == .custom ? nil : preference
+        } else if let criteria, let sortBy = criteria.sortBy {
+            order = TrackSortField(rawValue: sortBy).map { .init(field: $0, ascending: criteria.sortAscending) }
         } else {
-            // Smart criteria sort (e.g. playCount, lastPlayedDate) has no table column,
-            // so tracks arrive pre-sorted from DB and we preserve that order.
+            order = .init(field: .dateAdded, ascending: true)
+        }
+
+        if let order {
+            playlistSortOrder = [order.field.getComparator(ascending: order.ascending)]
+        } else {
+            // The manual order, or a criterion with no table column: the tracks
+            // arrive sorted from the database, so keep them as they are.
             NotificationCenter.default.post(
                 name: .trackTableSortChanged,
                 object: nil,
@@ -237,7 +203,7 @@ extension PlaylistDetailView {
     }
 
     func loadPlaylistTracksIfNeeded() {
-        guard let playlist = playlist else { return }
+        guard let playlist else { return }
 
         if playlist.type == .smart && playlist.tracks.isEmpty {
             Task {
@@ -251,7 +217,7 @@ extension PlaylistDetailView {
     }
 
     func playPlaylist(shuffle: Bool = false) {
-        guard let playlist = playlist, !playlist.tracks.isEmpty else { return }
+        guard let playlist, !playlist.tracks.isEmpty else { return }
 
         NotificationCenter.default.post(
             name: .playPlaylistTracks,
@@ -261,12 +227,12 @@ extension PlaylistDetailView {
     }
 
     func editSmartPlaylistRules() {
-        guard let playlist = playlist else { return }
+        guard let playlist else { return }
         playlistManager.showEditSmartPlaylistModal(playlist)
     }
 
     func editRegularPlaylist() {
-        guard let playlist = playlist else { return }
+        guard let playlist else { return }
         playlistManager.showEditRegularPlaylistModal(playlist)
     }
 }

@@ -13,10 +13,9 @@ extension EntityDetailView {
 
                 VStack(alignment: .leading, spacing: 0) {
                     Spacer(minLength: 0)
-                    if entity is AlbumEntity {
-                        albumEntityInfo
-                    } else {
-                        artistEntityInfo
+                    switch entity {
+                    case .artist: artistEntityInfo
+                    case .album(let album): albumInfo(album)
                     }
                     Spacer(minLength: 16)
                     entityControls
@@ -30,18 +29,14 @@ extension EntityDetailView {
     }
 
     private var headerInsets: EdgeInsets {
-        entity is AlbumEntity
-            ? DetailPageStyle.coverHeaderInsets
-            : EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20)
+        entity.isArtist
+            ? EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20)
+            : DetailPageStyle.coverHeaderInsets
     }
 
     private var displayedArtworkData: Data? {
         if artworkDeleted { return nil }
         return overrideArtworkData ?? artworkData
-    }
-
-    var isPersonEntity: Bool {
-        entity is ArtistEntity
     }
 
     private var entityArtwork: some View {
@@ -55,7 +50,7 @@ extension EntityDetailView {
                 Rectangle()
                     .fill(Color.secondary.opacity(0.2))
                     .overlay {
-                        if isPersonEntity {
+                        if entity.isArtist {
                             Text(entity.name.artistInitials)
                                 .font(.system(size: 64, weight: .medium, design: .rounded))
                                 .foregroundColor(.secondary)
@@ -67,16 +62,16 @@ extension EntityDetailView {
                     }
             }
         }
-        .if(isPersonEntity) { $0.detailArtistArtworkFrame() }
-        .if(!isPersonEntity) { $0.detailArtworkFrame() }
+        .if(entity.isArtist) { $0.detailArtistArtworkFrame() }
+        .if(!entity.isArtist) { $0.detailArtworkFrame() }
         .contentShape(Rectangle())
         .onTapGesture {
-            if isPersonEntity {
+            if entity.isArtist {
                 showingImagePicker = true
             }
         }
         .overlay {
-            if isPersonEntity {
+            if entity.isArtist {
                 artistArtworkEditOverlay
             }
         }
@@ -151,19 +146,17 @@ extension EntityDetailView {
                 }
             }
 
-            trackStats()
+            trackStats
         }
     }
 
-    private var albumEntityInfo: some View {
-        let albumEntity = entity as? AlbumEntity
-
-        return VStack(alignment: .leading, spacing: 4) {
+    private func albumInfo(_ album: AlbumEntity) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             Text(entity.name)
                 .font(DetailPageStyle.titleFont)
                 .lineLimit(2)
 
-            if let artistName = albumEntity?.artistName, !artistName.isEmpty {
+            if let artistName = album.artistName, !artistName.isEmpty {
                 // The album's artist in the accent, linking to the artist's
                 // page, as in the Music app.
                 Text(artistName)
@@ -182,7 +175,7 @@ extension EntityDetailView {
             // Genre · year · Lossless, as the Music app; the song count and
             // length are in the footer under the list.
             HStack(spacing: 4) {
-                ForEach(Array(albumFacts.enumerated()), id: \.offset) { index, fact in
+                ForEach(Array(albumFacts(album).enumerated()), id: \.offset) { index, fact in
                     if index > 0 { Text(verbatim: "·") }
                     fact
                 }
@@ -192,10 +185,10 @@ extension EntityDetailView {
         }
     }
 
-    private var albumFacts: [AnyView] {
+    private func albumFacts(_ album: AlbumEntity) -> [AnyView] {
         var facts: [AnyView] = []
         if let genre = albumGenre { facts.append(AnyView(Text(genre))) }
-        if let year = (entity as? AlbumEntity)?.year, !year.isEmpty { facts.append(AnyView(Text(year))) }
+        if let year = album.year, !year.isEmpty { facts.append(AnyView(Text(year))) }
         if isAlbumFullyLossless {
             facts.append(AnyView(HStack(spacing: 2) {
                 Image(Icons.customLossless)
@@ -214,28 +207,16 @@ extension EntityDetailView {
         return genre
     }
 
-    // Shared track count + duration stats line
-    private func trackStats<Leading: View, Trailing: View>(
-        @ViewBuilder leading: () -> Leading = { EmptyView() },
-        @ViewBuilder trailing: () -> Trailing = { EmptyView() }
-    ) -> some View {
+    private var trackStats: some View {
         HStack {
-            leading()
-            statText(String(localized: "\(tracks.count) songs"))
+            Text(String(localized: "\(tracks.count) songs"))
             if !tracks.isEmpty {
-                statDot
-                statText(HelperUtils.formattedDurationSummary(totalTrackDuration))
-                trailing()
+                Text(verbatim: "•")
+                Text(HelperUtils.formattedDurationSummary(totalTrackDuration))
             }
         }
-    }
-
-    private func statText(_ text: String) -> some View {
-        Text(text).font(.subheadline).foregroundColor(.secondary)
-    }
-
-    private var statDot: some View {
-        Text("•").font(.subheadline).foregroundColor(.secondary)
+        .font(.subheadline)
+        .foregroundColor(.secondary)
     }
 
     private var entityControls: some View {

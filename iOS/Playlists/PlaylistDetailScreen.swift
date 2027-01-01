@@ -85,7 +85,7 @@ struct PlaylistDetailScreen: View {
                                 ContentUnavailableView.search(text: findText)
                             } else if tracks.isEmpty {
                                 ContentUnavailableView {
-                                    Label(DefaultPlaylists.noSongsText(for: playlist), systemImage: Icons.musicNoteList)
+                                    Label(playlist.builtIn?.emptyTitle ?? String(localized: "Empty Playlist"), systemImage: Icons.musicNoteList)
                                 } description: {
                                     Text(playlist.type == .regular
                                          ? String(localized: "Choose songs from your library to start this playlist.")

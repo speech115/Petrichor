@@ -58,14 +58,9 @@ extension EntityDetailView {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var emptyViewIcon: String {
-        if entity is ArtistEntity { return "person.slash" }
-        return "opticaldisc.slash"
-    }
-
     var emptyView: some View {
         VStack(spacing: 20) {
-            Image(systemName: emptyViewIcon)
+            Image(systemName: entity.isArtist ? "person.slash" : "opticaldisc.slash")
                 .font(.system(size: 60))
                 .foregroundColor(.gray)
 
@@ -87,8 +82,7 @@ extension EntityDetailView {
     }
 
     var isAlbumFullyLossless: Bool {
-        guard entity is AlbumEntity, !tracks.isEmpty else { return false }
-        return tracks.allSatisfy { $0.lossless == true }
+        !tracks.isEmpty && tracks.allSatisfy { $0.lossless == true }
     }
 
     // MARK: - Methods
@@ -99,7 +93,7 @@ extension EntityDetailView {
 
         // Albums with real track numbering force disc/track ordering and show the
         // numbers; everything else follows the user's saved global sort.
-        let hasCompleteAlbumOrdering = entity is AlbumEntity
+        let hasCompleteAlbumOrdering = !entity.isArtist
             && Track.hasPlausibleTrackNumbers(fetchedTracks)
         showsTrackNumbers = hasCompleteAlbumOrdering
         applyTrackOrdering(hasCompleteAlbumOrdering: hasCompleteAlbumOrdering)
@@ -110,12 +104,10 @@ extension EntityDetailView {
     }
 
     private func fetchEntityTracks() -> [Track] {
-        if entity is ArtistEntity {
-            return libraryManager.getTracksForArtist(entity.name)
-        } else if let albumEntity = entity as? AlbumEntity {
-            return libraryManager.getTracksForAlbum(albumEntity)
+        switch entity {
+        case .artist(let artist): libraryManager.getTracksForArtist(artist.name)
+        case .album(let album): libraryManager.getTracksForAlbum(album)
         }
-        return []
     }
 
     private func applyTrackOrdering(hasCompleteAlbumOrdering: Bool) {
@@ -134,10 +126,11 @@ extension EntityDetailView {
 
     private func loadArtworkAndBio() {
         let database = libraryManager.databaseManager
-        if entity is ArtistEntity {
-            (artworkData, artistBio) = database.getArtistArtworkAndBio(for: entity.name)
-        } else {
-            artworkData = (entity as? AlbumEntity)?.albumId.flatMap { database.getArtworkData(albumId: $0, trackId: nil) }
+        switch entity {
+        case .artist(let artist):
+            (artworkData, artistBio) = database.getArtistArtworkAndBio(for: artist.name)
+        case .album(let album):
+            artworkData = album.albumId.flatMap { database.getArtworkData(albumId: $0, trackId: nil) }
             artistBio = nil
         }
     }
@@ -152,7 +145,7 @@ extension EntityDetailView {
 
         NotificationCenter.default.post(
             name: .playEntityTracks,
-            object: entity,
+            object: nil,
             userInfo: [
                 "shuffle": shuffle,
                 "entityId": entity.id.uuidString

@@ -133,7 +133,7 @@ extension PlaylistManager {
             guard libraryManager?.databaseManager != nil else { return }
             if playlist.type == .regular {
                 await removeTrackFromRegularPlaylist(track: track, playlistID: playlist.id)
-            } else if playlist.name == DefaultPlaylists.favorites && !playlist.isUserEditable {
+            } else if playlist.builtIn == .favorites {
                 await updateTrackFavoriteStatus(track: track, isFavorite: false)
             }
         }
@@ -217,7 +217,7 @@ extension PlaylistManager {
         }
 
         guard let dbManager = libraryManager?.databaseManager else { return }
-        let trackIdsToRemove = tracks.compactMap { $0.trackId }
+        let trackIdsToRemove = tracks.compactMap(\.trackId)
 
         do {
             // Incremental delete + renumber instead of rewriting the whole association set.

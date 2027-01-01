@@ -80,8 +80,7 @@ struct AlbumsGridPage: View {
             LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 33) {
                 ForEach(displayedAlbums) { album in
                     EntityTile(
-                        entity: album,
-                        subtitle: album.artistName,
+                        entity: .album(album),
                         size: Self.coverSize,
                         titleWeight: .regular
                     ) { onOpen(album) }

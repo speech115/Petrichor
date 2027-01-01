@@ -30,7 +30,7 @@ struct LibraryPreparation: View {
                 // Warming whole-library lists waits for launch preparation to finish.
                 guard libraryManager.entitiesLoaded, libraryManager.launchWorkStarted else { return }
                 await screenCache.prepareDiscover(libraryManager)
-                if let favorites = playlistManager.playlists.first(where: { $0.name == DefaultPlaylists.favorites }) {
+                if let favorites = playlistManager.playlists.first(where: { $0.builtIn == .favorites }) {
                     await LibraryScreenCache.shared.preparePlaylist(favorites, library: libraryManager, manager: playlistManager)
                 }
                 await screenCache.warmTopPlaylists(

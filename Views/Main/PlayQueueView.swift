@@ -228,11 +228,10 @@ struct PlayQueueContent: View {
 #Preview {
     PlayQueueView()
         .environmentObject({
-            let playbackManager = PlaybackManager(
+            PlaybackManager(
                 libraryManager: LibraryManager(),
                 playlistManager: PlaylistManager()
             )
-            return playbackManager
         }())
         .environmentObject({
             let playlistManager = PlaylistManager()
@@ -253,11 +252,10 @@ struct PlayQueueContent: View {
 #Preview("Empty Queue") {
     PlayQueueView()
         .environmentObject({
-            let playbackManager = PlaybackManager(
+            PlaybackManager(
                 libraryManager: LibraryManager(),
                 playlistManager: PlaylistManager()
             )
-            return playbackManager
         }())
         .environmentObject(PlaylistManager())
         .frame(width: 350, height: 600)

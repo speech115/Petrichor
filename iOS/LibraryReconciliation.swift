@@ -135,9 +135,6 @@ extension LibraryManager {
         SpotlightIndexer.scheduleSync(with: databaseManager)
     }
 
-    /// Whether a scan of the library root is in flight.
-    var isScanningLibraryRoot: Bool { rootScanRunner.isRunning }
-
     private func performRootScan() async throws {
         let root = LibraryPathStore.libraryRoot
         let folders = try await databaseManager.addFoldersAsync([root], bookmarkDataMap: [:])

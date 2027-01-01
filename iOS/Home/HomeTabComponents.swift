@@ -68,7 +68,7 @@ struct HomePinnedSection: View {
             .accessibilityHidden(true)
 
             NavigationLink(value: LibraryDestination.playlist(favorites.id)) {
-                Text(DefaultPlaylists.displayName(for: favorites))
+                Text(favorites.localizedName)
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.center)
@@ -96,7 +96,7 @@ struct HomePinnedSection: View {
             .accessibilityHidden(true)
 
             NavigationLink(value: LibraryDestination.playlist(favorites.id)) {
-                Text(DefaultPlaylists.displayName(for: favorites))
+                Text(favorites.localizedName)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(pinLineLimit)
@@ -138,7 +138,7 @@ struct HomePinnedSection: View {
         return pinStore.items.compactMap { pin in
             switch pin {
             case .playlist(let id):
-                guard let playlist = playlistsByID[id], playlist.name != DefaultPlaylists.favorites else { return nil }
+                guard let playlist = playlistsByID[id], playlist.builtIn != .favorites else { return nil }
                 return .playlist(playlist)
             case .album(let id):
                 guard let album = albumsByID[id] else { return nil }

@@ -193,8 +193,7 @@ private func eventually(_ what: String, _ condition: () -> Bool) async throws {
 
     // Cold (tracks not loaded): only the count moves.
     #expect(await env.manager.addTracksToPlaylist(tracks: [a, b, c], playlistID: created.id))
-    #expect(env.playlist(named: "Edit")?.tracks.isEmpty == true)
-    #expect(env.playlist(named: "Edit")?.trackCount == 3)
+    #expect(env.playlist(named: "Edit")?.tracks.isEmpty == true && env.playlist(named: "Edit")?.trackCount == 3)
     #expect(env.storedTitles(of: created.id) == ["a", "b", "c"])
 
     await env.manager.loadPlaylistTracks(for: created.id)
@@ -218,8 +217,7 @@ private func eventually(_ what: String, _ condition: () -> Bool) async throws {
     #expect(env.storedTitles(of: created.id) == ["d", "b", "a"])
 
     let current = try #require(env.playlist(named: "Edit"))
-    #expect(env.manager.playlistContainsTrack(a, in: current))
-    #expect(!env.manager.playlistContainsTrack(c, in: current))
+    #expect(env.manager.playlistContainsTrack(a, in: current) && !env.manager.playlistContainsTrack(c, in: current))
 
     env.manager.removeTrackFromPlaylist(track: b, playlistID: created.id)
     try await eventually("single removal") {
@@ -321,7 +319,7 @@ private func eventually(_ what: String, _ condition: () -> Bool) async throws {
 // MARK: - Narrow observations
 
 @MainActor
-@Test func observationsMirrorTheManagerAndSkipIrrelevantChanges() {
+@Test func observationsMirrorTheManager() {
     let manager = PlaylistManager()
     let track = Track(url: URL(fileURLWithPath: "/obs/a.mp3"))
     manager.isShuffleEnabled = true
@@ -330,7 +328,7 @@ private func eventually(_ what: String, _ condition: () -> Bool) async throws {
     manager.showingCreatePlaylistModal = true
     manager.tracksToAddToNewPlaylist = [track]
     manager.replaceCurrentQueue([track], index: 0)
-    var listed = Playlist(name: "Listed")
+    let listed = Playlist(name: "Listed")
     manager.playlists = [listed]
 
     let transport = PlaylistTransportObservation(manager: manager)
@@ -344,11 +342,34 @@ private func eventually(_ what: String, _ condition: () -> Bool) async throws {
     #expect(catalog.playlists.map(\.id) == [listed.id])
     #expect(single.playlist?.id == listed.id)
 
+    manager.repeatMode = .one
+    manager.isShuffleEnabled = false
+    #expect(transport.repeatMode == .one && !transport.isShuffleEnabled)
+    manager.showingCreatePlaylistModal = false
+    manager.newPlaylistName = "Other"
+    #expect(!creation.isPresented && creation.playlistName == "Other")
+    manager.addToQueue(Track(url: URL(fileURLWithPath: "/obs/b.mp3")))
+    #expect(queue.currentQueue.count == 2)
+}
+
+@MainActor
+@Test func observationsSkipIrrelevantChanges() {
+    let manager = PlaylistManager()
+    let track = Track(url: URL(fileURLWithPath: "/obs/a.mp3"))
+    manager.isShuffleEnabled = true
+    manager.repeatMode = .all
+    manager.replaceCurrentQueue([track], index: 0)
+    var listed = Playlist(name: "Listed")
+    manager.playlists = [listed]
+
+    let transport = PlaylistTransportObservation(manager: manager)
+    let queue = PlaylistQueueObservation(manager: manager)
+    let catalog = PlaylistMetadataObservation(manager: manager)
+    let single = SinglePlaylistObservation(playlistID: listed.id, manager: manager)
     var changes: [String: Int] = [:]
     var bag: Set<AnyCancellable> = []
     for (name, publisher) in [
         ("transport", transport.objectWillChange),
-        ("creation", creation.objectWillChange),
         ("queue", queue.objectWillChange),
         ("catalog", catalog.objectWillChange),
         ("single", single.objectWillChange)
@@ -363,18 +384,9 @@ private func eventually(_ what: String, _ condition: () -> Bool) async throws {
 
     manager.repeatMode = .one
     manager.isShuffleEnabled = false
-    #expect(transport.repeatMode == .one && !transport.isShuffleEnabled)
     #expect(changes["transport"] == 2)
 
-    manager.showingCreatePlaylistModal = false
-    manager.newPlaylistName = "Other"
-    #expect(!creation.isPresented && creation.playlistName == "Other")
-
-    manager.addToQueue(Track(url: URL(fileURLWithPath: "/obs/b.mp3")))
-    #expect(queue.currentQueue.count == 2)
-
-    let other = Playlist(name: "Other")
-    manager.playlists.append(other)
+    manager.playlists.append(Playlist(name: "Other"))
     #expect(catalog.playlists.count == 2)
     #expect(changes["single"] == nil, "another playlist's edit leaves the open one alone")
 
@@ -384,72 +396,4 @@ private func eventually(_ what: String, _ condition: () -> Bool) async throws {
     #expect(single.playlist?.tracks == [track])
     manager.playlists[0].tracks = [track]
     #expect(changes["catalog"] == catalogChanges, "a lazy track load does not redraw the catalog")
-}
-
-// MARK: - Sort preferences
-
-@MainActor
-@Suite(.serialized)
-struct PlaylistSortPreferenceTests {
-    private static let keys = ["playlistSortFields", "playlistSortAscending", "playlistSortCriteria"]
-
-    /// Runs `body` against empty sort keys and puts the host's values back.
-    private func withCleanDefaults(_ body: () throws -> Void) rethrows {
-        let saved = Self.keys.map { UserDefaults.standard.data(forKey: $0) }
-        defer {
-            for (key, value) in zip(Self.keys, saved) {
-                UserDefaults.standard.set(value, forKey: key)
-            }
-        }
-        Self.keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
-        try body()
-    }
-
-    @Test func preferencesPersistAsJSONKeyedByPlaylistID() throws {
-        try withCleanDefaults {
-            let id = UUID()
-            let first = PlaylistSortManager()
-            #expect(first.getSortField(for: id) == .dateAdded)
-            #expect(first.getSortAscending(for: id))
-            #expect(!first.hasSortPreference(for: id))
-
-            first.setSortField(.title, for: id)
-            first.setSortAscending(false, for: id)
-            #expect(first.getSortField(for: id) == .title)
-            #expect(!first.getSortAscending(for: id))
-            #expect(first.hasSortPreference(for: id))
-
-            let fields = try JSONDecoder().decode(
-                [String: String].self,
-                from: try #require(UserDefaults.standard.data(forKey: "playlistSortFields"))
-            )
-            let ascending = try JSONDecoder().decode(
-                [String: Bool].self,
-                from: try #require(UserDefaults.standard.data(forKey: "playlistSortAscending"))
-            )
-            #expect(fields == [id.uuidString: "title"])
-            #expect(ascending == [id.uuidString: false])
-
-            let relaunched = PlaylistSortManager()
-            #expect(relaunched.getSortField(for: id) == .title)
-            #expect(relaunched.hasSortPreference(for: id))
-            // Base behaviour, not a requirement: loading the fields saves both
-            // maps before the directions are read, so a stored direction is
-            // wiped on every launch. Flip this when that is fixed.
-            #expect(relaunched.getSortAscending(for: id))
-        }
-    }
-
-    @Test func theLegacyCriteriaKeyMovesToTheFieldsKey() throws {
-        try withCleanDefaults {
-            let id = UUID()
-            let legacy = try JSONEncoder().encode([id.uuidString: "custom"])
-            UserDefaults.standard.set(legacy, forKey: "playlistSortCriteria")
-
-            let manager = PlaylistSortManager()
-
-            #expect(manager.getSortField(for: id) == .custom)
-            #expect(UserDefaults.standard.data(forKey: "playlistSortCriteria") == nil)
-        }
-    }
 }

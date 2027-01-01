@@ -69,7 +69,7 @@ struct SmartPlaylistEditorSheet: View {
 
     private var canSave: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        rules.contains { $0.isComplete }
+        rules.contains(where: \.isComplete)
     }
 
     var body: some View {

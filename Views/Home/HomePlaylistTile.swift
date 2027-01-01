@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// A playlist on the Home shelf: its cover (pinned cover, saved artwork or
@@ -18,7 +17,7 @@ struct PlaylistTile: View {
     }()
 
     @EnvironmentObject private var libraryManager: LibraryManager
-    @State private var artwork: SidebarItemArtwork?
+    @State private var artwork: PlaylistArtwork?
     @State private var decodedImage: PlatformImage?
     @State private var isHovered = false
 
@@ -27,7 +26,7 @@ struct PlaylistTile: View {
         self.playlist = playlist
         self.onPlay = onPlay
         self.onOpen = onOpen
-        let resolved = PlaylistSidebarArtwork.resolve(for: playlist)
+        let resolved = PlaylistArtwork(of: playlist)
         _artwork = State(initialValue: resolved)
         if case .data(let data) = resolved {
             let key = "\(playlist.id.uuidString)-\(ArtworkCacheKey.data(data))" as NSString
@@ -89,13 +88,7 @@ struct PlaylistTile: View {
     }
 
     private func loadCover() async {
-        var resolved = PlaylistSidebarArtwork.resolve(for: playlist)
-        if resolved == nil {
-            resolved = await PlaylistSidebarArtwork.resolveOrWarmCollage(
-                for: playlist,
-                database: libraryManager.databaseManager
-            )
-        }
+        let resolved = await PlaylistArtwork.resolvingCollage(for: playlist, database: libraryManager.databaseManager)
         guard !Task.isCancelled else { return }
         artwork = resolved
         guard case .data(let data) = resolved else {
@@ -129,7 +122,7 @@ struct PlaylistTile: View {
             } else {
                 placeholder
             }
-        case .playlistCover(let cover):
+        case .cover(let cover):
             PlaylistCoverView(cover: cover, cornerRadius: 10)
                 // The Music app keeps the cover tiles light in Dark Mode too.
                 .environment(\.colorScheme, .light)
@@ -147,4 +140,3 @@ struct PlaylistTile: View {
         }
     }
 }
-#endif

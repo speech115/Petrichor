@@ -30,7 +30,7 @@ extension RegularPlaylistEditorSheet {
         private(set) var isReordered = false
 
         var ids: Set<Int64> {
-            Set(tracks.compactMap { $0.trackId })
+            Set(tracks.compactMap(\.trackId))
         }
 
         private var originalIDs: Set<Int64> {
@@ -59,9 +59,11 @@ extension RegularPlaylistEditorSheet {
             let removed = removedCount
             if added > 0 && removed > 0 {
                 return String(localized: "Add \(HelperUtils.songCount(added)), remove \(HelperUtils.songCount(removed))")
-            } else if added > 0 {
+            }
+            if added > 0 {
                 return String(localized: "Add \(HelperUtils.songCount(added))")
-            } else if removed > 0 {
+            }
+            if removed > 0 {
                 return String(localized: "Remove \(HelperUtils.songCount(removed))")
             }
             return nil
@@ -70,7 +72,7 @@ extension RegularPlaylistEditorSheet {
         var edits: Edits {
             let original = originalIDs
             let staged = ids
-            let ordered = tracks.compactMap { $0.trackId }
+            let ordered = tracks.compactMap(\.trackId)
             return Edits(
                 toAdd: ordered.filter { !original.contains($0) },
                 toRemove: Array(original.filter { !staged.contains($0) }),
@@ -95,7 +97,7 @@ extension RegularPlaylistEditorSheet {
 
         mutating func finishLoading(_ loaded: [Track]) {
             tracks = loaded
-            original = .loaded(Set(loaded.compactMap { $0.trackId }))
+            original = .loaded(Set(loaded.compactMap(\.trackId)))
         }
 
         /// Stages the tracks not already staged, stamped as added now.
@@ -237,7 +239,7 @@ extension RegularPlaylistEditorSheet.Draft.Edits {
             // detail view reflects the manual order (matching the old reorder sheet).
             await playlistManager.applyPlaylistTrackOrder(playlistID: playlistID, orderedTrackIds: order)
             await MainActor.run {
-                PlaylistSortManager.shared.setSortField(.custom, for: playlistID)
+                PlaylistSortPreferences.set(.init(field: .custom, ascending: true), for: playlistID)
                 NotificationCenter.default.post(
                     name: .trackTableSortChanged,
                     object: nil,

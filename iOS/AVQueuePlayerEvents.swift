@@ -24,7 +24,7 @@ extension AVQueuePlayerBackend {
 
     func observeTrackChanges() {
         currentItemObservation = player.observe(\.currentItem, options: [.old, .new]) { [weak self] _, change in
-            let key = change.newValue.flatMap { $0 }.map(ObjectIdentifier.init)
+            let key = change.newValue.flatMap(\.self).map(ObjectIdentifier.init)
             self?.enqueueAVFoundationEvent(.currentItemChanged(key))
         }
     }

@@ -1,268 +1,177 @@
 //
 // PlaybackJournal
 //
-// Fifth platform seam: each device appends its listen/favorite events to its
-// own JSONL file, and the other device applies them. The files travel between
-// the Mac and the iPhone through the Mac-side `phone-sync.sh` LaunchAgent
-// (see the petrichor-device skill); the apps only read and write `Sync/`.
+// Writer for the PlaybackJournal seam on both platforms. Each event is
+// appended as soon as it is recorded, so the sync job finds it even while the
+// app stays open; iOS flushes again on backgrounding to retry a failed write.
 //
 
 import Foundation
 
-/// Records listen, favorite, and Discover exposure mutations for the other device.
 @MainActor
-protocol PlaybackJournal: AnyObject {
-    func trackPlayed(relativePath: String, at date: Date)
-    func favoriteChanged(relativePath: String, value: Bool, at date: Date)
-    func discoverHeard(relativePath: String, at date: Date)
-    func discoverShown(relativePaths: [String], at date: Date)
-    func flush() async
-}
+final class PlaybackJournal {
+    private var pending: [PlaybackJournalEvent] = []
+    private var flushTask: Task<Void, Never>?
+    private let fixedFileURL: URL?
+    private let defaultsSuiteName: String?
 
-/// Resolved storage locations for this device's journal (`outbox`) and the
-/// peer device's journal (`inbox`).
-struct PlaybackJournalLocation: Equatable, Sendable {
-    let directory: URL
-    let outbox: URL
-    let inbox: URL
-    let isSharedFolder: Bool
-}
-
-/// Where this device keeps its own journal (`outbox`) and the copy of the
-/// other device's journal (`inbox`).
-///
-/// By default each platform uses its local `Sync/` directory. When the user
-/// picks a shared folder (such as an iCloud Drive folder) in Settings, both
-/// platforms resolve that security-scoped bookmark and write to distinct files
-/// (`mac-journal.jsonl` vs `ios-journal.jsonl`) so neither overwrites the other.
-enum PlaybackJournalFiles {
-    static let syncFolderBookmarkKey = "playbackJournalSyncFolderBookmark"
-
-    static let directory: URL = {
-        #if os(iOS)
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Sync", isDirectory: true)
-        #else
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(Bundle.main.bundleIdentifier ?? About.bundleIdentifier, isDirectory: true)
-            .appendingPathComponent("Sync", isDirectory: true)
-        #endif
-    }()
-
-    static let outbox = directory.appendingPathComponent("playback-journal.jsonl")
-    static let inbox = directory.appendingPathComponent("peer-journal.jsonl")
-
-    static let sharedOutboxFilename: String = {
-        #if os(iOS)
-        "ios-journal.jsonl"
-        #else
-        "mac-journal.jsonl"
-        #endif
-    }()
-
-    static let sharedInboxFilename: String = {
-        #if os(iOS)
-        "mac-journal.jsonl"
-        #else
-        "ios-journal.jsonl"
-        #endif
-    }()
-
-    static var localLocation: PlaybackJournalLocation {
-        PlaybackJournalLocation(
-            directory: directory,
-            outbox: outbox,
-            inbox: inbox,
-            isSharedFolder: false
-        )
+    init(fileURL: URL? = nil, defaultsSuiteName: String? = nil) {
+        self.fixedFileURL = fileURL
+        self.defaultsSuiteName = defaultsSuiteName
     }
 
-    static func sharedLocation(in folder: URL) -> PlaybackJournalLocation {
-        PlaybackJournalLocation(
-            directory: folder,
-            outbox: folder.appendingPathComponent(sharedOutboxFilename),
-            inbox: folder.appendingPathComponent(sharedInboxFilename),
-            isSharedFolder: true
-        )
+    func trackPlayed(relativePath: String, at date: Date) {
+        record(.played(path: relativePath, at: date))
     }
 
-    /// Saves a user-selected shared folder (e.g. an iCloud Drive directory) as
-    /// a security-scoped bookmark, seeding it with the existing local outbox if
-    /// this device has not written to the shared folder yet.
-    static func saveSharedFolder(
-        _ folderURL: URL,
-        defaults: UserDefaults = .standard,
-        seedFrom localOutbox: URL? = PlaybackJournalFiles.outbox
+    func favoriteChanged(relativePath: String, value: Bool, at date: Date) {
+        record(.favorite(path: relativePath, value: value, at: date))
+    }
+
+    func discoverHeard(relativePath: String, at date: Date) {
+        record(.discoverHeard(path: relativePath, at: date))
+    }
+
+    func discoverShown(relativePaths: [String], at date: Date) {
+        let events = relativePaths
+            .filter { !$0.isEmpty }
+            .map { PlaybackJournalEvent.discoverShown(path: $0, at: date) }
+        guard !events.isEmpty else { return }
+        pending.append(contentsOf: events)
+        Task { await flush() }
+    }
+
+    private func record(_ event: PlaybackJournalEvent) {
+        guard !event.path.isEmpty else { return }
+        pending.append(event)
+        Task { await flush() }
+    }
+
+    func flush() async {
+        // A write in flight may fail and requeue its batch, so look again after it.
+        while let flushTask {
+            await flushTask.value
+        }
+        guard !pending.isEmpty else { return }
+        let task = Task {
+            defer { flushTask = nil }
+            await writePendingEvents()
+        }
+        flushTask = task
+        await task.value
+    }
+
+    private func writePendingEvents() async {
+        while !pending.isEmpty {
+            let events = pending
+            pending.removeAll()
+            let fixedFileURL = fixedFileURL
+            let defaultsSuiteName = defaultsSuiteName
+            do {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    Self.writeQueue.async {
+                        continuation.resume(with: Result {
+                            if let fixedFileURL {
+                                try Self.write(events, to: fixedFileURL)
+                            } else {
+                                let store = defaultsSuiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+                                try PlaybackJournalFiles.withResolvedLocation(defaults: store) { location in
+                                    try Self.write(events, to: location.outbox, coordinated: location.isSharedFolder)
+                                }
+                            }
+                        })
+                    }
+                }
+            } catch {
+                // Keep the failed batch ahead of events recorded during its write.
+                pending.insert(contentsOf: events, at: 0)
+                Logger.error("PlaybackJournal flush failed: \(error)")
+                return
+            }
+        }
+    }
+
+    // ponytail: one process-wide writer; per-file queues only if multiple journals need throughput.
+    nonisolated private static let writeQueue = DispatchQueue(label: "petrichor.playback-journal.write")
+
+    nonisolated private static func write(
+        _ events: [PlaybackJournalEvent],
+        to fileURL: URL,
+        coordinated: Bool = false
     ) throws {
-        let accessed = folderURL.startAccessingSecurityScopedResource()
-        defer {
-            if accessed {
-                folderURL.stopAccessingSecurityScopedResource()
+        if coordinated {
+            var coordinationError: NSError?
+            var writeError: Error?
+            NSFileCoordinator().coordinate(writingItemAt: fileURL, options: .forMerging, error: &coordinationError) { url in
+                do {
+                    try writeUnchecked(events, to: url)
+                } catch {
+                    writeError = error
+                }
             }
+            if let writeError { throw writeError }
+            if let coordinationError { throw coordinationError }
+        } else {
+            try writeUnchecked(events, to: fileURL)
         }
-
-        let bookmark = try createBookmark(for: folderURL)
-        defaults.set(bookmark, forKey: syncFolderBookmarkKey)
-        seedSharedOutboxIfNeeded(in: folderURL, from: localOutbox)
     }
 
-    static func clearSharedFolder(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: syncFolderBookmarkKey)
-    }
-
-    static func sharedFolderDisplayName(defaults: UserDefaults = .standard) -> String? {
-        guard let resolved = resolveBookmark(defaults: defaults) else { return nil }
-        return resolved.url.lastPathComponent
-    }
-
-    /// Runs `body` with the currently configured journal location. When a
-    /// shared folder bookmark is active, security-scoped access is held for
-    /// the duration of `body` and released on exit.
-    static func withResolvedLocation<T>(
-        defaults: UserDefaults = .standard,
-        _ body: (PlaybackJournalLocation) throws -> T
-    ) rethrows -> T {
-        guard let resolved = resolveBookmark(defaults: defaults) else {
-            return try body(localLocation)
-        }
-        let accessed = resolved.url.startAccessingSecurityScopedResource()
-        defer {
-            if accessed {
-                resolved.url.stopAccessingSecurityScopedResource()
-            }
-        }
-        if resolved.isStale, let refreshed = try? createBookmark(for: resolved.url) {
-            defaults.set(refreshed, forKey: syncFolderBookmarkKey)
-        }
-        return try body(sharedLocation(in: resolved.url))
-    }
-
-    /// Async counterpart to `withResolvedLocation` so callers can await while
-    /// holding security-scoped access to the shared folder.
-    static func withResolvedLocationAsync<T>(
-        defaults: UserDefaults = .standard,
-        _ body: (PlaybackJournalLocation) async throws -> T
-    ) async rethrows -> T {
-        guard let resolved = resolveBookmark(defaults: defaults) else {
-            return try await body(localLocation)
-        }
-        let accessed = resolved.url.startAccessingSecurityScopedResource()
-        defer {
-            if accessed {
-                resolved.url.stopAccessingSecurityScopedResource()
-            }
-        }
-        if resolved.isStale, let refreshed = try? createBookmark(for: resolved.url) {
-            defaults.set(refreshed, forKey: syncFolderBookmarkKey)
-        }
-        return try await body(sharedLocation(in: resolved.url))
-    }
-
-    private static func createBookmark(for url: URL) throws -> Data {
-        #if os(macOS)
-        try url.bookmarkData(
-            options: .withSecurityScope,
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
+    nonisolated private static func writeUnchecked(
+        _ events: [PlaybackJournalEvent],
+        to fileURL: URL
+    ) throws {
+        let fileManager = FileManager()
+        try fileManager.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
         )
-        #else
-        try url.bookmarkData(
-            options: [],
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )
-        #endif
-    }
 
-    private static func resolveBookmark(defaults: UserDefaults) -> (url: URL, isStale: Bool)? {
-        guard let data = defaults.data(forKey: syncFolderBookmarkKey) else { return nil }
-        var isStale = false
-        do {
-            #if os(macOS)
-            let url = try URL(
-                resolvingBookmarkData: data,
-                options: .withSecurityScope,
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            )
-            #else
-            let url = try URL(
-                resolvingBookmarkData: data,
-                options: [],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            )
-            #endif
-            return (url, isStale)
-        } catch {
-            Logger.warning("PlaybackJournal sync folder bookmark failed to resolve: \(error)")
-            return nil
-        }
-    }
+        let payload = try events
+            .map { try PlaybackJournalCodec.encodeLine($0) }
+            .joined(separator: "\n") + "\n"
+        let data = Data(payload.utf8)
 
-    private static func seedSharedOutboxIfNeeded(in folderURL: URL, from localOutbox: URL?) {
-        guard let localOutbox else { return }
-        let fileManager = FileManager.default
-        let destination = folderURL.appendingPathComponent(sharedOutboxFilename)
-        guard fileManager.fileExists(atPath: localOutbox.path),
-              !fileManager.fileExists(atPath: destination.path) else {
-            return
-        }
-        var coordinationError: NSError?
-        NSFileCoordinator().coordinate(writingItemAt: destination, options: .forReplacing, error: &coordinationError) { url in
-            if !fileManager.fileExists(atPath: url.path) {
-                try? fileManager.copyItem(at: localOutbox, to: url)
+        if fileManager.fileExists(atPath: fileURL.path) {
+            let handle = try FileHandle(forUpdating: fileURL)
+            defer { try? handle.close() }
+            let offset = try dropTornTail(of: handle)
+            do {
+                try handle.write(contentsOf: data)
+            } catch {
+                // A partial append must not become a duplicate batch on retry.
+                try handle.truncate(atOffset: offset)
+                throw error
             }
-        }
-        if let coordinationError {
-            Logger.warning("PlaybackJournal seed copy coordination failed: \(coordinationError)")
-        }
-    }
-}
-
-/// One JSONL line in a `PlaybackJournalFiles` journal.
-enum PlaybackJournalEvent: Equatable, Sendable {
-    case played(path: String, at: Date)
-    case favorite(path: String, value: Bool, at: Date)
-    case discoverHeard(path: String, at: Date)
-    case discoverShown(path: String, at: Date)
-
-    var path: String {
-        switch self {
-        case .played(let path, _),
-             .favorite(let path, _, _),
-             .discoverHeard(let path, _),
-             .discoverShown(let path, _):
-            return path
+        } else {
+            try data.write(to: fileURL, options: .atomic)
         }
     }
 
-    var timestamp: Date {
-        switch self {
-        case .played(_, let at),
-             .favorite(_, _, let at),
-             .discoverHeard(_, let at),
-             .discoverShown(_, let at):
-            return at
+    /// A kill mid-append can leave a line without its newline. Appending after
+    /// it would glue the next event onto the fragment and turn both into one
+    /// malformed line, so the fragment is cut back to the last newline first.
+    /// Returns the offset the next append starts at.
+    nonisolated private static func dropTornTail(of handle: FileHandle) throws -> UInt64 {
+        let end = try handle.seekToEnd()
+        guard end > 0 else { return end }
+        let newline = UInt8(ascii: "\n")
+        var offset = end
+        // Lines are a few hundred bytes; read backwards in small chunks.
+        while offset > 0 {
+            let chunkStart = offset - min(offset, 4_096)
+            try handle.seek(toOffset: chunkStart)
+            let chunk = try handle.read(upToCount: Int(offset - chunkStart)) ?? Data()
+            if let index = chunk.lastIndex(of: newline) {
+                let lineEnd = chunkStart + UInt64(index - chunk.startIndex) + 1
+                if lineEnd == end { return end }
+                try handle.truncate(atOffset: lineEnd)
+                Logger.warning("PlaybackJournal dropped a torn line of \(end - lineEnd) bytes")
+                return try handle.seekToEnd()
+            }
+            offset = chunkStart
         }
+        try handle.truncate(atOffset: 0)
+        Logger.warning("PlaybackJournal dropped a torn line of \(end) bytes")
+        return try handle.seekToEnd()
     }
-}
-
-/// Mutable track projection used by the pure apply pass (and mirrored into the
-/// database by `PlaybackJournalApplier`).
-struct PlaybackJournalTrackState: Equatable, Sendable {
-    var path: String
-    var playCount: Int
-    var isFavorite: Bool
-    var dateFavorited: Date?
-    var lastPlayedDate: Date?
-    var localFavoriteChange: Date?
-    var discoverHeardAt: Date?
-    var discoverLastShownAt: Date?
-}
-
-struct PlaybackJournalApplyResult: Equatable, Sendable {
-    var applied: Int
-    var skipped: Int
-    var cursor: Date?
 }

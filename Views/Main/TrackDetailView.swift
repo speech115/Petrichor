@@ -22,7 +22,7 @@ struct TrackDetailView: View {
                         .padding(.top, 8)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let fullTrack = fullTrack {
+            } else if let fullTrack {
                 ScrollView {
                     VStack(spacing: 20) {
                         artworkSection(for: fullTrack)

@@ -216,7 +216,7 @@ extension RegularPlaylistEditorSheet {
         // Same FTS5 path as the add search and library search; intersect with the staged
         // tracks at display time.
         filter.task = searchLibrary(for: query) { results in
-            filter.matchIDs = Set(results.compactMap { $0.trackId })
+            filter.matchIDs = Set(results.compactMap(\.trackId))
         }
     }
 

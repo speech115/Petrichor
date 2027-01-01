@@ -65,7 +65,7 @@ extension SmartPlaylistEditorSheet {
     /// Footer text: nil when there are no complete rules to count, a placeholder while the
     /// debounced query is in flight, otherwise "Matches N songs".
     var matchSummary: String? {
-        guard rules.contains(where: { $0.isComplete }) else { return nil }
+        guard rules.contains(where: \.isComplete) else { return nil }
         guard let count = matchCount else { return String(localized: "Checking matches…") }
         return String(localized: "Matches \(HelperUtils.songCount(count))")
     }

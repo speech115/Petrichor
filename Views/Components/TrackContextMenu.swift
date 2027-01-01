@@ -49,7 +49,7 @@ enum TrackContextMenu {
             )
         }
 
-        let allFavorited = tracks.allSatisfy { $0.isFavorite }
+        let allFavorited = tracks.allSatisfy(\.isFavorite)
         var items = playbackAndPlaylistPrefix(for: tracks, playlistManager: playlistManager)
         items += queueItems(for: tracks, playlistManager: playlistManager)
         items += [

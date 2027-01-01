@@ -65,7 +65,7 @@ extension DatabaseManager {
     ) throws -> [Track] {
         var query = smartPlaylistFilteredQuery(criteria)
         query = applySorting(to: query, criteria: criteria)
-        if let effectiveLimit = [criteria.limit, limitOverride].compactMap({ $0 }).min() {
+        if let effectiveLimit = [criteria.limit, limitOverride].compactMap(\.self).min() {
             query = query.limit(effectiveLimit)
         }
 

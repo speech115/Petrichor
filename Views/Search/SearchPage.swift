@@ -14,7 +14,7 @@ struct SearchPage: View {
 
     /// Transitions to `.searchField` when ⌘F asks for the cursor in the field.
     var fieldFocus: FieldFocus = .automatic
-    let onOpen: (any Entity) -> Void
+    let onOpen: (LibraryEntity) -> Void
 
     @State private var selectedTrackID: String?
     @State private var trackTableSortOrder: [KeyPathComparator<Track>] = []
@@ -65,11 +65,11 @@ struct SearchPage: View {
 
         Group {
             switch expanded {
-            case .artists?:
-                ScrollView { tileGrid(artists, size: Self.artistSize, header: header(.artists)) }
-            case .albums?:
-                ScrollView { tileGrid(albums, size: Self.albumSize, header: header(.albums)) }
-            case .songs?:
+            case .artists:
+                ScrollView { tileGrid(artists.map(LibraryEntity.artist), size: Self.artistSize, header: header(.artists)) }
+            case .albums:
+                ScrollView { tileGrid(albums.map(LibraryEntity.album), size: Self.albumSize, header: header(.albums)) }
+            case .songs:
                 VStack(alignment: .leading, spacing: 8) {
                     header(.songs).padding(.horizontal, Self.margin)
                     songTable(tracks)
@@ -81,14 +81,14 @@ struct SearchPage: View {
                         if !artists.isEmpty {
                             shelf(header(.artists)) {
                                 ForEach(artists.prefix(Self.previewLimit)) { artist in
-                                    EntityTile(entity: artist, subtitle: nil, size: Self.artistSize) { onOpen(artist) }
+                                    EntityTile(entity: .artist(artist), size: Self.artistSize) { onOpen(.artist(artist)) }
                                 }
                             }
                         }
                         if !albums.isEmpty {
                             shelf(header(.albums)) {
                                 ForEach(albums.prefix(Self.previewLimit)) { album in
-                                    EntityTile(entity: album, subtitle: album.artistName, size: Self.albumSize) { onOpen(album) }
+                                    EntityTile(entity: .album(album), size: Self.albumSize) { onOpen(.album(album)) }
                                 }
                             }
                         }
@@ -196,8 +196,8 @@ struct SearchPage: View {
         }
     }
 
-    private func tileGrid<Item: Entity, Header: View>(
-        _ items: [Item],
+    private func tileGrid<Header: View>(
+        _ items: [LibraryEntity],
         size: CGFloat,
         header: Header
     ) -> some View {
@@ -209,11 +209,7 @@ struct SearchPage: View {
                 spacing: 24
             ) {
                 ForEach(items) { item in
-                    EntityTile(
-                        entity: item,
-                        subtitle: (item as? AlbumEntity)?.artistName,
-                        size: size
-                    ) { onOpen(item) }
+                    EntityTile(entity: item, size: size) { onOpen(item) }
                 }
             }
         }

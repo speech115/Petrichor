@@ -165,7 +165,7 @@ private extension ActivityAnimationRepresentable {
         
         progressLayer.add(rotationAnimation, forKey: "rotation")
         
-        if let iconLayer = iconLayer, size != .small {
+        if let iconLayer, size != .small {
             let scaleAnimation = CAKeyframeAnimation(keyPath: "transform.scale")
             scaleAnimation.values = [1.0, 1.1, 1.0, 0.9, 1.0]
             scaleAnimation.keyTimes = [0, 0.25, 0.5, 0.75, 1.0]

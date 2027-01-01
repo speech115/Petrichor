@@ -18,9 +18,8 @@ public enum LyricsTimeline {
         lines.firstIndex { line in
             if let end = line.endTime {
                 return time >= line.startTime && time < end
-            } else {
-                return line.startTime <= time
             }
+            return line.startTime <= time
         } ?? -1
     }
 

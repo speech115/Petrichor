@@ -1,13 +1,13 @@
 //
 // TrackSortField
 //
-// Track sort key, keyed by raw string for `UserDefaults`/`PlaylistSortManager`
+// Track sort key, keyed by raw string for `UserDefaults`/`PlaylistSortPreferences`
 // persistence. The macOS-only comparator machinery (`KeyPathComparator<Track>`,
 // which reaches into `Table`-sort-column properties that only exist on macOS)
 // lives in the `extension TrackSortField` inside
 // `Views/Components/TrackViews/TrackTableOptionsDropdown.swift`, alongside the
 // dropdown view that is its only real user. This base declaration is what
-// `PlaylistSortManager` (shared, `Managers/`) needs to store and look up a
+// `PlaylistSortPreferences` (shared, `Managers/`) needs to store and look up a
 // preference on both platforms.
 //
 

@@ -140,8 +140,8 @@ func libraryFilterItemsAgreeWithTrackMatching(seed: UInt64) {
 // MARK: - Playlists
 
 @Test func defaultSmartPlaylistsKeepTheirCriteria() {
-    let playlists = Playlist.createDefaultSmartPlaylists()
-    #expect(playlists.map(\.name) == [DefaultPlaylists.favorites, DefaultPlaylists.mostPlayed, DefaultPlaylists.recentlyPlayed])
+    let playlists = BuiltInPlaylist.allCases.map { $0.makePlaylist() }
+    #expect(playlists.map(\.name) == [BuiltInPlaylist.favorites.rawValue, BuiltInPlaylist.mostPlayed.rawValue, BuiltInPlaylist.recentlyPlayed.rawValue])
     #expect(playlists.allSatisfy { $0.type == .smart && !$0.isUserEditable && !$0.isContentEditable })
     #expect(playlists.allSatisfy { $0.tracks.isEmpty && $0.coverArtworkData == nil })
     #expect(playlists.map(\.smartCriteria) == [

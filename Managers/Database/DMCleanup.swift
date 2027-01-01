@@ -51,7 +51,7 @@ extension DatabaseManager {
             .filter(Track.Columns.albumId != nil)
             .distinct()
             .fetchSet(db)
-            .compactMap { $0 }
+            .compactMap(\.self)
         let albumsToDelete = try Album.select(Album.Columns.id, as: Int64.self).fetchSet(db).subtracting(albumsWithTracks)
         if !albumsToDelete.isEmpty {
             counts["albums"] = try Album.filter(albumsToDelete.contains(Album.Columns.id)).deleteAll(db)

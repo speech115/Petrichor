@@ -235,13 +235,13 @@ struct AboutTabView: View {
         @State private var isHovered = false
 
         var body: some View {
-            if let url = url {
+            if let url {
                 Link(destination: url) {
                     linkContent
                 }
                 .buttonStyle(.plain)
                 .help(tooltip)
-            } else if let action = action {
+            } else if let action {
                 Button(action: action) {
                     linkContent
                 }
@@ -274,12 +274,12 @@ struct AboutTabView: View {
 
         if days > 0 {
             return String(localized: "\(days)d \(remainingHours)h")
-        } else if totalHours > 0 {
-            return String(localized: "\(totalHours)h")
-        } else {
-            let minutes = totalSeconds / 60
-            return String(localized: "\(minutes)m")
         }
+        if totalHours > 0 {
+            return String(localized: "\(totalHours)h")
+        }
+        let minutes = totalSeconds / 60
+        return String(localized: "\(minutes)m")
     }
 }
 

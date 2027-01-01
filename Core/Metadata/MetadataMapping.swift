@@ -150,7 +150,7 @@ enum MetadataMapping {
         }
 
         // Check cache for previously compressed identical artwork
-        if let cache = cache, let cached = await cache.get(for: rawData) {
+        if let cache, let cached = await cache.get(for: rawData) {
             return cached
         }
 
@@ -158,7 +158,7 @@ enum MetadataMapping {
         // that would re-fail on every later read (sidebar, now-playing, color extraction).
         guard let compressed = ImageUtils.compressImage(from: rawData, source: source) else { return nil }
 
-        if let cache = cache {
+        if let cache {
             await cache.store(original: rawData, compressed: compressed)
         }
         return compressed

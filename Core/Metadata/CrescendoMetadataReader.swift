@@ -44,7 +44,7 @@ struct CrescendoMetadataReader: MetadataReader {
             )
         }
 
-        if metadata.artworkData == nil, let externalArtwork = externalArtwork {
+        if metadata.artworkData == nil, let externalArtwork {
             metadata.artworkData = externalArtwork
         }
 

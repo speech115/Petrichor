@@ -128,7 +128,7 @@ struct PlaylistsTabView: View {
     /// though the numbers are not shown.
     private var displayPlaylists: [Playlist] {
         let smart = playlistMetadata.playlists.filter {
-            $0.type == .smart && $0.name != DefaultPlaylists.favorites
+            $0.type == .smart && $0.builtIn != .favorites
         }
         let regular = playlistMetadata.playlists
             .filter { $0.type == .regular && !PlaylistSource.isHidden($0) }

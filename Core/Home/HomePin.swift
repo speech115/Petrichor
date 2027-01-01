@@ -65,20 +65,4 @@ struct HomePinList: Equatable, Codable, Sendable {
     mutating func remove(_ pin: HomePin) {
         items.removeAll { $0 == pin }
     }
-
-    /// Drops pins whose underlying playlist, album, or artist no longer exists.
-    func pruning(
-        validPlaylistIDs: Set<UUID>,
-        validAlbumIDs: Set<Int64>,
-        validArtistNames: Set<String>
-    ) -> HomePinList {
-        let kept = items.filter { pin in
-            switch pin {
-            case .playlist(let id): validPlaylistIDs.contains(id)
-            case .album(let id): validAlbumIDs.contains(id)
-            case .artist(let name): validArtistNames.contains(name)
-            }
-        }
-        return HomePinList(items: kept)
-    }
 }

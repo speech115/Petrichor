@@ -21,7 +21,6 @@ extension RegularPlaylistEditorSheet {
     // Title-only, full-width tabs using the shared component.
     static let tabStyle = TabbedButtonStyle(
         showIcon: false,
-        showTitle: true,
         iconSize: 12,
         textSize: 12,
         iconTextSpacing: 0,

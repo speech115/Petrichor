@@ -59,12 +59,12 @@ extension DatabaseManager {
             if tokenStr.rangeOfCharacter(from: problematicChars) != nil {
                 let escaped = tokenStr.replacingOccurrences(of: "\"", with: "\"\"")
                 return "\"\(escaped)\""
-            } else if tokenStr.contains(".") {
+            }
+            if tokenStr.contains(".") {
                 let escaped = tokenStr.replacingOccurrences(of: "\"", with: "\"\"")
                 return "\"\(escaped)\" OR \"\(escaped)\"*"
-            } else {
-                return "\(tokenStr)*"
             }
+            return "\(tokenStr)*"
         }
         
         return processedTokens.joined(separator: " AND ")

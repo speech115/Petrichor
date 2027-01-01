@@ -100,15 +100,6 @@ extension Track {
     }
 }
 
-// MARK: - Duplicate Detection
-
-extension Track {
-    /// Generate a canonical key for duplicate detection
-    var duplicateKey: String {
-        TrackDeduplication.canonicalKey(for: self)
-    }
-}
-
 // MARK: - Full Track Loading
 
 extension Track {
@@ -116,7 +107,7 @@ extension Track {
     /// - Parameter dbQueue: A database reader (a `DatabaseQueue` or `DatabasePool`)
     /// - Returns: FullTrack with all metadata, or nil if not found
     func fullTrack(using dbQueue: any DatabaseReader) async throws -> FullTrack? {
-        guard let trackId = trackId else { return nil }
+        guard let trackId else { return nil }
 
         return try await dbQueue.read { db in
             try FullTrack

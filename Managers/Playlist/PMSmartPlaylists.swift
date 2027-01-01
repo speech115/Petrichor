@@ -178,7 +178,7 @@ extension PlaylistManager {
         let autoSmart = playlists.filter { $0.type == .smart && ($0.smartCriteria?.autoUpdate ?? true) }
         guard !autoSmart.isEmpty else { return }
 
-        let cold = autoSmart.filter { $0.tracks.isEmpty }
+        let cold = autoSmart.filter(\.tracks.isEmpty)
         let hot = autoSmart.filter { !$0.tracks.isEmpty }
         Logger.info("Refreshing smart playlists after library change (\(cold.count) cold, \(hot.count) hot)")
 

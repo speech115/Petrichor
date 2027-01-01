@@ -7,7 +7,6 @@ private struct LibraryBrowserState {
     var filterItem: LibraryFilterItem?
     var pendingSelection: LibraryFilterRequest?
     var pendingFilter: LibraryFilterRequest?
-    var selectedSidebarItem: LibrarySidebarItem?
     var listSearch = ""
     var listAscending = true
 }
@@ -23,7 +22,7 @@ struct ContentView: View {
     @State private var selectedTab: Sections = .home
     @State private var rightSidebarContent = MainWindowInspector.restoredContent
     /// An album or artist page shown over the current section, with a back button.
-    @State private var detailEntity: (any Entity)?
+    @State private var detailEntity: LibraryEntity?
     @State private var windowDelegate = WindowDelegate()
     @State private var searchFieldFocus: SearchPage.FieldFocus = .automatic
 
@@ -165,8 +164,8 @@ struct ContentView: View {
                     HomePage(
                         onOpenEntity: { entity in
                             // The shelf's album carries only a thumbnail; the library's has the cover.
-                            if let album = entity as? AlbumEntity {
-                                detailEntity = libraryManager.albumEntities.first { $0.albumId == album.albumId } ?? album
+                            if case .album(let album) = entity {
+                                detailEntity = .album(libraryManager.albumEntities.first { $0.albumId == album.albumId } ?? album)
                             } else {
                                 detailEntity = entity
                             }
@@ -178,7 +177,7 @@ struct ContentView: View {
                     )
 
                 case .library where libraryFilterType == .albums:
-                    AlbumsGridPage { detailEntity = $0 }
+                    AlbumsGridPage { detailEntity = .album($0) }
 
                 case .library:
                     HSplitView {
@@ -187,7 +186,6 @@ struct ContentView: View {
                             selectedFilterItem: $library.filterItem,
                             pendingSelection: $library.pendingSelection,
                             filteredItems: $libraryFilteredItems,
-                            selectedSidebarItem: $library.selectedSidebarItem,
                             searchText: $library.listSearch,
                             sortAscending: $library.listAscending
                         )
@@ -245,16 +243,16 @@ struct ContentView: View {
         }
     }
 
-    private func detailPage(for filterType: LibraryFilterType, value: String, albumId: Int64?) -> (any Entity)? {
+    private func detailPage(for filterType: LibraryFilterType, value: String, albumId: Int64?) -> LibraryEntity? {
         switch filterType {
         case .artists:
-            return libraryManager.artistEntities.first { $0.name == value }
-                ?? ArtistEntity(name: value, trackCount: 0)
+            return .artist(
+                libraryManager.artistEntities.first { $0.name == value } ?? ArtistEntity(name: value, trackCount: 0)
+            )
         case .albums:
-            if let albumId, let album = libraryManager.albumEntities.first(where: { $0.albumId == albumId }) {
-                return album
-            }
-            return libraryManager.albumEntities.first { $0.name == value }
+            let albums = libraryManager.albumEntities
+            let exact = albumId.flatMap { id in albums.first { $0.albumId == id } }
+            return (exact ?? albums.first { $0.name == value }).map(LibraryEntity.album)
         default:
             return nil
         }
