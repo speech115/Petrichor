@@ -6,12 +6,14 @@
 //
 
 import Foundation
+import os
 
-enum LogLevel: Int, Comparable {
-    case info = 0
-    case warning = 1
-    case error = 2
-    case critical = 3
+/// Declared from least to most severe: the synthesized `<` follows case order.
+enum LogLevel: Comparable {
+    case info
+    case warning
+    case error
+    case critical
 
     var prefix: String {
         switch self {
@@ -31,8 +33,13 @@ enum LogLevel: Int, Comparable {
         }
     }
 
-    static func < (lhs: LogLevel, rhs: LogLevel) -> Bool {
-        lhs.rawValue < rhs.rawValue
+    var osLogType: OSLogType {
+        switch self {
+        case .info: .info
+        case .warning: .default
+        case .error: .error
+        case .critical: .fault
+        }
     }
 }
 

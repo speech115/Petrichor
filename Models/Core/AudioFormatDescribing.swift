@@ -52,7 +52,7 @@ private enum AudioFormatTables {
 extension AudioFormatDescribing {
     /// The codec name normalized for display, or nil when no codec is recorded.
     var codecDisplay: String? {
-        guard let codec = codec, !codec.isEmpty else { return nil }
+        guard let codec, !codec.isEmpty else { return nil }
         return AudioFormatTables.codecDisplayNames[codec.lowercased()] ?? codec.uppercased()
     }
 
@@ -60,13 +60,13 @@ extension AudioFormatDescribing {
     /// Assumes the stored value is kbps - the reader converts at scan time, since
     /// the engine reports bits/sec.
     var bitrateDisplay: String? {
-        guard let bitrate = bitrate, bitrate > 0 else { return nil }
+        guard let bitrate, bitrate > 0 else { return nil }
         return "\(bitrate) kbps"
     }
 
     /// The sample rate formatted for display (e.g. "44.1 kHz"), or nil when absent.
     var sampleRateDisplay: String? {
-        guard let sampleRate = sampleRate, sampleRate > 0 else { return nil }
+        guard let sampleRate, sampleRate > 0 else { return nil }
         if sampleRate >= 1000 {
             let khz = Double(sampleRate) / 1000.0
             return String(format: "%.1f kHz", khz)
@@ -76,7 +76,7 @@ extension AudioFormatDescribing {
 
     /// The channel layout formatted for display (e.g. "Stereo"), or nil when absent.
     var channelsDisplay: String? {
-        guard let channels = channels, channels > 0 else { return nil }
+        guard let channels, channels > 0 else { return nil }
         switch channels {
         case 1: return String(localized: "Mono")
         case 2: return String(localized: "Stereo")

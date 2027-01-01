@@ -27,45 +27,52 @@ private enum EntityNamespaces {
     }
 }
 
-// MARK: - Entity Protocol
-protocol Entity: Identifiable {
-    var id: UUID { get }
-    var name: String { get }
-    /// Display-only name; localizes the stored English "Unknown X" sentinel.
-    /// `name` stays raw for identity/sorting.
-    var displayName: String { get }
-    var subtitle: String? { get }
-    var trackCount: Int { get }
-    var artworkData: Data? { get }
-    /// Small display thumbnail; list rows read this instead of the full-size
-    /// `artworkData` BLOB. Nil for entities without a thumbnail source
-    /// (category and folder placeholders are small already).
-    var artworkThumbnail: Data? { get }
-}
+// MARK: - Library Entity
 
-extension Entity {
-    // Default: no localization. Concrete types that map to a LibraryFilterType
-    // override this to translate the "Unknown X" sentinel.
-    var displayName: String { name }
+/// An album or artist page, tile or destination.
+enum LibraryEntity: Identifiable {
+    case artist(ArtistEntity)
+    case album(AlbumEntity)
 
-    var artworkThumbnail: Data? { nil }
+    var id: UUID {
+        switch self {
+        case .artist(let artist): artist.id
+        case .album(let album): album.id
+        }
+    }
 
-    /// The artwork a list row should render: the thumbnail when the entity
-    /// cache carried it, the full-size artwork otherwise.
-    var displayArtwork: Data? {
-        artworkThumbnail ?? artworkData
+    var name: String {
+        switch self {
+        case .artist(let artist): artist.name
+        case .album(let album): album.name
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .artist(let artist): artist.displayName
+        case .album(let album): album.displayName
+        }
+    }
+
+    var isArtist: Bool {
+        if case .artist = self { true } else { false }
     }
 }
 
 // MARK: - Artist Entity
-struct ArtistEntity: Entity {
+struct ArtistEntity: Identifiable {
     let id: UUID
     let name: String
     let trackCount: Int
     let artworkData: Data?
     let artworkThumbnail: Data?
 
+    /// Localizes the stored English "Unknown X" sentinel; `name` stays raw for identity and sorting.
     var displayName: String { LibraryFilterType.artists.localizedDisplay(name) }
+
+    /// The thumbnail when the entity cache carried it, the full-size artwork otherwise.
+    var displayArtwork: Data? { artworkThumbnail ?? artworkData }
 
     var subtitle: String? {
         String(localized: "\(trackCount) songs")
@@ -81,7 +88,7 @@ struct ArtistEntity: Entity {
 }
 
 // MARK: - Album Entity
-struct AlbumEntity: Entity, Hashable {
+struct AlbumEntity: Identifiable, Hashable {
     let id: UUID
     let name: String
     let trackCount: Int
@@ -92,6 +99,9 @@ struct AlbumEntity: Entity, Hashable {
     let artistName: String?
 
     var displayName: String { LibraryFilterType.albums.localizedDisplay(name) }
+
+    /// The thumbnail when the entity cache carried it, the full-size artwork otherwise.
+    var displayArtwork: Data? { artworkThumbnail ?? artworkData }
 
     var subtitle: String? {
         year
@@ -106,7 +116,7 @@ struct AlbumEntity: Entity, Hashable {
         year: String? = nil,
         artistName: String? = nil
     ) {
-        if let albumId = albumId {
+        if let albumId {
             let uuidString = String(format: "00000000-0000-0000-0000-%012d", albumId)
             self.id = UUID(uuidString: uuidString) ?? UUID()
         } else {
@@ -121,10 +131,6 @@ struct AlbumEntity: Entity, Hashable {
         self.artistName = artistName
     }
 }
-
-// MARK: - Category Entity
-
-// MARK: - Folder Entity
 
 // MARK: - UUID Extension
 

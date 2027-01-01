@@ -6,7 +6,7 @@ struct EntityDetailView: View {
         let copyright: String?
     }
 
-    let entity: any Entity
+    let entity: LibraryEntity
     let onBack: (() -> Void)?
 
     @EnvironmentObject var playlistManager: PlaylistManager
@@ -28,7 +28,7 @@ struct EntityDetailView: View {
     /// The album's release date and copyright, from its first song's full tags.
     @State var albumRelease: AlbumReleaseInfo?
 
-    init(entity: any Entity, onBack: (() -> Void)? = nil) {
+    init(entity: LibraryEntity, onBack: (() -> Void)? = nil) {
         self.entity = entity
         self.onBack = onBack
     }
@@ -67,7 +67,7 @@ struct EntityDetailView: View {
     // MARK: - Toolbar
 
     private var searchPlaceholder: String {
-        isPersonEntity ? String(localized: "Find in Artist") : String(localized: "Find in Album")
+        entity.isArtist ? String(localized: "Find in Artist") : String(localized: "Find in Album")
     }
 
     @ToolbarContentBuilder private var entityToolbar: some ToolbarContent {
@@ -84,7 +84,7 @@ struct EntityDetailView: View {
             Menu {
                 Button("Play", systemImage: Icons.playFill) { playEntity() }
                 Button("Shuffle", systemImage: Icons.shuffleFill) { playEntity(shuffle: true) }
-                if isPersonEntity {
+                if entity.isArtist {
                     Divider()
                     Button("Update image", systemImage: "photo") {
                         showingImagePicker = true
@@ -96,7 +96,7 @@ struct EntityDetailView: View {
             .menuIndicator(.hidden)
             .help("More")
 
-            if !(entity is AlbumEntity) {
+            if entity.isArtist {
                 TrackTableOptionsDropdown(
                     sortOrder: $trackTableSortOrder,
                     tableRowSize: $trackTableRowSize,
@@ -130,7 +130,7 @@ struct EntityDetailView: View {
             selectedTrackID: $selectedTrackID,
             playlistID: nil,
             entityID: entity.id,
-            layout: entity is AlbumEntity ? .album : .standard,
+            layout: entity.isArtist ? .standard : .album,
             showsTrackNumbers: showsTrackNumbers,
             sortOrder: $trackTableSortOrder,
             onPlayTrack: { track in
@@ -144,7 +144,7 @@ struct EntityDetailView: View {
                 )
             },
             pageHeader: AnyView(entityHeader),
-            pageFooter: entity is AlbumEntity ? AnyView(albumFooter) : nil
+            pageFooter: entity.isArtist ? nil : AnyView(albumFooter)
         )
     }
 
@@ -166,7 +166,7 @@ struct EntityDetailView: View {
     let artist = ArtistEntity(name: "Test Artist", trackCount: 10)
 
     return EntityDetailView(
-        entity: artist,
+        entity: .artist(artist),
     ) {}
     .environmentObject(LibraryManager())
     .environmentObject(PlaybackManager(libraryManager: LibraryManager(), playlistManager: PlaylistManager()))
@@ -178,7 +178,7 @@ struct EntityDetailView: View {
     let album = AlbumEntity(name: "The Dark Side of the Moon", trackCount: 10, year: "1973")
 
     return EntityDetailView(
-        entity: album,
+        entity: .album(album),
     ) {}
     .environmentObject(LibraryManager())
     .environmentObject(PlaybackManager(libraryManager: LibraryManager(), playlistManager: PlaylistManager()))

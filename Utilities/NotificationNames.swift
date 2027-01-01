@@ -60,23 +60,4 @@ extension Icons {
         case .all: return Icons.repeatFill
         }
     }
-
-    static func sortIcon(for isAscending: Bool) -> String {
-        isAscending ? Icons.sortAscending : Icons.sortDescending
-    }
-
-    static func defaultPlaylistIcon(for playlist: Playlist) -> String {
-        if playlist.type == .smart {
-            if !playlist.isUserEditable {
-                switch playlist.name {
-                case DefaultPlaylists.favorites: return Icons.starFill
-                case DefaultPlaylists.mostPlayed: return Icons.chartUptrendFill
-                case DefaultPlaylists.recentlyPlayed: return Icons.clockFill
-                default: return Icons.smartPlaylist
-                }
-            }
-            return Icons.smartPlaylist
-        }
-        return Icons.musicNoteList
-    }
 }

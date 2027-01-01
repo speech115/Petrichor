@@ -30,7 +30,7 @@ struct PlaybackJournalSyncFolderTests {
         #expect(resolved.inbox.lastPathComponent == PlaybackJournalFiles.sharedInboxFilename)
         #expect(resolved.outbox.lastPathComponent != resolved.inbox.lastPathComponent)
 
-        let journal = JSONLPlaybackJournal(defaultsSuiteName: suiteName)
+        let journal = PlaybackJournal(defaultsSuiteName: suiteName)
         let liveAt = Date(timeIntervalSince1970: 2_000)
         journal.favoriteChanged(relativePath: "live.mp3", value: true, at: liveAt)
         await journal.flush()

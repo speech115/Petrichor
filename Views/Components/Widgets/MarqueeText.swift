@@ -97,7 +97,7 @@ private class MarqueeNSView: NSView {
     }
     
     func configure(text: String, font: Font, color: Color, containerWidth: CGFloat) {
-        guard let textLayer = textLayer, let containerLayer = containerLayer else { return }
+        guard let textLayer, let containerLayer else { return }
         
         let textChanged = currentText != text
         currentText = text
@@ -138,7 +138,7 @@ private class MarqueeNSView: NSView {
     }
     
     private func addScrollAnimation() {
-        guard let textLayer = textLayer else { return }
+        guard let textLayer else { return }
         
         textLayer.removeAllAnimations()
         
@@ -170,15 +170,17 @@ private class MarqueeNSView: NSView {
     private func fontSizeFromFont(_ font: Font) -> CGFloat {
         if font == .system(size: 11) {
             return 11
-        } else if font == .system(size: 12) {
+        }
+        if font == .system(size: 12) {
             return 12
-        } else if font == .system(size: 13) {
-            return 13
-        } else if font == .system(size: 14) {
-            return 14
-        } else {
+        }
+        if font == .system(size: 13) {
             return 13
         }
+        if font == .system(size: 14) {
+            return 14
+        }
+        return 13
     }
     
     private func textForegroundColor(for color: Color) -> CGColor {
@@ -204,7 +206,7 @@ private class MarqueeNSView: NSView {
     override func layout() {
         super.layout()
         
-        if let containerLayer = containerLayer {
+        if let containerLayer {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             

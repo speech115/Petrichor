@@ -34,7 +34,7 @@ struct PlaylistDetailView: View {
     }
 
     var body: some View {
-        if let playlist = playlist {
+        if let playlist {
             Group {
                 if let list = trackList(of: playlist) {
                     // The whole page scrolls with the songs, as in the Music
@@ -152,7 +152,7 @@ struct PlaylistDetailView: View {
                 }
             }
 
-            if let playlist = playlist {
+            if let playlist {
                 HStack {
                     Text(String(localized: "\(playlist.trackCount) songs"))
                         .font(.subheadline)
@@ -214,7 +214,7 @@ struct PlaylistDetailView: View {
 
 #Preview("Smart Playlist") {
     let smartPlaylist = Playlist(
-        name: DefaultPlaylists.favorites,
+        name: BuiltInPlaylist.favorites.rawValue,
         criteria: SmartPlaylistCriteria(
             rules: [
                 SmartPlaylistCriteria.Rule(

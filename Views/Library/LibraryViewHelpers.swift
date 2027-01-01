@@ -30,15 +30,14 @@ extension LibraryView {
     var headerTitle: String {
         if !libraryManager.globalSearchText.isEmpty {
             return String(localized: "Search Results")
-        } else if let filterItem = selectedFilterItem {
+        }
+        if let filterItem = selectedFilterItem {
             if filterItem.isAllItem {
                 return String(localized: "All Tracks")
-            } else {
-                return filterItem.name
             }
-        } else {
-            return String(localized: "All Tracks")
+            return filterItem.name
         }
+        return String(localized: "All Tracks")
     }
 
     // MARK: - Empty Filter View

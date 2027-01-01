@@ -7,7 +7,7 @@ struct HomePage: View {
     @EnvironmentObject var libraryManager: LibraryManager
     @EnvironmentObject var playlistManager: PlaylistManager
 
-    let onOpenEntity: (any Entity) -> Void
+    let onOpenEntity: (LibraryEntity) -> Void
     let onOpenPlaylist: (Playlist) -> Void
 
     /// Artists on the shelf: the library's largest, a stand-in for "your
@@ -53,8 +53,8 @@ struct HomePage: View {
                 if !topArtists.isEmpty {
                     EntityShelf(title: LibraryFilterType.artists.pluralDisplayName, horizontalInset: Self.margin) {
                         ForEach(topArtists) { artist in
-                            EntityTile(entity: artist, subtitle: String(localized: "\(artist.trackCount) songs"), size: Self.artistTileSize) {
-                                onOpenEntity(artist)
+                            EntityTile(entity: .artist(artist), subtitle: artist.subtitle, size: Self.artistTileSize) {
+                                onOpenEntity(.artist(artist))
                             }
                         }
                     }
@@ -86,7 +86,7 @@ struct HomePage: View {
 
     private var recentShelf: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let recentlyPlayed = smartPlaylist(DefaultPlaylists.recentlyPlayed) {
+            if let recentlyPlayed = builtInPlaylist(.recentlyPlayed) {
                 Button { onOpenPlaylist(recentlyPlayed) } label: {
                     HStack(spacing: 4) {
                         Text("Recently Played")
@@ -107,11 +107,10 @@ struct HomePage: View {
                 LazyHStack(alignment: .top, spacing: 20) {
                     ForEach(recentAlbums) { album in
                         EntityTile(
-                            entity: album,
-                            subtitle: album.artistName,
+                            entity: .album(album),
                             size: Self.tileSize,
                             onPlay: { playAlbum(album) },
-                            onOpen: { onOpenEntity(album) }
+                            onOpen: { onOpenEntity(.album(album)) }
                         )
                     }
                 }
@@ -147,13 +146,13 @@ struct HomePage: View {
 
     /// Favorites first, then the user's and imported playlists in sidebar order.
     private var shelfPlaylists: [Playlist] {
-        let favorites = smartPlaylist(DefaultPlaylists.favorites).map { [$0] } ?? []
+        let favorites = [builtInPlaylist(.favorites)].compactMap(\.self)
         let others = playlistManager.playlists.filter { $0.type == .regular && !PlaylistSource.isHidden($0) }
         return favorites + others
     }
 
-    private func smartPlaylist(_ name: String) -> Playlist? {
-        playlistManager.playlists.first { $0.type == .smart && $0.name == name }
+    private func builtInPlaylist(_ kind: BuiltInPlaylist) -> Playlist? {
+        playlistManager.playlists.first { $0.builtIn == kind }
     }
 
     private func loadRecentAlbums() async {

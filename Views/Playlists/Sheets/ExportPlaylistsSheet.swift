@@ -132,7 +132,7 @@ struct ExportPlaylistsSheet: View {
                 .toggleStyle(.checkbox)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(DefaultPlaylists.displayName(for: playlist))
+                Text(playlist.localizedName)
                     .font(.body)
                     .lineLimit(1)
 
@@ -208,7 +208,7 @@ struct ExportPlaylistsSheet: View {
             Playlist(name: "Road Trip", tracks: []),
             Playlist(name: "Indie Rock", tracks: [track1, track2]),
             Playlist(
-                name: DefaultPlaylists.favorites,
+                name: BuiltInPlaylist.favorites.rawValue,
                 criteria: SmartPlaylistCriteria(
                     rules: [
                         SmartPlaylistCriteria.Rule(

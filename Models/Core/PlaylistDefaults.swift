@@ -2,7 +2,7 @@
 //  PlaylistDefaults.swift
 //  Petrichor
 //
-//  Collage artwork rendering, default smart playlist definitions, and value conformance for Playlist.
+//  Collage artwork rendering and value conformance for Playlist.
 //
 
 import Foundation
@@ -40,7 +40,7 @@ extension Playlist {
             return customCover
         }
         let selected = collageTracks()
-        let selectedIDs = selected.compactMap { $0.trackId }
+        let selectedIDs = selected.compactMap(\.trackId)
         return PlaylistArtworkCache.shared.getCachedArtwork(for: id, currentTrackIDs: selectedIDs)
     }
 
@@ -49,7 +49,7 @@ extension Playlist {
             return customCover
         }
         let selected = collageTracks()
-        let selectedIDs = selected.compactMap { $0.trackId }
+        let selectedIDs = selected.compactMap(\.trackId)
         if let cached = PlaylistArtworkCache.shared.getCachedArtwork(for: id, currentTrackIDs: selectedIDs) {
             return cached
         }
@@ -165,47 +165,6 @@ extension Playlist {
             return nil
         }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
-    }
-
-    static func createDefaultSmartPlaylists() -> [Playlist] {
-        [
-            defaultSmartPlaylist(
-                name: DefaultPlaylists.favorites,
-                rule: SmartPlaylistCriteria.Rule(field: "isFavorite", condition: .equals, value: "true"),
-                limit: nil,
-                sortBy: "dateFavorited"
-            ),
-            defaultSmartPlaylist(
-                name: DefaultPlaylists.mostPlayed,
-                rule: SmartPlaylistCriteria.Rule(field: "playCount", condition: .greaterThanOrEqual, value: "5"),
-                limit: 25,
-                sortBy: "playCount"
-            ),
-            defaultSmartPlaylist(
-                name: DefaultPlaylists.recentlyPlayed,
-                rule: SmartPlaylistCriteria.Rule(field: "lastPlayedDate", condition: .greaterThan, value: "7days"),
-                limit: 25,
-                sortBy: "lastPlayedDate"
-            ),
-        ]
-    }
-
-    private static func defaultSmartPlaylist(
-        name: String,
-        rule: SmartPlaylistCriteria.Rule,
-        limit: Int?,
-        sortBy: String
-    ) -> Playlist {
-        Playlist(
-            name: name,
-            criteria: SmartPlaylistCriteria(
-                rules: [rule],
-                limit: limit,
-                sortBy: sortBy,
-                sortAscending: false
-            ),
-            isUserEditable: false
-        )
     }
 }
 

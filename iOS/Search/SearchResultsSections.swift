@@ -203,7 +203,7 @@ extension SearchView {
             entityRow(
                 title: artist.displayName,
                 subtitle: isTopResult
-                    ? [String(localized: "Artist"), artist.subtitle].compactMap { $0 }.joined(separator: " · ")
+                    ? [String(localized: "Artist"), artist.subtitle].compactMap(\.self).joined(separator: " · ")
                     : artist.subtitle,
                 artworkData: artist.displayArtwork,
                 cacheKey: ArtworkCacheKey.artist(artist.name),
@@ -220,7 +220,7 @@ extension SearchView {
             entityRow(
                 title: album.displayName,
                 subtitle: isTopResult
-                    ? [String(localized: "Album"), album.artistName ?? album.subtitle].compactMap { $0 }.joined(separator: " · ")
+                    ? [String(localized: "Album"), album.artistName ?? album.subtitle].compactMap(\.self).joined(separator: " · ")
                     : album.artistName ?? album.subtitle,
                 artworkData: album.displayArtwork,
                 cacheKey: album.albumId.map(ArtworkCacheKey.album),

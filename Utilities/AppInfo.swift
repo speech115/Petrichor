@@ -18,9 +18,8 @@ enum AppInfo {
     static var versionWithBuild: String {
         if version == build {
             return version
-        } else {
-            return "\(version) (\(build))"
         }
+        return "\(version) (\(build))"
     }
 
     /// Full OS version including the build number, e.g. "macOS 14.5.1 (23F79)".

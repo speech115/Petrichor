@@ -157,7 +157,7 @@ class Album: Identifiable, ObservableObject, FetchableRecord, PersistableRecord 
         container[Columns.barcode] = barcode
 
         // Encode JSON array
-        if let genres = genres {
+        if let genres {
             container[Columns.genres] = try? JSONEncoder().encode(genres).utf8String
         }
 

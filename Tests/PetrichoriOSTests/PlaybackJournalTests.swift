@@ -303,7 +303,7 @@ private enum PlaybackJournalTestError: Error {
     defer { try? FileManager.default.removeItem(at: root) }
     let sync = root.appendingPathComponent("Sync")
     let file = sync.appendingPathComponent("playback-journal.jsonl")
-    let journal = JSONLPlaybackJournal(fileURL: file)
+    let journal = PlaybackJournal(fileURL: file)
     let date = Date(timeIntervalSince1970: 1_000)
 
     // Block the destination with a file, then verify the failed event survives.
@@ -424,7 +424,7 @@ func playbackJournalCutAnywhereDecodesItsCompleteLines(seed: UInt64) throws {
     ).prefix(20)
     try Data((try PlaybackJournalCodec.encodeLine(before) + "\n" + torn).utf8).write(to: file)
 
-    let journal = JSONLPlaybackJournal(fileURL: file)
+    let journal = PlaybackJournal(fileURL: file)
     let after = PlaybackJournalEvent.played(path: "after.mp3", at: Date(timeIntervalSince1970: 2_000))
     journal.trackPlayed(relativePath: "after.mp3", at: Date(timeIntervalSince1970: 2_000))
     await journal.flush()

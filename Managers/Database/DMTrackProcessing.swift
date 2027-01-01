@@ -255,7 +255,7 @@ extension DatabaseManager {
                 extendedMetadata.label.map { "Label: \($0)" },
                 extendedMetadata.conductor.map { "Conductor: \($0)" },
                 extendedMetadata.producer.map { "Producer: \($0)" }
-            ].compactMap { $0 }
+            ].compactMap(\.self)
             if !fields.isEmpty {
                 Logger.info("Extended metadata: \(fields.joined(separator: ", "))")
             }

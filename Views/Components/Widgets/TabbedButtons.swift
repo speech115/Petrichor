@@ -30,13 +30,11 @@ protocol TabbedItem: Hashable {
     var title: String { get }
     var icon: String { get }
     var selectedIcon: String { get }
-    var tooltip: String? { get }
 }
 
 // MARK: - Default implementation for selectedIcon
 extension TabbedItem {
     var selectedIcon: String { icon }
-    var tooltip: String? { nil }
 }
 
 // MARK: - Reusable Tabbed Buttons Component
@@ -44,8 +42,7 @@ struct TabbedButtons<Item: TabbedItem>: View {
     let items: [Item]
     @Binding var selection: Item
     let style: TabbedButtonStyle
-    let animation: TabbedButtonAnimation
-    let isDisabled: Bool
+    var animation: TabbedButtonAnimation = .fade
 
     @State private var measuredContentWidth: CGFloat = 0
 
@@ -57,46 +54,24 @@ struct TabbedButtons<Item: TabbedItem>: View {
         return width > 0 ? width : nil
     }
 
-    init(
-        items: [Item],
-        selection: Binding<Item>,
-        style: TabbedButtonStyle = .standard,
-        animation: TabbedButtonAnimation = .fade,
-        isDisabled: Bool = false
-    ) {
-        self.items = items
-        self._selection = selection
-        self.style = style
-        self.animation = animation
-        self.isDisabled = isDisabled
-    }
-
     var body: some View {
         HStack(spacing: 1) {
-            ForEach(Array(items.enumerated()), id: \.element) { _, item in
+            ForEach(items, id: \.self) { item in
                 TabbedButton(
                     item: item,
                     isSelected: selection == item,
                     style: style,
                     animation: animation,
-                    isDisabled: isDisabled,
                     resolvedWidth: resolvedButtonWidth
-                ) {
-                    if !isDisabled {
-                        selection = item
-                    }
-                }
+                ) { selection = item }
             }
         }
         .onPreferenceChange(TabButtonWidthPreferenceKey.self) { measuredContentWidth = $0 }
         .padding(4)
         .background(
             ZStack {
-                if style != .modern {
-                    // Container background
-                    RoundedRectangle(cornerRadius: style == .moderncompact ? 16 : 8)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                }
+                RoundedRectangle(cornerRadius: style == .moderncompact ? 16 : 8)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
 
                 // Moving background for transform animation
                 if animation == .transform {
@@ -104,7 +79,6 @@ struct TabbedButtons<Item: TabbedItem>: View {
                 }
             }
         )
-        .opacity(isDisabled ? 0.5 : 1.0)
     }
 
     @ViewBuilder private var movingBackground: some View {
@@ -114,7 +88,7 @@ struct TabbedButtons<Item: TabbedItem>: View {
                 let buttonWidth = totalWidth / CGFloat(items.count)
                 let xOffset = CGFloat(selectedIndex) * buttonWidth + 4 // Account for padding
 
-                RoundedRectangle(cornerRadius: style.backgroundViewRadius ?? 8)
+                RoundedRectangle(cornerRadius: style.backgroundViewRadius)
                     .fill(Color.accentColor)
                     .frame(
                         width: buttonWidth - 1, // Account for spacing
@@ -136,50 +110,30 @@ private struct TabbedButton<Item: TabbedItem>: View {
     let isSelected: Bool
     let style: TabbedButtonStyle
     let animation: TabbedButtonAnimation
-    let isDisabled: Bool
     let resolvedWidth: CGFloat?
     let action: () -> Void
     @State private var isHovered = false
 
-    private var effectiveWidth: CGFloat? {
-        resolvedWidth ?? style.buttonWidth
-    }
-
     var body: some View {
-        Button(action: {
-            if !isDisabled {
-                action()
-            }
-        }, label: {
+        Button(action: action) {
             HStack(spacing: style.iconTextSpacing) {
                 if style.showIcon {
                     iconImage(for: isSelected ? item.selectedIcon : item.icon)
                         .font(.system(size: style.iconSize, weight: .medium))
-                        .foregroundStyle(foregroundStyle)
-                        .animation(
-                            .easeInOut(duration: AnimationConstants.transformDuration)
-                                .delay(animation == .transform && isSelected
-                                    ? AnimationConstants.transformTextDelay
-                                    : 0),
-                            value: isSelected
-                        )
                 }
 
-                if style.showTitle {
-                    Text(item.title)
-                        .font(.system(size: style.textSize, weight: .medium))
-                        .foregroundColor(foregroundColor)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .animation(
-                            .easeInOut(duration: AnimationConstants.transformDuration)
-                                .delay(animation == .transform && isSelected
-                                    ? AnimationConstants.transformTextDelay
-                                    : 0),
-                            value: isSelected
-                        )
-                }
+                Text(item.title)
+                    .font(.system(size: style.textSize, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
+            .foregroundStyle(isSelected ? Color.white : isHovered ? .primary : .secondary)
+            // The moving background reaches the tab before its label turns white.
+            .animation(
+                .easeInOut(duration: AnimationConstants.transformDuration)
+                    .delay(animation == .transform && isSelected ? AnimationConstants.transformTextDelay : 0),
+                value: isSelected
+            )
             .padding(.horizontal, style.horizontalContentPadding)
             .background(
                 GeometryReader { geometry in
@@ -188,101 +142,30 @@ private struct TabbedButton<Item: TabbedItem>: View {
                 }
             )
             .frame(
-                minWidth: effectiveWidth,
-                maxWidth: style.expandButtons ? .infinity : effectiveWidth,
-                minHeight: style.buttonHeight,
-                maxHeight: style.buttonHeight
+                minWidth: resolvedWidth,
+                maxWidth: style.expandButtons ? .infinity : resolvedWidth
             )
-            .padding(.vertical, style.buttonHeight == nil ? style.verticalPadding : 0)
+            .padding(.vertical, style.verticalPadding)
             .background(backgroundView)
-            .contentShape(RoundedRectangle(cornerRadius: style.contentShapeRadius ?? 6))
-        })
+            .contentShape(RoundedRectangle(cornerRadius: style.contentShapeRadius))
+        }
         .buttonStyle(.plain)
-        .disabled(isDisabled)
-        #if os(macOS)
         .background(WindowDragPreventer())
-        #endif
-        .onHover { hovering in
-            if !isDisabled {
-                isHovered = hovering
-            }
-        }
-        .if(item.tooltip != nil) { view in
-            view.help(item.tooltip ?? "")
-        }
+        .onHover { isHovered = $0 }
     }
 
-    @ViewBuilder
-    private func iconImage(for iconName: String) -> some View {
-        if iconName.hasPrefix("custom.") {
-            Image(iconName)
-        } else {
-            Image(systemName: iconName)
-        }
+    private func iconImage(for iconName: String) -> Image {
+        iconName.hasPrefix("custom.") ? Image(iconName) : Image(systemName: iconName)
     }
 
-    private var foregroundStyle: AnyShapeStyle {
-        if animation == .transform {
-            // For transform animation, delay white text until background is in position
-            if isSelected {
-                return AnyShapeStyle(Color.white)
-            } else if isHovered {
-                return AnyShapeStyle(Color.primary)
-            } else {
-                return AnyShapeStyle(Color.secondary)
-            }
-        } else {
-            // Original fade animation behavior
-            if isSelected {
-                return AnyShapeStyle(Color.white)
-            } else if isHovered {
-                return AnyShapeStyle(Color.primary)
-            } else {
-                return AnyShapeStyle(Color.secondary)
-            }
-        }
-    }
-
-    private var foregroundColor: Color {
-        if animation == .transform {
-            // For transform animation, delay white text until background is in position
-            if isSelected {
-                return .white
-            } else if isHovered {
-                return .primary
-            } else {
-                return .secondary
-            }
-        } else {
-            // Original fade animation behavior
-            if isSelected {
-                return .white
-            } else if isHovered {
-                return .primary
-            } else {
-                return .secondary
-            }
-        }
-    }
-
-    @ViewBuilder private var backgroundView: some View {
-        if animation == .fade {
-            // Original fade animation
-            RoundedRectangle(cornerRadius: style.backgroundViewRadius ?? 6)
-                .fill(
-                    isSelected ? Color.accentColor :
-                        isHovered ? Color.primary.opacity(0.06) :
-                        Color.clear
-                )
-                .animation(.easeOut(duration: AnimationConstants.fadeDuration), value: isSelected)
-                .animation(.easeOut(duration: AnimationConstants.hoverDuration), value: isHovered)
-        } else {
-            // Transform animation - no individual background, uses moving background
-            RoundedRectangle(cornerRadius: style.backgroundViewRadius ?? 6)
-                .fill(
-                    isHovered && !isSelected ? Color.primary.opacity(0.06) : Color.clear
-                )
-                .animation(.easeOut(duration: AnimationConstants.hoverDuration), value: isHovered)
-        }
+    /// With `.transform` the selection is the one moving background behind all tabs.
+    private var backgroundView: some View {
+        RoundedRectangle(cornerRadius: style.backgroundViewRadius)
+            .fill(
+                isSelected ? (animation == .fade ? Color.accentColor : .clear)
+                    : isHovered ? Color.primary.opacity(0.06) : .clear
+            )
+            .animation(.easeOut(duration: AnimationConstants.fadeDuration), value: isSelected)
+            .animation(.easeOut(duration: AnimationConstants.hoverDuration), value: isHovered)
     }
 }

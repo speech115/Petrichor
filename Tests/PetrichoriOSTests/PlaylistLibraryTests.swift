@@ -391,7 +391,7 @@ private func eventually(_ what: String, _ condition: () -> Bool) async throws {
 @MainActor
 @Suite(.serialized)
 struct PlaylistSortPreferenceTests {
-    private static let keys = ["playlistSortFields", "playlistSortAscending", "playlistSortCriteria"]
+    private static let keys = ["playlistSortFields", "playlistSortAscending"]
 
     /// Runs `body` against empty sort keys and puts the host's values back.
     private func withCleanDefaults(_ body: () throws -> Void) rethrows {
@@ -408,17 +408,12 @@ struct PlaylistSortPreferenceTests {
     @Test func preferencesPersistAsJSONKeyedByPlaylistID() throws {
         try withCleanDefaults {
             let id = UUID()
-            let first = PlaylistSortManager()
-            #expect(first.getSortField(for: id) == .dateAdded)
-            #expect(first.getSortAscending(for: id))
-            #expect(!first.hasSortPreference(for: id))
+            #expect(PlaylistSortPreferences.preference(for: id) == nil)
 
-            first.setSortField(.title, for: id)
-            first.setSortAscending(false, for: id)
-            #expect(first.getSortField(for: id) == .title)
-            #expect(!first.getSortAscending(for: id))
-            #expect(first.hasSortPreference(for: id))
+            PlaylistSortPreferences.set(.init(field: .title, ascending: false), for: id)
+            PlaylistSortPreferences.set(.init(field: .custom, ascending: true), for: UUID())
 
+            #expect(PlaylistSortPreferences.preference(for: id) == .init(field: .title, ascending: false))
             let fields = try JSONDecoder().decode(
                 [String: String].self,
                 from: try #require(UserDefaults.standard.data(forKey: "playlistSortFields"))
@@ -427,29 +422,9 @@ struct PlaylistSortPreferenceTests {
                 [String: Bool].self,
                 from: try #require(UserDefaults.standard.data(forKey: "playlistSortAscending"))
             )
-            #expect(fields == [id.uuidString: "title"])
-            #expect(ascending == [id.uuidString: false])
-
-            let relaunched = PlaylistSortManager()
-            #expect(relaunched.getSortField(for: id) == .title)
-            #expect(relaunched.hasSortPreference(for: id))
-            // Base behaviour, not a requirement: loading the fields saves both
-            // maps before the directions are read, so a stored direction is
-            // wiped on every launch. Flip this when that is fixed.
-            #expect(relaunched.getSortAscending(for: id))
-        }
-    }
-
-    @Test func theLegacyCriteriaKeyMovesToTheFieldsKey() throws {
-        try withCleanDefaults {
-            let id = UUID()
-            let legacy = try JSONEncoder().encode([id.uuidString: "custom"])
-            UserDefaults.standard.set(legacy, forKey: "playlistSortCriteria")
-
-            let manager = PlaylistSortManager()
-
-            #expect(manager.getSortField(for: id) == .custom)
-            #expect(UserDefaults.standard.data(forKey: "playlistSortCriteria") == nil)
+            #expect(fields[id.uuidString] == "title")
+            #expect(ascending[id.uuidString] == false)
+            #expect(fields.count == 2)
         }
     }
 }

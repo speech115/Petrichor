@@ -15,8 +15,10 @@ extension TrackTableView {
         if isCustomSort { isCustomSort = false }
 
         if let playlistID {
-            PlaylistSortManager.shared.setSortField(TrackSortField.detect(from: newValue), for: playlistID)
-            PlaylistSortManager.shared.setSortAscending(TrackSortField.isAscending(from: newValue), for: playlistID)
+            PlaylistSortPreferences.set(
+                .init(field: .detect(from: newValue), ascending: TrackSortField.isAscending(from: newValue)),
+                for: playlistID
+            )
         }
 
         performBackgroundSort(with: newValue)
@@ -32,7 +34,7 @@ extension TrackTableView {
     func handleTracksChange(_ newTracks: [Track]) {
         guard !newTracks.isEmpty else { return }
         if let playlistID {
-            isCustomSort = PlaylistSortManager.shared.getSortField(for: playlistID) == .custom
+            isCustomSort = PlaylistSortPreferences.preference(for: playlistID)?.field == .custom
         }
 
         if isCustomSort {

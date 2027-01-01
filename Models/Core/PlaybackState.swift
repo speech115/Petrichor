@@ -59,7 +59,7 @@ struct PlaybackState: Codable, Sendable {
         self.playbackPosition = playbackPosition
         self.trackDuration = currentTrack?.duration ?? 0
 
-        self.queueTrackIds = queue.compactMap { $0.trackId }
+        self.queueTrackIds = queue.compactMap(\.trackId)
         self.currentQueueIndex = currentQueueIndex
 
         // Convert queue source to string
@@ -137,7 +137,7 @@ struct PlaybackState: Codable, Sendable {
     }
 
     func createUIState(from track: Track?) -> PlaybackUIState? {
-        guard let track = track else { return nil }
+        guard let track else { return nil }
 
         return PlaybackUIState(
             trackTitle: track.title,

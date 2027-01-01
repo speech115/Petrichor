@@ -72,7 +72,7 @@ struct HomeTabView: View {
             if !isEmpty {
                 HomePinnedSection(
                     pinStore: pinStore,
-                    favorites: smartPlaylist(DefaultPlaylists.favorites),
+                    favorites: builtInPlaylist(.favorites),
                     playlists: playlistMetadata.playlists,
                     albums: libraryManager.albumEntities,
                     artists: libraryManager.artistEntities,
@@ -88,7 +88,7 @@ struct HomeTabView: View {
                 RecentAlbumsShelf(
                     title: String(localized: "Recently Played"),
                     albums: recentAlbums,
-                    headerValue: smartPlaylistID(DefaultPlaylists.recentlyPlayed),
+                    headerValue: builtInPlaylist(.recentlyPlayed)?.id,
                     zoomNamespace: zoomNamespace
                 )
             }
@@ -97,7 +97,7 @@ struct HomeTabView: View {
                 RecentAlbumsShelf(
                     title: String(localized: "Heavy Rotation"),
                     albums: heavy,
-                    headerValue: smartPlaylistID(DefaultPlaylists.mostPlayed),
+                    headerValue: builtInPlaylist(.mostPlayed)?.id,
                     zoomNamespace: zoomNamespace
                 )
             }
@@ -210,12 +210,8 @@ struct HomeTabView: View {
         }
     }
 
-    private func smartPlaylist(_ name: String) -> Playlist? {
-        playlistMetadata.playlists.first { $0.type == .smart && $0.name == name }
-    }
-
-    private func smartPlaylistID(_ name: String) -> UUID? {
-        smartPlaylist(name)?.id
+    private func builtInPlaylist(_ kind: BuiltInPlaylist) -> Playlist? {
+        playlistMetadata.playlists.first { $0.builtIn == kind }
     }
 
     // MARK: - Destinations

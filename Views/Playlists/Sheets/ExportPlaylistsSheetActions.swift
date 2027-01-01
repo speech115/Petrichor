@@ -4,7 +4,7 @@ extension ExportPlaylistsSheet {
     // MARK: - Actions
 
     func selectAllPlaylists() {
-        selectedPlaylistIds = Set(exportablePlaylists.map { $0.id })
+        selectedPlaylistIds = Set(exportablePlaylists.map(\.id))
         selectAll = true
     }
 

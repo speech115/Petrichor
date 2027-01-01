@@ -105,7 +105,7 @@ struct TrackTableView: View {
     }
 
     private func initializeSortedTracks() {
-        if let playlistID, PlaylistSortManager.shared.getSortField(for: playlistID) == .custom {
+        if let playlistID, PlaylistSortPreferences.preference(for: playlistID)?.field == .custom {
             isCustomSort = true
             sortGeneration &+= 1
             sortedTracks = tracks

@@ -120,7 +120,7 @@ extension LibraryScreenCache {
             ArtworkDecode(data: $0, cacheKey: ArtworkCacheKey.playlist(current.id), maxPixelSize: 180)
         }
         await Self.decode(
-            [cover].compactMap { $0 } + Self.mosaicDecodes(rows) + Self.rowDecodes(rows, database: library.databaseManager)
+            [cover].compactMap(\.self) + Self.mosaicDecodes(rows) + Self.rowDecodes(rows, database: library.databaseManager)
         )
     }
 

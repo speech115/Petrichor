@@ -40,7 +40,7 @@ enum PlaylistCover: Equatable {
     /// 25 is a query the library answers.
     static func of(_ playlist: Playlist) -> PlaylistCover? {
         if playlist.type == .smart {
-            return playlist.name == DefaultPlaylists.favorites ? .appleFavorites : nil
+            return playlist.builtIn == .favorites ? .appleFavorites : nil
         }
         return PlaylistSource.pinnedEntry(for: playlist)?.cover
     }
@@ -48,7 +48,7 @@ enum PlaylistCover: Equatable {
     /// The four covers the mosaic samples when a playlist has no cover of its
     /// own.
     static func mosaicCovers(from tracks: [Track]) -> [Data] {
-        Array(tracks.lazy.compactMap { $0.displayArtwork }.prefix(4))
+        Array(tracks.lazy.compactMap(\.displayArtwork).prefix(4))
     }
 }
 

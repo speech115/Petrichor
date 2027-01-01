@@ -16,7 +16,7 @@ class AppCoordinator: ObservableObject {
     let playlistManager: PlaylistManager
     let playbackManager: PlaybackManager
     /// Fifth seam: this device's listen/favorite journal for the other device.
-    let playbackJournal: any PlaybackJournal
+    let playbackJournal: PlaybackJournal
 
     var hadFoldersAtStartup: Bool = false
     let playbackStateKey = "SavedPlaybackState"
@@ -48,7 +48,7 @@ class AppCoordinator: ObservableObject {
         playlistManager.setLibraryManager(libraryManager)
         playbackManager.connectRemoteCommandCenter()
 
-        playbackJournal = JSONLPlaybackJournal()
+        playbackJournal = PlaybackJournal()
         hadFoldersAtStartup = !libraryManager.folders.isEmpty
         Self.shared = self
 

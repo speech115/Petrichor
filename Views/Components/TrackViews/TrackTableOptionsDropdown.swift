@@ -106,14 +106,14 @@ struct TrackTableOptionsDropdown: View {
             ForEach(TrackSortField.sortFields, id: \.self) { field in
                 Toggle(field.displayName, isOn: Binding(
                     get: { currentSortField == field },
-                    set: { _ in setSortField(field) }
+                    set: { _ in setSort(field, ascending: isAscending) }
                 ))
             }
             if showCustomSort {
                 Divider()
                 Toggle(TrackSortField.custom.displayName, isOn: Binding(
                     get: { isCustomSort },
-                    set: { _ in setSortField(.custom) }
+                    set: { _ in setSort(.custom, ascending: isAscending) }
                 ))
             }
         }
@@ -121,8 +121,8 @@ struct TrackTableOptionsDropdown: View {
 
     @ViewBuilder private var sortOrderSection: some View {
         Section("Sort order") {
-            Toggle("Ascending", isOn: Binding(get: { isAscending }, set: { _ in setSortAscending(true) }))
-            Toggle("Descending", isOn: Binding(get: { !isAscending }, set: { _ in setSortAscending(false) }))
+            Toggle("Ascending", isOn: Binding(get: { isAscending }, set: { _ in setSort(currentSortField, ascending: true) }))
+            Toggle("Descending", isOn: Binding(get: { !isAscending }, set: { _ in setSort(currentSortField, ascending: false) }))
         }
     }
 
@@ -140,51 +140,21 @@ struct TrackTableOptionsDropdown: View {
     // MARK: - Helper Methods
 
     private func syncCustomSortState() {
-        if let playlistID = playlistID {
-            isCustomSort = PlaylistSortManager.shared.getSortField(for: playlistID) == .custom
-        } else {
-            isCustomSort = false
-        }
+        isCustomSort = playlistID.flatMap(PlaylistSortPreferences.preference)?.field == .custom
     }
 
-    private func setSortField(_ field: TrackSortField) {
-        let isCustom = field == .custom
-        isCustomSort = isCustom
-
-        if let playlistID = playlistID {
-            PlaylistSortManager.shared.setSortField(field, for: playlistID)
+    private func setSort(_ field: TrackSortField, ascending: Bool) {
+        isCustomSort = field == .custom
+        if let playlistID {
+            PlaylistSortPreferences.set(.init(field: field, ascending: ascending), for: playlistID)
         }
-
-        let newComparator = field.getComparator(ascending: isAscending)
-        let userDefaultsKey = playlistID != nil ? "playlistTableSortOrder" : "trackTableSortOrder"
-
         NotificationCenter.default.post(
             name: .trackTableSortChanged,
             object: nil,
             userInfo: [
-                "sortOrder": [newComparator],
-                "userDefaultsKey": userDefaultsKey,
-                "isCustomSort": isCustom
-            ]
-        )
-    }
-
-    private func setSortAscending(_ ascending: Bool) {
-        let newComparator = currentSortField.getComparator(ascending: ascending)
-
-        let userDefaultsKey = playlistID != nil ? "playlistTableSortOrder" : "trackTableSortOrder"
-
-        if let playlistID = playlistID {
-            PlaylistSortManager.shared.setSortAscending(ascending, for: playlistID)
-        }
-
-        NotificationCenter.default.post(
-            name: .trackTableSortChanged,
-            object: nil,
-            userInfo: [
-                "sortOrder": [newComparator],
-                "userDefaultsKey": userDefaultsKey,
-                "isCustomSort": false
+                "sortOrder": [field.getComparator(ascending: ascending)],
+                "userDefaultsKey": playlistID != nil ? "playlistTableSortOrder" : "trackTableSortOrder",
+                "isCustomSort": isCustomSort
             ]
         )
     }

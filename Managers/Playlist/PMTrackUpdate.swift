@@ -10,7 +10,7 @@ import Foundation
 import GRDB
 
 extension PlaylistManager {
-    var playbackJournal: (any PlaybackJournal)? {
+    var playbackJournal: PlaybackJournal? {
         AppCoordinator.shared?.playbackJournal
     }
 
@@ -71,10 +71,7 @@ extension PlaylistManager {
     }
 
     private func refreshFavoritesSmartPlaylist() {
-        guard let favoritesIndex = playlists.firstIndex(where: {
-            $0.name == DefaultPlaylists.favorites && $0.type == .smart
-        }) else { return }
-        let favorites = playlists[favoritesIndex]
+        guard let favorites = playlists.first(where: { $0.builtIn == .favorites }) else { return }
         Task.detached(priority: .background) { [weak self] in
             await self?.loadSmartPlaylistTracks(favorites)
         }
@@ -122,11 +119,8 @@ extension PlaylistManager {
     }
 
     private func refreshPlayHistorySmartPlaylists() async {
-        for playlist in playlists where playlist.type == .smart && !playlist.isUserEditable {
-            if playlist.name == DefaultPlaylists.mostPlayed ||
-                playlist.name == DefaultPlaylists.recentlyPlayed {
-                await loadSmartPlaylistTracks(playlist)
-            }
+        for playlist in playlists where playlist.builtIn == .mostPlayed || playlist.builtIn == .recentlyPlayed {
+            await loadSmartPlaylistTracks(playlist)
         }
     }
 

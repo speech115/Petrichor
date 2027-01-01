@@ -41,8 +41,8 @@ struct BulkImportResult {
 
     var totalFiles: Int { results.count }
     var successful: Int { results.filter { $0.isSuccess && !$0.hasWarnings }.count }
-    var withWarnings: Int { results.filter { $0.hasWarnings }.count }
-    var failed: Int { results.filter { $0.isCompleteFailure }.count }
+    var withWarnings: Int { results.filter(\.hasWarnings).count }
+    var failed: Int { results.filter(\.isCompleteFailure).count }
     var totalTracksImported: Int { results.reduce(0) { $0 + $1.tracksAdded } }
     var totalTracksMissing: Int { results.reduce(0) { $0 + $1.tracksMissing.count } }
 }
@@ -58,7 +58,7 @@ struct BulkExportResult {
     let results: [PlaylistExportResult]
 
     var totalPlaylists: Int { results.count }
-    var successful: Int { results.filter { $0.isSuccess }.count }
+    var successful: Int { results.filter(\.isSuccess).count }
     var failed: [(playlist: String, error: Error)] {
         results.filter { !$0.isSuccess }.compactMap { result in
             guard let error = result.error else { return nil }

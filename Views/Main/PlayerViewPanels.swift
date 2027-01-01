@@ -244,13 +244,14 @@ private struct PlayerVolumeControl: View {
     private var volumeIcon: String {
         if isMuted {
             return "speaker.slash.fill"
-        } else if playbackManager.volume < 0.33 {
-            return "speaker.fill"
-        } else if playbackManager.volume < 0.66 {
-            return "speaker.wave.2.fill"
-        } else {
-            return "speaker.wave.3.fill"
         }
+        if playbackManager.volume < 0.33 {
+            return "speaker.fill"
+        }
+        if playbackManager.volume < 0.66 {
+            return "speaker.wave.2.fill"
+        }
+        return "speaker.wave.3.fill"
     }
 
     private var isMuted: Bool {

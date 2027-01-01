@@ -5,25 +5,15 @@ import os
 
 /// Genuinely `Sendable`, callable synchronously from any thread (this is the
 /// project-wide logging entry point - hundreds of call sites, most of them
-/// not `async`). `fileManager`/`logQueue`/`osLog` are `let`s of their own
-/// `Sendable` types; the one real piece of mutable state, `minimumLogLevel`,
-/// sits behind a checked lock instead of a raw `var` so the checker can see the
-/// same safety the file-writing side already had via `logQueue`'s serial
-/// confinement.
+/// not `async`): every stored property is a `let` of a `Sendable` type,
+/// `minimumLevel` sits behind a lock, and `logQueue` serializes the file writes.
 final class Logger: Sendable {
     static let shared = Logger()
 
     private let fileManager = LogFileManager()
     private let logQueue: DispatchQueue
     private let osLog: OSLog
-
-    private let minimumLogLevelBox = OSAllocatedUnfairLock(initialState: LogLevel.info)
-    private var minimumLogLevel: LogLevel {
-        get { minimumLogLevelBox.withLock { $0 } }
-        set { minimumLogLevelBox.withLock { $0 = newValue } }
-    }
-    private let enableConsoleLogging = true
-    private let enableFileLogging = true
+    private let minimumLevel = OSAllocatedUnfairLock(initialState: LogLevel.info)
 
     private init() {
         let bundleIdentifier = Bundle.main.bundleIdentifier ?? About.bundleIdentifier
@@ -76,16 +66,14 @@ final class Logger: Sendable {
 
     /// Writes a diagnostic snapshot as a single multi-line entry: one
     /// timestamped header line followed by `body` appended verbatim.
-    /// Bypasses the configured minimum log level and writes synchronously on
-    /// the log queue so the call cannot race with app termination.
+    /// Writes synchronously on the log queue so the call cannot race with app
+    /// termination.
     static func diagnostic(header: String, body: String? = nil) {
         shared.writeDiagnosticEntry(header: header, body: body)
     }
 
-    // MARK: - Configuration
-
     static func setMinimumLogLevel(_ level: LogLevel) {
-        shared.minimumLogLevel = level
+        shared.minimumLevel.withLock { $0 = level }
     }
 
     // MARK: - Crash Handling
@@ -140,7 +128,7 @@ final class Logger: Sendable {
         line: Int,
         function: String
     ) {
-        guard level >= minimumLogLevel else { return }
+        guard level >= minimumLevel.withLock({ $0 }) else { return }
         let entry = LogEntry(
             timestamp: Date(),
             level: level,
@@ -150,14 +138,8 @@ final class Logger: Sendable {
             function: function
         )
 
-        if enableConsoleLogging {
-            logToConsole(entry)
-        }
-        if enableFileLogging {
-            logQueue.async { [weak self] in
-                self?.fileManager.write(entry)
-            }
-        }
+        logToConsole(entry)
+        logQueue.async { [fileManager] in fileManager.write(entry) }
     }
 
     private func writeDiagnosticEntry(header: String, body: String?) {
@@ -176,15 +158,9 @@ final class Logger: Sendable {
             if !body.hasSuffix("\n") { output += "\n" }
         }
 
-        if enableConsoleLogging {
-            let consoleOutput = body.map { "\(entry.consoleMessage)\n\($0)" } ?? entry.consoleMessage
-            os_log("%{public}@", log: osLog, type: .info, consoleOutput)
-        }
-        if enableFileLogging {
-            logQueue.sync {
-                fileManager.writeRaw(output)
-            }
-        }
+        let consoleOutput = body.map { "\(entry.consoleMessage)\n\($0)" } ?? entry.consoleMessage
+        os_log("%{public}@", log: osLog, type: .info, consoleOutput)
+        logQueue.sync { fileManager.writeRaw(output) }
     }
 
     private func flush() {
@@ -192,18 +168,7 @@ final class Logger: Sendable {
     }
 
     private func logToConsole(_ entry: LogEntry) {
-        let type: OSLogType
-        switch entry.level {
-        case .info:
-            type = .info
-        case .warning:
-            type = .default
-        case .error:
-            type = .error
-        case .critical:
-            type = .fault
-        }
-        os_log("%{public}@", log: osLog, type: type, entry.consoleMessage)
+        os_log("%{public}@", log: osLog, type: entry.level.osLogType, entry.consoleMessage)
     }
 }
 

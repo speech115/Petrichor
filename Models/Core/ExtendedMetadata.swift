@@ -25,7 +25,6 @@ struct ExtendedMetadata: Codable {
     var lyricist: String?
     var conductor: String?
     var remixer: String?
-    var performer: [String: String]?
 
     // Publishing/Label info
     var label: String?
@@ -51,25 +50,8 @@ struct ExtendedMetadata: Codable {
     // Additional date information
     var recordingDate: String?
 
-    // Podcast/audiobook specific
-    var podcastUrl: String?
-    var podcastCategory: String?
-    var podcastDescription: String?
-    var podcastKeywords: String?
-
-    // iTunes specific fields not covered by main columns
-    var itunesAdvisory: String?
-    var itunesAccount: String?
-    var itunesPurchaseDate: String?
-
-    // Gapless playback info
-    var gaplessData: String?
-
     // Additional sort fields
     var sortComposer: String?
-
-    // Custom fields for future extensibility
-    var customFields: [String: String]?
 
     // Helper to convert to/from JSON
     func toJSON() -> String? {
@@ -80,7 +62,7 @@ struct ExtendedMetadata: Codable {
     }
 
     static func fromJSON(_ json: String?) -> ExtendedMetadata? {
-        guard let json = json,
+        guard let json,
               let data = json.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(ExtendedMetadata.self, from: data)
     }

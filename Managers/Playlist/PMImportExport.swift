@@ -39,7 +39,7 @@ extension PlaylistManager {
     }
     
     private func fetchExistingPlaylistNames() async -> [String] {
-        await MainActor.run { playlists.map { $0.name } }
+        await MainActor.run { playlists.map(\.name) }
     }
     
     private func importSinglePlaylist(
@@ -118,7 +118,7 @@ extension PlaylistManager {
         using dbManager: DatabaseManager
     ) async -> PlaylistImportResult {
         let resolved = await M3UTrackResolver.resolveTracks(for: trackPaths, sourceDirectory: sourceDirectory, using: dbManager.m3uQuery())
-        let matched = resolved.compactMap { $0 }
+        let matched = resolved.compactMap(\.self)
         let unmatched = zip(trackPaths, resolved).compactMap { $1 == nil ? $0 : nil }
         guard !matched.isEmpty else {
             Logger.error("Import failed - '\(playlistName)': 0/\(trackPaths.count) tracks found in library")

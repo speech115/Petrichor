@@ -41,7 +41,7 @@ struct MainSidebarView: View {
     @AppStorage("sidebarCollapsedSections")
     private var collapsedSections: String = ""
 
-    @State private var collageArtwork: [UUID: SidebarItemArtwork] = [:]
+    @State private var collageArtwork: [UUID: PlaylistArtwork] = [:]
     @State private var playlistToDelete: Playlist?
     @State private var showingDeleteConfirmation = false
 
@@ -59,7 +59,7 @@ struct MainSidebarView: View {
 
             Section(isExpanded: expanded("library")) {
                 ForEach(Self.libraryRows, id: \.self) { filterType in
-                    SidebarRowLabel(item: LibrarySidebarRowItem(filterType: filterType))
+                    SidebarRowLabel(title: filterType.pluralDisplayName, icon: filterType.sidebarIcon)
                         .tag(Selection.library(filterType))
                 }
             } header: {
@@ -164,28 +164,27 @@ struct MainSidebarView: View {
     }
 
     private func sectionRow(_ section: Sections) -> some View {
-        SidebarRowLabel(item: SectionSidebarItem(section: section))
+        SidebarRowLabel(title: section.label, icon: section.icon)
             .tag(Selection.section(section))
     }
 
     /// Service sections keep their pinned order, as on the iPhone, so only
     /// the user's own rows can be dragged.
     private func playlistRows(_ playlists: [Playlist], movable: Bool = true) -> some View {
-        let items = playlists.map {
-            PlaylistSidebarItem(playlist: $0, artworkOverride: collageArtwork[$0.id])
-        }
-        return ForEach(items) { item in
-            SidebarRowLabel(item: item)
-                .tag(Selection.playlist(item.playlist.id))
-                .moveDisabled(!movable || !item.playlist.isUserEditable)
-                .contextMenu {
-                    ForEach(playlistMenuItems(for: item.playlist), id: \.id) { menuItem in
-                        ContextMenuItemView(item: menuItem)
-                    }
-                }
+        ForEach(playlists) { playlist in
+            SidebarRowLabel(
+                title: PlaylistDisplay.name(for: playlist),
+                icon: playlist.defaultIcon,
+                artwork: collageArtwork[playlist.id] ?? PlaylistArtwork(of: playlist)
+            )
+            .tag(Selection.playlist(playlist.id))
+            .moveDisabled(!movable || !playlist.isUserEditable)
+            .contextMenu {
+                ForEach(playlistMenuItems(for: playlist), id: \.id) { ContextMenuItemView(item: $0) }
+            }
         }
         .onMove { offsets, destination in
-            var reordered = items.map(\.playlist)
+            var reordered = playlists
             reordered.move(fromOffsets: offsets, toOffset: destination)
             handlePlaylistReorder(reordered)
         }
@@ -210,26 +209,15 @@ struct MainSidebarView: View {
     /// exports a strict service section leaves out.
     private var displayedPlaylists: [Playlist] {
         playlistMetadata.playlists.filter { playlist in
-            guard playlist.type == .smart, !playlist.isUserEditable else {
-                return !PlaylistSource.isHidden(playlist)
-            }
-            return playlist.name == DefaultPlaylists.favorites
+            playlist.builtIn.map { $0 == .favorites } ?? !PlaylistSource.isHidden(playlist)
         }
     }
 
     private func warmCollageArtwork() async {
         let database = libraryManager.databaseManager
-        let playlists = displayedPlaylists.filter {
-            PlaylistSidebarArtwork.resolve(for: $0) == nil
-        }
-        var updates: [UUID: SidebarItemArtwork] = [:]
-        for playlist in playlists {
-            if let artwork = await PlaylistSidebarArtwork.resolveOrWarmCollage(
-                for: playlist,
-                database: database
-            ), case .data = artwork {
-                updates[playlist.id] = artwork
-            }
+        var updates: [UUID: PlaylistArtwork] = [:]
+        for playlist in displayedPlaylists where PlaylistArtwork(of: playlist) == nil {
+            updates[playlist.id] = await PlaylistArtwork.resolvingCollage(for: playlist, database: database)
         }
         guard !updates.isEmpty else { return }
         collageArtwork.merge(updates) { _, new in new }

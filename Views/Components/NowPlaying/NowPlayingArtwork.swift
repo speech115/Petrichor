@@ -67,11 +67,10 @@ enum NowPlayingArtwork {
             // reads rich rather than pale, while staying bright enough for dark
             // surfaces. The multiplicative saturation bump leaves grays gray.
             return Color(hue: Double(hue), saturation: Double(min(1, saturation * 1.25)), brightness: Double(max(brightness, 0.74)))
-        } else {
-            // Deepen so it contrasts against light surfaces; the multiplicative
-            // saturation bump keeps color identity while leaving grays gray.
-            return Color(hue: Double(hue), saturation: Double(min(1, saturation * 1.15)), brightness: Double(min(brightness, 0.5)))
         }
+        // Deepen so it contrasts against light surfaces; the multiplicative
+        // saturation bump keeps color identity while leaving grays gray.
+        return Color(hue: Double(hue), saturation: Double(min(1, saturation * 1.15)), brightness: Double(min(brightness, 0.5)))
     }
 
     /// Rec. 601 relative luminance (0...1) of a color, evaluated in sRGB. Used by the

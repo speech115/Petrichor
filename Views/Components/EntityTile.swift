@@ -6,8 +6,9 @@ import SwiftUI
 /// Entities carry no artwork, so the tile reads its own thumbnail off the
 /// main thread once it is on screen.
 struct EntityTile: View {
-    let entity: any Entity
-    let subtitle: String?
+    let entity: LibraryEntity
+    /// Defaults to the artist for an album.
+    var subtitle: String?
     var size: CGFloat = 160
     /// Shelves set the name semibold; the Music app's grids and search results don't.
     var titleWeight: Font.Weight = .semibold
@@ -20,7 +21,14 @@ struct EntityTile: View {
     @State private var artworkVersion = 0
     @State private var isHovered = false
 
-    private var isArtist: Bool { entity is ArtistEntity }
+    private var isArtist: Bool { entity.isArtist }
+
+    private var caption: String? {
+        switch entity {
+        case .artist: subtitle
+        case .album(let album): subtitle ?? album.artistName
+        }
+    }
 
     /// Decoded covers by album id or artist name: bounded so large libraries
     /// never grow memory without limit, and keyed by target pixel size.
@@ -51,8 +59,10 @@ struct EntityTile: View {
     }
 
     private var cacheKey: NSString {
-        if isArtist { return "artist-\(entity.name)@\(targetPixelSize)" as NSString }
-        return "album-\((entity as? AlbumEntity)?.albumId.map(String.init) ?? entity.name)@\(targetPixelSize)" as NSString
+        switch entity {
+        case .artist(let artist): "artist-\(artist.name)@\(targetPixelSize)" as NSString
+        case .album(let album): "album-\(album.albumId.map(String.init) ?? album.name)@\(targetPixelSize)" as NSString
+        }
     }
 
     var body: some View {
@@ -75,8 +85,8 @@ struct EntityTile: View {
                 VStack(alignment: isArtist ? .center : .leading, spacing: 2) {
                     Text(entity.displayName)
                         .font(.system(size: 13, weight: titleWeight))
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
+                    if let caption, !caption.isEmpty {
+                        Text(caption)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
@@ -141,26 +151,26 @@ struct EntityTile: View {
 
     private func loadAndDecodeThumbnail() async -> CGImage? {
         // Artwork embedded in the entity is a snapshot: after a change, read the database.
-        let embedded = entity.displayArtwork
+        let prefersEmbedded = artworkVersion == 0
         let database = libraryManager.databaseManager
-        let name = entity.name
-        let albumId = (entity as? AlbumEntity)?.albumId
-        let isArtist = isArtist
-        let useEmbeddedFirst = artworkVersion == 0
+        let entity = entity
         let pixelSize = targetPixelSize
         return await Task.detached(priority: .userInitiated) {
-            let data: Data?
-            if useEmbeddedFirst, let embedded {
-                data = embedded
-            } else if isArtist {
-                data = database.getArtistArtworkThumbnail(name: name) ?? embedded
-            } else if let albumId {
-                data = database.getAlbumArtworkThumbnail(albumId: albumId)
-                    ?? database.getArtworkData(albumId: albumId, trackId: nil)
-                    ?? embedded
-            } else {
-                data = embedded
+            let embedded: Data?
+            let stored: () -> Data?
+            switch entity {
+            case .artist(let artist):
+                embedded = artist.displayArtwork
+                stored = { database.getArtistArtworkThumbnail(name: artist.name) }
+            case .album(let album):
+                embedded = album.displayArtwork
+                stored = {
+                    album.albumId.flatMap {
+                        database.getAlbumArtworkThumbnail(albumId: $0) ?? database.getArtworkData(albumId: $0, trackId: nil)
+                    }
+                }
             }
+            let data = prefersEmbedded ? embedded ?? stored() : stored() ?? embedded
             return data.flatMap { ImageUtils.downsampleCGImage(from: $0, maxPixelSize: pixelSize) }
         }.value
     }

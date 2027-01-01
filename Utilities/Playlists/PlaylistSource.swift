@@ -192,7 +192,7 @@ enum PlaylistDisplay {
     static func storedName(for playlist: Playlist) -> String {
         // Hand-rolled `^\d{1,3}[ ._-]+`: the sidebar calls this per playlist
         // several times a render, and a Swift Regex match dominated it.
-        let stored = DefaultPlaylists.displayName(for: playlist)
+        let stored = playlist.localizedName
         let digits = stored.prefix { $0.isASCII && $0.isNumber }
         guard (1...3).contains(digits.count) else { return stored }
         let rest = stored[digits.endIndex...]

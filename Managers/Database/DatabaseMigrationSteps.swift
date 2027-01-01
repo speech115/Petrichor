@@ -86,7 +86,7 @@ extension DatabaseMigrator {
                 SET smart_criteria = REPLACE(smart_criteria, '"condition":"greaterThan"', '"condition":"greaterThanOrEqual"')
                 WHERE name = ? AND type = 'smart'
                 """,
-            arguments: [DefaultPlaylists.mostPlayed]
+            arguments: [BuiltInPlaylist.mostPlayed.rawValue]
         )
         Logger.info("v6_update_most_played_criteria migration completed")
     }
@@ -186,7 +186,7 @@ extension DatabaseMigrator {
         try db.addColumnIfNotExists(table: "tracks", column: "date_favorited", type: .datetime)
         try db.execute(sql: "UPDATE tracks SET date_favorited = date_added WHERE is_favorite = 1 AND date_favorited IS NULL")
         let favorites = try Playlist
-            .filter(Playlist.Columns.name == DefaultPlaylists.favorites)
+            .filter(Playlist.Columns.name == BuiltInPlaylist.favorites.rawValue)
             .filter(Playlist.Columns.type == PlaylistType.smart.rawValue)
             .fetchAll(db)
         for var playlist in favorites {

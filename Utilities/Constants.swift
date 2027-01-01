@@ -15,8 +15,6 @@ enum Icons {
     static let playFill = "play.fill"
     static let pauseFill = "pause.fill"
     static let playPauseFill = "playpause.fill"
-    static let playCircleFill = "play.circle.fill"
-    static let pauseCircleFill = "pause.circle.fill"
     static let backwardFill = "backward.fill"
     static let previousFIll = "backward.end.alt.fill"
     static let forwardFill = "forward.fill"
@@ -66,10 +64,6 @@ enum Icons {
     static let starFill = "star.fill"
     static let clockFill = "clock.fill"
     
-    // Sort Icons
-    static let sortAscending = "sort.ascending"
-    static let sortDescending = "sort.descending"
-
     // Mini/Immersive Player
     static let miniPlayer = "pip.enter"
     static let immersive = "arrow.up.left.and.arrow.down.right.square"
@@ -78,7 +72,6 @@ enum Icons {
     // Custom Icons (from project assets)
     static let customLossless = "custom.lossless"
     static let customMusicNoteRectangleStack = "custom.music.note.rectangle.stack"
-    static let customLyrics = "custom.music.microphone.bubble.right"
     /// Apple Music's lyrics glyph on iPhone.
     static let lyricsBubble = "quote.bubble"
 }
@@ -169,7 +162,6 @@ enum AlbumArtFormat {
 
 enum ViewDefaults {
     static let listArtworkSize: CGFloat = 40
-    static let gridArtworkSize: CGFloat = 160
 }
 
 // MARK: - Window Identifiers
@@ -211,64 +203,4 @@ enum TimeConstants {
     /// Filesystem clock-jitter tolerance for mtime comparisons: a file modified
     /// within this window of its stored scan time reads as unchanged.
     static let filesystemMtimeTolerance: TimeInterval = 1.0
-}
-
-// MARK: - Default Playlists
-
-enum DefaultPlaylists {
-    static let favorites = "Favorites"
-    static let mostPlayed = "Top 25 Most Played"
-    static let recentlyPlayed = "Top 25 Recently Played"
-}
-
-extension DefaultPlaylists {
-    static func displayName(for playlist: Playlist) -> String {
-        guard playlist.type == .smart && !playlist.isUserEditable else { return playlist.name }
-        return displayName(forStoredName: playlist.name)
-    }
-
-    static func displayName(forStoredName name: String) -> String {
-        switch name {
-        case DefaultPlaylists.favorites:
-            return String(localized: "Favorite Songs", comment: "Display name for the built-in Favorites smart playlist, as Music names it.")
-        case DefaultPlaylists.mostPlayed:
-            return String(localized: "Top 25 Most Played")
-        case DefaultPlaylists.recentlyPlayed:
-            return String(localized: "Top 25 Recently Played")
-        default:
-            return name
-        }
-    }
-
-    static func noSongsText(for playlist: Playlist) -> String {
-        if playlist.type == .smart && !playlist.isUserEditable {
-            switch playlist.name {
-            case DefaultPlaylists.favorites:
-                return String(localized: "No Favorite Songs")
-            case DefaultPlaylists.mostPlayed:
-                return String(localized: "No Frequently Played Songs")
-            case DefaultPlaylists.recentlyPlayed:
-                return String(localized: "No Recently Played Songs")
-            default:
-                return String(localized: "Empty Smart Playlist")
-            }
-        }
-        return String(localized: "Empty Playlist")
-    }
-    
-    static func emptyStateText(for playlist: Playlist) -> String {
-        if playlist.type == .smart && !playlist.isUserEditable {
-            switch playlist.name {
-            case DefaultPlaylists.favorites:
-                return String(localized: "Mark songs as favorites to see them here")
-            case DefaultPlaylists.mostPlayed:
-                return String(localized: "Songs played 5 or more times will appear here")
-            case DefaultPlaylists.recentlyPlayed:
-                return String(localized: "Songs played in the last week will appear here")
-            default:
-                return String(localized: "This smart playlist will update automatically based on its criteria")
-            }
-        }
-        return String(localized: "Add some tracks to this playlist to get started")
-    }
 }

@@ -26,7 +26,7 @@ enum LyricsLoader {
         // 2. Embedded lyrics from database
         let fullTrack = try? await track.fullTrack(using: dbQueue)
         if lines == nil,
-           let fullTrack = fullTrack,
+           let fullTrack,
            let embeddedText = fullTrack.extendedMetadata?.lyrics,
            !embeddedText.isEmpty {
             lines = parseAnyLyrics(embeddedText)
@@ -35,8 +35,8 @@ enum LyricsLoader {
         
         // 3. Online lyrics
         if lines == nil,
-           let fullTrack = fullTrack,
-           let databaseManager = databaseManager,
+           let fullTrack,
+           let databaseManager,
            let onlineText = try await LyricsManager.shared.fetchLyrics(for: fullTrack, using: databaseManager) {
             lines = parseAnyLyrics(onlineText)
             source = .online

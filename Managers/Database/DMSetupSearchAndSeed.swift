@@ -136,7 +136,7 @@ extension DatabaseManager {
         guard playlistCount == 0 else { return }
 
         Logger.info("Seeding default smart playlists")
-        for playlist in Playlist.createDefaultSmartPlaylists() {
+        for playlist in BuiltInPlaylist.allCases.map { $0.makePlaylist() } {
             try playlist.insert(db)
             Logger.info("Created default smart playlist: \(playlist.name)")
         }

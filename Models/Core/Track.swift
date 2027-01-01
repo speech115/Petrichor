@@ -88,18 +88,11 @@ struct Track: Identifiable, Equatable, Hashable, FetchableRecord, PersistableRec
     }
 
     /// Cached dominant colors only. `nil` = not computed yet; empty = no usable
-    /// colors. Use `loadDominantColors()` to populate the cache.
+    /// colors.
     @MainActor var cachedDominantColors: [PlatformColor]? {
         guard let original = albumArtworkData else { return [] }
         let artworkIdentity = ArtworkCacheKey.trackColorIdentity(albumId: albumId, trackID: id)
         return ImageUtils.cachedDominantColorsIfAvailable(id: artworkIdentity, imageData: original)
-    }
-
-    @MainActor
-    func loadDominantColors() async -> [PlatformColor] {
-        guard let original = albumArtworkData else { return [] }
-        let artworkIdentity = ArtworkCacheKey.trackColorIdentity(albumId: albumId, trackID: id)
-        return await ImageUtils.cachedDominantColors(id: artworkIdentity, imageData: original)
     }
 
     /// Cached area-average artwork color: `nil` = not computed yet; empty = no

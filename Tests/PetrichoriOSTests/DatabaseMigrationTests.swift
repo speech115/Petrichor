@@ -83,7 +83,7 @@ struct DatabaseMigrationTests {
         let schemaAfterFirstOpen = try pool.read(SchemaSnapshot.init)
         try pool.read { db throws in
             #expect(try migrator.hasCompletedMigrations(db))
-            #expect(try Playlist.fetchCount(db) == Playlist.createDefaultSmartPlaylists().count)
+            #expect(try Playlist.fetchCount(db) == BuiltInPlaylist.allCases.map { $0.makePlaylist() }.count)
             #expect(try String.fetchSet(db, sql: "SELECT identifier FROM background_migrations") == Self.pendingBackgroundJobs)
         }
 
@@ -91,7 +91,7 @@ struct DatabaseMigrationTests {
         _ = try DatabaseManager(pool: pool)
         #expect(try pool.read(SchemaSnapshot.init) == schemaAfterFirstOpen)
         try pool.read { db throws in
-            #expect(try Playlist.fetchCount(db) == Playlist.createDefaultSmartPlaylists().count)
+            #expect(try Playlist.fetchCount(db) == BuiltInPlaylist.allCases.map { $0.makePlaylist() }.count)
             #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM background_migrations") == Self.pendingBackgroundJobs.count)
         }
     }
@@ -117,7 +117,7 @@ struct DatabaseMigrationTests {
             #expect(try DatabaseMigrator.setupMigrator().hasCompletedMigrations(db))
             #expect(try !db.tableExists("pinned_items"))
             // Seeding is v1's fresh-database branch only; the existing playlists stay as they were.
-            #expect(try Playlist.fetchCount(db) == Playlist.createDefaultSmartPlaylists().count + 1)
+            #expect(try Playlist.fetchCount(db) == BuiltInPlaylist.allCases.map { $0.makePlaylist() }.count + 1)
         }
     }
 
@@ -215,11 +215,11 @@ struct DatabaseMigrationTests {
 
     private func assertMigratedPlaylistsAndJobs(in db: Database) throws {
         let mostPlayed = try String.fetchOne(
-            db, sql: "SELECT smart_criteria FROM playlists WHERE name = ?", arguments: [DefaultPlaylists.mostPlayed]
+            db, sql: "SELECT smart_criteria FROM playlists WHERE name = ?", arguments: [BuiltInPlaylist.mostPlayed.rawValue]
         )
         #expect(mostPlayed?.contains(#""condition":"greaterThanOrEqual""#) == true)
         #expect(mostPlayed?.contains(#""condition":"greaterThan""#) == false)
-        let favorites = try Playlist.filter(Playlist.Columns.name == DefaultPlaylists.favorites).fetchOne(db)
+        let favorites = try Playlist.filter(Playlist.Columns.name == BuiltInPlaylist.favorites.rawValue).fetchOne(db)
         #expect(favorites?.smartCriteria?.sortBy == "dateFavorited")
         #expect(favorites?.smartCriteria?.sortAscending == false)
 
@@ -331,11 +331,11 @@ struct DatabaseMigrationTests {
                 UPDATE playlists SET smart_criteria = REPLACE(smart_criteria, '"condition":"greaterThanOrEqual"', '"condition":"greaterThan"')
                 WHERE name = ?
                 """,
-            arguments: [DefaultPlaylists.mostPlayed]
+            arguments: [BuiltInPlaylist.mostPlayed.rawValue]
         )
         let favoritesSql = "UPDATE playlists SET smart_criteria = "
             + "REPLACE(smart_criteria, '\"sortBy\":\"dateFavorited\"', '\"sortBy\":\"dateAdded\"') WHERE name = ?"
-        try db.execute(sql: favoritesSql, arguments: [DefaultPlaylists.favorites])
+        try db.execute(sql: favoritesSql, arguments: [BuiltInPlaylist.favorites.rawValue])
     }
 
     private func makeTemporaryDirectory() throws -> URL {

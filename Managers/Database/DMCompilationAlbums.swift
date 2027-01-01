@@ -64,7 +64,7 @@ extension DatabaseManager {
     }
 
     private func consolidateCompilationBucket(_ bucket: [Track], in db: Database) throws -> Bool {
-        let albumIds = Set(bucket.compactMap { $0.albumId })
+        let albumIds = Set(bucket.compactMap(\.albumId))
         guard albumIds.count > 1 else { return false }
 
         // Canonical album: the one with the most tracks (ties -> lowest id).
@@ -75,7 +75,7 @@ extension DatabaseManager {
             $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key
         })?.key else { return false }
 
-        let strays = bucket.filter { $0.albumId != canonicalId }.compactMap { $0.trackId }
+        let strays = bucket.filter { $0.albumId != canonicalId }.compactMap(\.trackId)
         try Track.filter(strays.contains(Track.Columns.trackId))
             .updateAll(db, Track.Columns.albumId.set(to: canonicalId))
         try assignAlbumArtists(albumId: canonicalId, tracks: bucket, in: db)
